@@ -1,13 +1,10 @@
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { parse } from 'yaml';
 export const repo = '01fe25bec239-collab/masterrl';
 export const github = 'https://github.com/' + repo;
 export const catalog = JSON.parse(readFileSync('../guidance/build/catalog.json'));
-const matrix = '../support-matrix.yaml';
-export const fixture = !existsSync(matrix);
-export const hardware = parse(
-  readFileSync(fixture ? 'hardware.fixture.yaml' : matrix, 'utf8'),
-).hardware;
+// Hand-written platform notes. support-matrix.yaml holds per-engine evidence cells, not these.
+export const hardware = parse(readFileSync('hardware.yaml', 'utf8')).hardware;
 if (
   !Array.isArray(hardware) ||
   !hardware.length ||
