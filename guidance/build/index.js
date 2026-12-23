@@ -1263,7 +1263,7 @@ export const catalog = deepFreeze({
       "aliases": [
         "training engine"
       ],
-      "plain": "The software that actually runs training, such as TRL, verl or MLX."
+      "plain": "The software that actually runs training, such as TRL or MLX."
     },
     {
       "term": "Environment Doctor",
@@ -1568,6 +1568,10 @@ export const catalog = deepFreeze({
       "plain": "A frozen copy of the starting model that keeps training from drifting too far."
     },
     {
+      "term": "Reference RL trainer",
+      "plain": "A small, experimental reinforcement learning engine built into the app that runs on the processor, for tests and tiny models."
+    },
+    {
       "term": "Reference syncing",
       "plain": "Copying the trained model into the reference model at set intervals during training."
     },
@@ -1735,11 +1739,6 @@ export const catalog = deepFreeze({
         "answer checker"
       ],
       "plain": "A score from a checker that can test an answer, like running code or checking a math result."
-    },
-    {
-      "term": "verl",
-      "plain": "A training engine built for large reinforcement learning runs.",
-      "learn_more": "https://github.com/volcengine/verl"
     },
     {
       "term": "vision-language model",
@@ -2042,10 +2041,10 @@ export const catalog = deepFreeze({
     {
       "code": "MRL-CAP-002",
       "title": "PPO is not available with the TRL engine.",
-      "why": "PPO trains a second model that judges each step. The app runs that setup only on verl.",
+      "why": "PPO trains a second model that judges each step. The app runs that setup only on the experimental reference RL trainer, which runs on the processor.",
       "what_to_do": {
         "steps": [
-          "Switch the engine to verl to use PPO.",
+          "Switch the engine to the reference RL trainer to try PPO on a small model.",
           "Or keep TRL and pick GRPO or RLOO instead."
         ]
       }
@@ -2139,10 +2138,10 @@ export const catalog = deepFreeze({
     {
       "code": "MRL-CAP-011",
       "title": "DAPO dynamic sampling is not available with TRL.",
-      "why": "Dynamic sampling skips prompts and refills each batch. In this app, only verl can do that.",
+      "why": "Dynamic sampling skips prompts and refills each batch. In this app, only the experimental reference RL trainer can do that, on the processor.",
       "what_to_do": {
         "steps": [
-          "Switch the engine to verl to use dynamic sampling.",
+          "Switch the engine to the reference RL trainer to try dynamic sampling on a small model.",
           "Or turn off dynamic sampling to keep TRL."
         ]
       }

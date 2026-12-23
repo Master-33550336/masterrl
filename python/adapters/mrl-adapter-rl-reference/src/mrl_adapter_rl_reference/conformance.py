@@ -16,7 +16,7 @@ from mrl_runtime.testkit.conformance import ConformanceProfile
 
 from . import manifest as production
 from .cluster import session_dir
-from .engine import VerlEngine
+from .engine import ReferenceRlEngine
 
 MODEL = Path(__file__).resolve().parents[5] / "tests/fixtures/models/.cache/tiny-llama"
 VERSION = "rwdv_00000000000000000000000001"
@@ -38,7 +38,7 @@ def settings(cfg, digest, resume=None):
     return replace(cfg, raw=raw)
 
 
-class ConformanceEngine(VerlEngine):
+class ConformanceEngine(ReferenceRlEngine):
     def validate(self, req):
         with tempfile.TemporaryDirectory() as root:
             return super().validate(
@@ -105,7 +105,7 @@ class ConformanceEngine(VerlEngine):
 
 def manifest():
     doc = json.loads(json.dumps(production().raw))
-    doc["spec"]["adapter"]["entrypoint"] = "mrl_adapter_verl.conformance:ConformanceEngine"
+    doc["spec"]["adapter"]["entrypoint"] = "mrl_adapter_rl_reference.conformance:ConformanceEngine"
     # TC6 checks concrete names. This fixture always pins the letters component.
     for method in doc["spec"]["algorithms"]:
         for metric in method["metrics"]:
@@ -117,7 +117,7 @@ def profile(method):
     base = {"learning_rate": 0.005, "max_completion_length": 2, "num_generations": 12}
     return ConformanceProfile(
         manifest=manifest(),
-        engine_ref="verl-conformance",
+        engine_ref="mrl-rl-reference-conformance",
         algorithm=method,
         good={**base, "max_steps": 16},
         slow={**base, "max_steps": 12, "checkpoint_every": 1},

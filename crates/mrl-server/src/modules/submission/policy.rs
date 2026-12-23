@@ -450,7 +450,7 @@ mod tests {
         assert!(
             incompatible(&from, &l("trl", "2.0.0", "sft")).is_some_and(|m| m.contains("trl 1.2.0"))
         );
-        assert!(incompatible(&from, &l("verl", "1.2.0", "sft")).is_some());
+        assert!(incompatible(&from, &l("mrl-rl-reference", "1.2.0", "sft")).is_some());
         assert!(incompatible(&from, &l("trl", "1.2.0", "dpo")).is_some_and(|m| m.contains("`sft`")));
         assert!(incompatible(&l("trl", "0.1.0", "sft"), &l("trl", "0.2.0", "sft")).is_some());
         assert_eq!(

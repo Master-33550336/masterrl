@@ -1,7 +1,7 @@
 [project]
-name = "mrl-adapter-verl"
+name = "mrl-adapter-rl-reference"
 version = "0.1.0"
-description = "MasterRL experimental verl adapter, CPU rollout profile"
+description = "MasterRL reference RL trainer (CPU, experimental): small RL losses for conformance tests"
 license = "Apache-2.0"
 requires-python = ">=3.12,<3.13"
 dependencies = [
@@ -13,8 +13,8 @@ dependencies = [
 ]
 
 [project.entry-points."mrl_runtime.engines"]
-verl = "mrl_adapter_verl:manifest"
-verl-conformance = "mrl_adapter_verl.conformance:manifest"
+mrl-rl-reference = "mrl_adapter_rl_reference:manifest"
+mrl-rl-reference-conformance = "mrl_adapter_rl_reference.conformance:manifest"
 
 [dependency-groups]
 dev = ["pytest==9.2.0"]

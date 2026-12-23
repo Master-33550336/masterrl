@@ -5,16 +5,16 @@
     "apiVersion": "mrl.dev/engine/v1",
     "kind": "EngineManifest",
     "metadata": {
-      "description": "Ray and Hugging Face conformance runs. Upstream verl and 4\u20136 GB GPUs are unverified on owner hardware until the laptop memory and runtime checks.",
-      "displayName": "verl (experimental CPU profile)",
+      "description": "Small MasterRL-written RL losses with Hugging Face generation on CPU, for conformance tests and tiny runs. Not an upstream engine and no GPU support.",
+      "displayName": "Reference RL trainer (CPU, experimental)",
       "license": "Apache-2.0",
-      "name": "verl",
+      "name": "mrl-rl-reference",
       "version": "0.1.0"
     },
     "spec": {
       "adapter": {
         "adapterApi": ">=1.0,<2",
-        "entrypoint": "mrl_adapter_verl.engine:VerlEngine",
+        "entrypoint": "mrl_adapter_rl_reference.engine:ReferenceRlEngine",
         "workerProtocol": ">=1.0,<2"
       },
       "algorithms": [
@@ -24,7 +24,7 @@
           },
           "displayName": "GRPO",
           "fidelity": "partial",
-          "fidelityNote": "CPU reference loss with HF generation. Upstream verl parity is unverified.",
+          "fidelityNote": "MasterRL reference loss on CPU with HF generation. Not checked against an upstream engine.",
           "id": "grpo",
           "maturity": "experimental",
           "metrics": [
@@ -139,7 +139,7 @@
               "required": true
             }
           ],
-          "parent": "mrl_adapter_verl.engine.VerlEngine",
+          "parent": "mrl_adapter_rl_reference.engine.ReferenceRlEngine",
           "pause": true,
           "requires": {
             "datasetSchemas": {
@@ -172,7 +172,7 @@
           },
           "displayName": "Dr. GRPO",
           "fidelity": "partial",
-          "fidelityNote": "CPU reference loss with HF generation. Upstream verl parity is unverified.",
+          "fidelityNote": "MasterRL reference loss on CPU with HF generation. Not checked against an upstream engine.",
           "id": "dr_grpo",
           "maturity": "experimental",
           "metrics": [
@@ -287,7 +287,7 @@
               "required": true
             }
           ],
-          "parent": "mrl_adapter_verl.engine.VerlEngine",
+          "parent": "mrl_adapter_rl_reference.engine.ReferenceRlEngine",
           "pause": true,
           "requires": {
             "datasetSchemas": {
@@ -320,7 +320,7 @@
           },
           "displayName": "DAPO",
           "fidelity": "partial",
-          "fidelityNote": "CPU reference loss with HF generation. Upstream verl parity is unverified.",
+          "fidelityNote": "MasterRL reference loss on CPU with HF generation. Not checked against an upstream engine.",
           "id": "dapo",
           "maturity": "experimental",
           "metrics": [
@@ -435,7 +435,7 @@
               "required": true
             }
           ],
-          "parent": "mrl_adapter_verl.engine.VerlEngine",
+          "parent": "mrl_adapter_rl_reference.engine.ReferenceRlEngine",
           "pause": true,
           "requires": {
             "datasetSchemas": {
@@ -468,7 +468,7 @@
           },
           "displayName": "GSPO",
           "fidelity": "partial",
-          "fidelityNote": "CPU reference loss with HF generation. Upstream verl parity is unverified.",
+          "fidelityNote": "MasterRL reference loss on CPU with HF generation. Not checked against an upstream engine.",
           "id": "gspo",
           "maturity": "experimental",
           "metrics": [
@@ -583,7 +583,7 @@
               "required": true
             }
           ],
-          "parent": "mrl_adapter_verl.engine.VerlEngine",
+          "parent": "mrl_adapter_rl_reference.engine.ReferenceRlEngine",
           "pause": true,
           "requires": {
             "datasetSchemas": {
@@ -616,7 +616,7 @@
           },
           "displayName": "RLOO",
           "fidelity": "partial",
-          "fidelityNote": "CPU reference loss with HF generation. Upstream verl parity is unverified.",
+          "fidelityNote": "MasterRL reference loss on CPU with HF generation. Not checked against an upstream engine.",
           "id": "rloo",
           "maturity": "experimental",
           "metrics": [
@@ -731,7 +731,7 @@
               "required": true
             }
           ],
-          "parent": "mrl_adapter_verl.engine.VerlEngine",
+          "parent": "mrl_adapter_rl_reference.engine.ReferenceRlEngine",
           "pause": true,
           "requires": {
             "datasetSchemas": {
@@ -764,7 +764,7 @@
           },
           "displayName": "REINFORCE++",
           "fidelity": "partial",
-          "fidelityNote": "CPU reference loss with HF generation. Upstream verl parity is unverified.",
+          "fidelityNote": "MasterRL reference loss on CPU with HF generation. Not checked against an upstream engine.",
           "id": "reinforce_pp",
           "maturity": "experimental",
           "metrics": [
@@ -879,7 +879,7 @@
               "required": true
             }
           ],
-          "parent": "mrl_adapter_verl.engine.VerlEngine",
+          "parent": "mrl_adapter_rl_reference.engine.ReferenceRlEngine",
           "pause": true,
           "requires": {
             "datasetSchemas": {
@@ -912,7 +912,7 @@
           },
           "displayName": "PPO",
           "fidelity": "partial",
-          "fidelityNote": "CPU reference loss with HF generation. Upstream verl parity is unverified.",
+          "fidelityNote": "MasterRL reference loss on CPU with HF generation. Not checked against an upstream engine.",
           "id": "ppo",
           "maturity": "experimental",
           "metrics": [
@@ -1032,7 +1032,7 @@
               "required": false
             }
           ],
-          "parent": "mrl_adapter_verl.engine.VerlEngine",
+          "parent": "mrl_adapter_rl_reference.engine.ReferenceRlEngine",
           "pause": true,
           "requires": {
             "datasetSchemas": {
@@ -1117,7 +1117,7 @@
             },
             "id": "cpu",
             "kind": "uv",
-            "lockSha256": "7e61653307ef73da29fa776933486bc4a3fff5ecd10b965b63708d791096624d",
+            "lockSha256": "eb79b99a78c18d98fa279c10f5771944419b59533b0b74c0cc08c9ba2c34ec87",
             "lockfile": "uv.lock",
             "mrlRuntime": "0.1.0",
             "platform": "linux/amd64",
@@ -1129,7 +1129,7 @@
             },
             "id": "mac",
             "kind": "uv",
-            "lockSha256": "7e61653307ef73da29fa776933486bc4a3fff5ecd10b965b63708d791096624d",
+            "lockSha256": "eb79b99a78c18d98fa279c10f5771944419b59533b0b74c0cc08c9ba2c34ec87",
             "lockfile": "uv.lock",
             "mrlRuntime": "0.1.0",
             "platform": "darwin/arm64",
@@ -1196,113 +1196,133 @@
   },
   "schemas": {
     "settings.json": {
-      "additionalProperties": false,
+      "description": "The run settings this trainer reads. Other blocks (inputs, rollout, execution, seeds, reward) are checked by the platform and the trainer.",
       "properties": {
-        "checkpoint_every": {
-          "default": 10,
-          "minimum": 1,
-          "title": "Checkpoint Every",
-          "type": "integer"
+        "common": {
+          "default": {},
+          "properties": {
+            "max_steps": {
+              "default": 10,
+              "maximum": 1000000,
+              "minimum": 1,
+              "title": "Max Steps",
+              "type": "integer",
+              "x-mrl-alias": "/engine/max_steps"
+            }
+          },
+          "title": "Common",
+          "type": "object"
         },
-        "clip": {
-          "default": 0.2,
-          "exclusiveMaximum": 1,
-          "exclusiveMinimum": 0,
-          "title": "Clip",
-          "type": "number"
-        },
-        "clip_high": {
-          "default": 0.28,
-          "exclusiveMaximum": 1,
-          "exclusiveMinimum": 0,
-          "title": "Clip High",
-          "type": "number"
-        },
-        "critic_lr": {
-          "default": 0.0001,
-          "exclusiveMinimum": 0,
-          "maximum": 1,
-          "title": "Critic Lr",
-          "type": "number"
-        },
-        "dynamic_sampling": {
-          "default": false,
-          "title": "Dynamic Sampling",
-          "type": "boolean"
-        },
-        "epochs": {
-          "default": 1,
-          "maximum": 8,
-          "minimum": 1,
-          "title": "Epochs",
-          "type": "integer"
-        },
-        "gamma": {
-          "default": 1.0,
-          "maximum": 1,
-          "minimum": 0,
-          "title": "Gamma",
-          "type": "number"
-        },
-        "lam": {
-          "default": 0.95,
-          "maximum": 1,
-          "minimum": 0,
-          "title": "Lam",
-          "type": "number"
-        },
-        "learning_rate": {
-          "exclusiveMinimum": 0,
-          "maximum": 1,
-          "title": "Learning Rate",
-          "type": "number"
-        },
-        "max_completion_length": {
-          "default": 8,
-          "maximum": 256,
-          "minimum": 1,
-          "title": "Max Completion Length",
-          "type": "integer"
-        },
-        "max_policy_lag": {
-          "maximum": 4,
-          "minimum": 0,
-          "title": "Max Policy Lag",
-          "type": "integer"
-        },
-        "max_steps": {
-          "maximum": 1000000,
-          "minimum": 1,
-          "title": "Max Steps",
-          "type": "integer"
-        },
-        "mode": {
-          "enum": [
-            "on_policy_sync",
-            "one_step_off",
-            "async"
-          ],
-          "title": "Mode",
-          "type": "string"
-        },
-        "num_generations": {
-          "default": 4,
-          "maximum": 32,
-          "minimum": 2,
-          "title": "Num Generations",
-          "type": "integer"
-        },
-        "overlong_penalty": {
-          "default": 0.0,
-          "maximum": 100,
-          "minimum": 0,
-          "title": "Overlong Penalty",
-          "type": "number"
+        "engine": {
+          "additionalProperties": false,
+          "default": {},
+          "description": "Reference trainer settings.",
+          "properties": {
+            "checkpoint_every": {
+              "default": 10,
+              "minimum": 1,
+              "title": "Checkpoint Every",
+              "type": "integer"
+            },
+            "clip": {
+              "default": 0.2,
+              "exclusiveMaximum": 1,
+              "exclusiveMinimum": 0,
+              "title": "Clip",
+              "type": "number"
+            },
+            "clip_high": {
+              "default": 0.28,
+              "exclusiveMaximum": 1,
+              "exclusiveMinimum": 0,
+              "title": "Clip High",
+              "type": "number"
+            },
+            "critic_lr": {
+              "default": 0.0001,
+              "exclusiveMinimum": 0,
+              "maximum": 1,
+              "title": "Critic Lr",
+              "type": "number"
+            },
+            "dynamic_sampling": {
+              "default": false,
+              "title": "Dynamic Sampling",
+              "type": "boolean"
+            },
+            "epochs": {
+              "default": 1,
+              "maximum": 8,
+              "minimum": 1,
+              "title": "Epochs",
+              "type": "integer"
+            },
+            "gamma": {
+              "default": 1.0,
+              "maximum": 1,
+              "minimum": 0,
+              "title": "Gamma",
+              "type": "number"
+            },
+            "lam": {
+              "default": 0.95,
+              "maximum": 1,
+              "minimum": 0,
+              "title": "Lam",
+              "type": "number"
+            },
+            "learning_rate": {
+              "default": 1e-05,
+              "exclusiveMinimum": 0,
+              "maximum": 1,
+              "title": "Learning Rate",
+              "type": "number",
+              "x-mrl-alias": "/common/learning_rate"
+            },
+            "max_completion_length": {
+              "default": 8,
+              "maximum": 256,
+              "minimum": 1,
+              "title": "Max Completion Length",
+              "type": "integer"
+            },
+            "max_policy_lag": {
+              "maximum": 4,
+              "minimum": 0,
+              "title": "Max Policy Lag",
+              "type": "integer"
+            },
+            "mode": {
+              "enum": [
+                "on_policy_sync",
+                "one_step_off",
+                "async"
+              ],
+              "title": "Mode",
+              "type": "string"
+            },
+            "num_generations": {
+              "default": 4,
+              "maximum": 32,
+              "minimum": 2,
+              "title": "Num Generations",
+              "type": "integer"
+            },
+            "overlong_penalty": {
+              "default": 0.0,
+              "maximum": 100,
+              "minimum": 0,
+              "title": "Overlong Penalty",
+              "type": "number"
+            }
+          },
+          "title": "Settings",
+          "type": "object"
         }
       },
-      "title": "Settings",
+      "title": "Run settings",
       "type": "object"
     }
   },
-  "source": "python/adapters/mrl-adapter-verl/src/mrl_adapter_verl"
+  "source": "python/adapters/mrl-adapter-rl-reference/src/mrl_adapter_rl_reference"
 }
