@@ -1,6 +1,6 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useParams } from '@tanstack/react-router';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { Button, PageHeader } from '@mrl/ui';
 import { usePrefs } from '../../app/prefs';
 import { mrl, type Schemas } from '../../app/session';
@@ -138,41 +138,62 @@ function Start({
   prj: string;
   data: Catalog;
   runId?: string;
-  started: (id: string) => void;
+  started: (ids: string[]) => void;
 }) {
   const { mode } = usePrefs();
   const submit = useServingSubmit();
   const suggested = data.models.find((m) => m.run_id === runId && runId);
+  // "Try your model" opens before/after: the run's base model next to the trained one.
+  const run = useQuery({
+    queryKey: ['playground run', runId],
+    enabled: !!runId,
+    queryFn: () => mrl().GET('/api/v1/runs/{run}', { path: { run: runId ?? '' } }),
+  });
+  const base = data.models.find((m) => m.id === run.data?.base_model_version_id);
   const start = useMutation({
-    mutationFn: async (fields: FormData) => {
-      const body = {
-        node_id: formValue(fields, 'node'),
-        subject: formValue(fields, 'subject'),
-        engine: formValue(fields, 'engine'),
-        idle_minutes: Number(fields.get('idle') ?? 30),
-      };
-      const receipt = await submit('serve:' + prj, body, (headers) =>
-        mrl().POST('/api/v1/projects/{prj}/playground/sessions', {
-          path: { prj },
-          headers,
-          body: { ...body, id: headers['Idempotency-Key'] ?? crypto.randomUUID() },
-        }),
-      );
-      await receipt.acknowledge?.();
-      return receipt.value.id;
+    mutationFn: async ({ fields, both }: { fields: FormData; both: boolean }) => {
+      const subject = formValue(fields, 'subject');
+      const subjects = both && base ? [base.id, subject] : [subject];
+      const ids: string[] = [];
+      for (const one of subjects) {
+        const body = {
+          node_id: formValue(fields, 'node'),
+          subject: one,
+          engine: formValue(fields, 'engine'),
+          idle_minutes: Number(fields.get('idle') ?? 30),
+        };
+        const receipt = await submit('serve:' + prj, body, (headers) =>
+          mrl().POST('/api/v1/projects/{prj}/playground/sessions', {
+            path: { prj },
+            headers,
+            body: { ...body, id: headers['Idempotency-Key'] ?? crypto.randomUUID() },
+          }),
+        );
+        await receipt.acknowledge?.();
+        ids.push(receipt.value.id);
+      }
+      return ids;
     },
     onSuccess: started,
   });
   const paused = data.engines.find((e) => e.unavailable);
+  const compareId = useId();
   return (
     <form
       className={panel}
       onSubmit={(e) => {
         e.preventDefault();
-        start.mutate(new FormData(e.currentTarget));
+        const by = e.nativeEvent.submitter;
+        start.mutate({ fields: new FormData(e.currentTarget), both: by?.id === compareId });
       }}
     >
       <h2 className="font-semibold">Start a model</h2>
+      {suggested && base && (
+        <p>
+          Compare starts {base.label} and {suggested.label} side by side so you can see what
+          training changed.
+        </p>
+      )}
       {runId && !suggested && (
         <p role="status">This run has no available model or checkpoint yet.</p>
       )}
@@ -223,9 +244,19 @@ function Start({
             />
           </label>
         )}
+        {suggested && base && (
+          <Button
+            id={compareId}
+            type="submit"
+            variant="primary"
+            disabled={!data.machines.length || start.isPending}
+          >
+            {start.isPending ? 'Starting…' : 'Compare before and after'}
+          </Button>
+        )}
         <Button
           type="submit"
-          variant="primary"
+          variant={suggested && base ? 'secondary' : 'primary'}
           disabled={!data.machines.length || !data.models.length || start.isPending}
         >
           {start.isPending ? 'Starting…' : 'Start serving'}
@@ -240,7 +271,7 @@ function Start({
   );
 }
 
-function Workspace({ prj, runId }: { prj: string; runId?: string }) {
+export function Workspace({ prj, runId }: { prj: string; runId?: string }) {
   const [ids, setIds] = useState<string[]>([]);
   const query = useQuery({
     queryKey: ['playground', prj],
@@ -271,8 +302,8 @@ function Workspace({ prj, runId }: { prj: string; runId?: string }) {
         prj={prj}
         runId={runId}
         data={data}
-        started={(id) => {
-          setIds([...selected.map((s) => s.id).slice(0, 3), id]);
+        started={(started) => {
+          setIds([...selected.map((s) => s.id).slice(0, 4 - started.length), ...started]);
           refresh();
         }}
       />
