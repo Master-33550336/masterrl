@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { solo } from '../../tools/backup/core.mjs';
 import { backup } from '../../tools/backup/backup.mjs';
-import { soak } from '../../tools/soak/run.mjs';
+import { soak, team, teamProbe } from '../../tools/soak/run.mjs';
 import { verify } from '../../tools/upgrade/live.mjs';
 
 const tmp = (t) => {
@@ -152,4 +152,35 @@ test('late response cannot hide the final partial sampling interval', async (t) 
     /failed samples/,
   );
   assert.equal(JSON.parse(readFileSync(file, 'utf8').trim().split('\n')[1]).missed, true);
+});
+
+test('a team soak samples the overview a member sees and needs an online machine', async (t) => {
+  const overview = {
+    revision: 3,
+    members: [{}],
+    machines: [{ status: 'OFFLINE' }, { status: 'ONLINE' }],
+    queue: [{}],
+  };
+  const paths = [];
+  const call = async (path) => {
+    paths.push(path);
+    return overview;
+  };
+  const probe = teamProbe('org_1/x');
+  assert.deepEqual(await probe(call), { online: 1, waiting: 1, revision: 3 });
+  assert.deepEqual(paths, ['team/org_1%2Fx/overview']);
+  overview.machines[1].status = 'DEGRADED';
+  await assert.rejects(probe(call));
+  await assert.rejects(probe(async () => ({ machines: [] })));
+  overview.machines[1].status = 'ONLINE';
+  const file = tmp(t);
+  assert.equal(await soak(call, file, 1, 1, false, probe), 1);
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).online, 1);
+  for (const env of [
+    { MRL_SERVER: 'http://team:8443', MRL_TOKEN: 't' },
+    { MRL_SERVER: 'https://team:8443/path', MRL_TOKEN: 't' },
+    { MRL_SERVER: 'https://team:8443' },
+  ])
+    assert.throws(() => team(env), /https origin/);
+  assert.equal(typeof team({ MRL_SERVER: 'https://team:8443', MRL_TOKEN: 't' }), 'function');
 });
