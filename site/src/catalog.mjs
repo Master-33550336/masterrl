@@ -1,19 +1,43 @@
-import { readFileSync, existsSync } from 'node:fs';
-import { parse } from 'yaml';
+import { readFileSync } from 'node:fs';
 export const repo = '01fe25bec239-collab/masterrl';
 export const github = 'https://github.com/' + repo;
 export const catalog = JSON.parse(readFileSync('../guidance/build/catalog.json'));
-const matrix = '../support-matrix.yaml';
-export const fixture = !existsSync(matrix);
-export const hardware = parse(
-  readFileSync(fixture ? 'hardware.fixture.yaml' : matrix, 'utf8'),
-).hardware;
-if (
-  !Array.isArray(hardware) ||
-  !hardware.length ||
-  !hardware.every((row) => row?.platform && row.training)
-)
-  throw Error('The hardware matrix needs a platform and training notes for every row.');
+
+const places = { apple: 'Apple Silicon', nvidia: 'NVIDIA GPU', amd: 'AMD GPU', cpu: 'CPU only' };
+/** Group support-matrix.yaml cells (engine × version × method × hardware) by hardware.
+ * Engine names come from the file. A cell counts as verified only until it expires. */
+export function hardware(cells, now = Date.now()) {
+  if (
+    !Array.isArray(cells) ||
+    !cells.length ||
+    !cells.every((c) => c?.engine && c.version && c.algorithm && c.hardware && c.label)
+  )
+    throw Error(
+      'Every support-matrix.yaml cell needs an engine, version, method, hardware and label.',
+    );
+  const groups = new Map();
+  for (const c of cells) {
+    if (!groups.has(c.hardware))
+      groups.set(c.hardware, {
+        name: places[c.hardware] ?? c.hardware,
+        verified: [],
+        estimated: {},
+      });
+    const row = groups.get(c.hardware);
+    const engine = c.engine + ' ' + c.version;
+    if (c.label === 'Verified' && c.run && Date.parse(c.expires) > now)
+      row.verified.push({ name: engine + ' · ' + c.algorithm, run: c.run });
+    else (row.estimated[engine] ??= []).push(c.algorithm);
+  }
+  return [...groups.values()].map((row) => ({
+    ...row,
+    estimated: Object.entries(row.estimated).map(
+      ([e, methods]) => e + ' (' + methods.join(', ') + ')',
+    ),
+  }));
+}
+// The generator writes JSON, which is valid YAML.
+export const matrix = hardware(JSON.parse(readFileSync('../support-matrix.yaml', 'utf8')));
 
 export function downloads(release) {
   if (!release || release.draft || release.prerelease) return [];
@@ -23,9 +47,12 @@ export function downloads(release) {
     'win-x64.exe': 'Windows · x64',
     'mac-arm64.dmg': 'Mac · Apple Silicon',
     'mac-x64.dmg': 'Mac · Intel',
-    'linux-x64.AppImage': 'Linux · AppImage',
-    'linux-x64.deb': 'Linux · Debian',
-    'linux-x64.rpm': 'Linux · RPM',
+    'linux-x64.AppImage': 'Linux · x64 · AppImage',
+    'linux-x64.deb': 'Linux · x64 · Debian',
+    'linux-x64.rpm': 'Linux · x64 · RPM',
+    'linux-arm64.AppImage': 'Linux · Arm64 · AppImage',
+    'linux-arm64.deb': 'Linux · Arm64 · Debian',
+    'linux-arm64.rpm': 'Linux · Arm64 · RPM',
   };
   return Object.entries(choices).flatMap(([suffix, label]) => {
     const name = 'MasterRL-' + version + '-' + suffix;

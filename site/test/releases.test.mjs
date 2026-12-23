@@ -18,6 +18,11 @@ test('only verified stable installers from this repository appear', () => {
   ])
     assert.deepEqual(downloads({ ...release, ...change }), []);
   assert.deepEqual(downloads(null), []);
+  const arm = { ...asset, name: 'MasterRL-1.0.0-linux-arm64.deb' };
+  assert.deepEqual(
+    downloads({ ...release, assets: [arm] }).map((d) => [d.label, d.os]),
+    [['Linux · Arm64 · Debian', 'linux']],
+  );
 });
 
 import { readFileSync } from 'node:fs';
