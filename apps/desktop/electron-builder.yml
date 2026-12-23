@@ -7,7 +7,7 @@ directories:
 extraMetadata:
   name: masterrl
   version: 1.0.0-rc.2
-  homepage: https://github.com/01fe25bec239-collab/masterrl
+  homepage: https://github.com/Master-33550336/masterrl
   license: Apache-2.0
   author: MasterRL contributors
 protocols:
@@ -28,7 +28,7 @@ extraResources:
     to: legal
 publish:
   provider: github
-  owner: 01fe25bec239-collab
+  owner: Master-33550336
   repo: masterrl
   releaseType: release
 mac:
@@ -48,7 +48,7 @@ linux:
   target: [AppImage, deb, rpm]
   executableName: masterrl
   category: Development
-  maintainer: MasterRL contributors <01fe25bec239-collab@users.noreply.github.com>
+  maintainer: MasterRL contributors <Master-33550336@users.noreply.github.com>
   synopsis: Train and evaluate models on your machines
   desktop:
     entry:

@@ -9,7 +9,7 @@ test('the hardware section reads the generated support matrix', () => {
 
 test('cells group by hardware, keep any engine name and verify only until they expire', () => {
   const cell = { version: '1.0.0', algorithm: 'sft', hardware: 'nvidia', label: 'Estimated' };
-  const run = 'https://github.com/01fe25bec239-collab/masterrl/actions/runs/1';
+  const run = 'https://github.com/Master-33550336/masterrl/actions/runs/1';
   const rows = hardware(
     [
       { ...cell, engine: 'any-new-engine' },

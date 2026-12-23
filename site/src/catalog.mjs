@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-export const repo = '01fe25bec239-collab/masterrl';
+export const repo = 'Master-33550336/masterrl';
 export const github = 'https://github.com/' + repo;
 export const catalog = JSON.parse(readFileSync('../guidance/build/catalog.json'));
 

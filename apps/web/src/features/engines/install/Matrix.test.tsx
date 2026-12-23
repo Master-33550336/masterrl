@@ -11,7 +11,7 @@ it('shows the hardware and drops stale or missing proof', () => {
     algorithm: 'ppo',
     hardware: 'cpu',
     label: 'Verified',
-    run: 'https://github.com/01fe25bec239-collab/masterrl/actions/runs/1',
+    run: 'https://github.com/Master-33550336/masterrl/actions/runs/1',
   };
   const expires = new Date(2000).toISOString();
   expect(evidence(cell, 1000)).toBeUndefined();

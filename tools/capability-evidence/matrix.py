@@ -13,7 +13,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 BUNDLES = ROOT / "crates/mrl-server/engines/first_party"
 OUTPUT = ROOT / "support-matrix.yaml"
-RUN = re.compile(r"https://github\.com/01fe25bec239-collab/masterrl/actions/runs/[1-9][0-9]*")
+RUN = re.compile(r"https://github\.com/Master-33550336/masterrl/actions/runs/[1-9][0-9]*")
 
 
 def verified_records(folder: Path, public_key: Path | None) -> list[dict]:

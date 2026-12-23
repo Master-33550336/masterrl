@@ -72,7 +72,7 @@
     "publish": [
       {
         "provider": "github",
-        "owner": "01fe25bec239-collab",
+        "owner": "Master-33550336",
         "repo": "masterrl",
         "releaseType": "release"
       }
