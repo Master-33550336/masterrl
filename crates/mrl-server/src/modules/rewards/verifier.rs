@@ -990,6 +990,7 @@ mod tests {
             created_by: "t".into(),
             created_at: time::OffsetDateTime::UNIX_EPOCH,
             finished_at: None,
+            dev_isolation: false,
         }
     }
 

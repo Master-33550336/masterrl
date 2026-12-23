@@ -12,8 +12,8 @@ use sqlx::Row;
 
 #[derive(utoipa::OpenApi)]
 #[openapi(
-    paths(versions, batches),
-    components(schemas(RlHistoryPage, RlHistoryRecord))
+    paths(versions, batches, isolation),
+    components(schemas(RlHistoryPage, RlHistoryRecord, RunIsolation))
 )]
 pub(super) struct Doc;
 
@@ -93,4 +93,31 @@ pub(super) async fn batches(
     Query(q): Query<RlHistoryQuery>,
 ) -> Result<Json<RlHistoryPage>, JobsError> {
     page(&db,&state,&ctx,run,q.after,"SELECT id, attempt_id, summary FROM rollout_batches WHERE run_id=$1 AND id>$2 ORDER BY id LIMIT 101").await
+}
+
+/// Whether the run's rewards and workers ran without a sandbox (Doc 06 §1.8.2 `dev_isolation`).
+#[derive(Serialize, utoipa::ToSchema)]
+pub(super) struct RunIsolation {
+    /// An attempt ran on a macOS or native Windows machine: built-in rewards and the worker
+    /// ran as plain processes, with no sandbox.
+    dev_isolation: bool,
+}
+
+#[utoipa::path(get, path = "/runs/{run}/isolation", tag="rl", operation_id="get_run_isolation",
+    params(("run" = String, Path)),
+    responses((status=200, body=RunIsolation),
+        (status=403, description="You cannot read this run", body=crate::error::Problem, content_type="application/problem+json"),
+        (status=404, description="No such run")))]
+pub(super) async fn isolation(
+    State(state): State<AppState>,
+    Extension(db): Extension<Db>,
+    ctx: RequestContext,
+    Path(run): Path<String>,
+) -> Result<Json<RunIsolation>, JobsError> {
+    let run = read_run(&state, &db, &ctx, &run, "runs.read").await?;
+    let dev_isolation = sqlx::query_scalar("SELECT job_dev_isolation($1)")
+        .bind(run.job_id)
+        .fetch_one(db.pool())
+        .await?;
+    Ok(Json(RunIsolation { dev_isolation }))
 }

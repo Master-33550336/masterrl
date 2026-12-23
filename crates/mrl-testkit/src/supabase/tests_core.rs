@@ -2526,6 +2526,9 @@ async fn every_route_answers_by_role_in_team_mode() {
         row(Method::POST, format!("{lab}/tools"), Action::RunsRead,Some(json!({"session":session49,"id":session49,"name":"list_runs","arguments":{"project_id":prj}}))),
         row(Method::POST, format!("{lab}/mcp/{session49}"), Action::RunsRead,Some(json!({"jsonrpc":"2.0","method":"ping","id":1}))),
         // <mrl:roles-routes P50> P50 role-table rows go right below this line.
+        // <mrl:roles-routes fix-rl> Judge calibration and the run's sandbox marker.
+        row(Method::POST, format!("/api/v1/reward-versions/{p29_rwdv}:calibrate"), Action::RewardsWrite, Some(json!({"dataset_version_id":"dsv_x"}))),
+        row(Method::GET, format!("/api/v1/runs/{run}/isolation"), Action::RunsRead, None),
     ]);
     // A run submission needs an Idempotency-Key (keys are per person).
     let key_for = |method: &Method, path: &str| -> &'static [(&'static str, &'static str)] {
@@ -2605,6 +2608,8 @@ async fn every_route_answers_by_role_in_team_mode() {
             ("POST", p) if p.ends_with("/runs:validate") => &[200],
             ("POST", "/api/v1/runs:preflight") => &[200, 422],
             // <mrl:roles-expected P29> P29 expected-status arms go right below this line.
+            // fix-rl: `dsv_x` is no human pairwise feedback export (MRL-RWD-922).
+            ("POST", p) if p.ends_with(":calibrate") => &[422],
             ("POST", p) if p.starts_with("/api/v1/reward-versions/") && p.ends_with(":preview") => {
                 &[422]
             }

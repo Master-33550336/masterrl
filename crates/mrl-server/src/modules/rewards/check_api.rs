@@ -149,6 +149,8 @@ pub struct ReportView {
     #[serde(with = "time::serde::rfc3339::option")]
     #[schema(value_type = Option<String>, format = DateTime)]
     pub finished_at: Option<OffsetDateTime>,
+    /// The rewards ran with no sandbox: the job ran on a macOS or native Windows machine.
+    pub dev_isolation: bool,
 }
 
 fn report_view(r: &ReportRow) -> ReportView {
@@ -165,6 +167,7 @@ fn report_view(r: &ReportRow) -> ReportView {
         created_by: r.created_by.clone(),
         created_at: r.created_at,
         finished_at: r.finished_at,
+        dev_isolation: r.dev_isolation,
     }
 }
 

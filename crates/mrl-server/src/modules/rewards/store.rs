@@ -150,6 +150,8 @@ pub struct ReportRow {
     pub created_at: OffsetDateTime,
     /// When it settled.
     pub finished_at: Option<OffsetDateTime>,
+    /// It ran on a machine with no sandbox (macOS or native Windows).
+    pub dev_isolation: bool,
 }
 
 /// Columns of [`VersionRow`] (a macro, so queries stay static strings).
@@ -170,7 +172,8 @@ macro_rules! reward_version_cols {
 macro_rules! reward_report_cols {
     () => {
         "id, org_id, project_id, version_id, other_version_id, mode, job_id, state, request, \
-         results, reason, artifact_id, created_by, created_at, finished_at"
+         results, reason, artifact_id, created_by, created_at, finished_at, \
+         job_dev_isolation(job_id) AS dev_isolation"
     };
 }
 

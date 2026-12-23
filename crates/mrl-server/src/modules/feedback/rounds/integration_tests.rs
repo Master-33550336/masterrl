@@ -2018,3 +2018,47 @@ async fn p46_audit_covers_rule_rewards_and_reports_duplicates() {
     );
     core.stop().await;
 }
+
+/// D-5/F-4: a run that ran on a machine with no sandbox says so through the API.
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn p46_run_on_a_mac_is_marked_dev_isolation() {
+    use crate::p22_telemetry::{seed_run_in, Seeded};
+    let (core, _sb, auth, org, project, _tmp) = setup().await;
+    let pool = Uuid::now_v7();
+    core.db
+        .seed(&format!(
+            "INSERT INTO compute_pools(id,org_id,name) VALUES ('{pool}','{}','Mixed')",
+            org.as_uuid()
+        ))
+        .await;
+    for (platform, expected) in [("PLATFORM_LINUX", false), ("PLATFORM_MACOS", true)] {
+        let seed = seed_run_in(
+            &core.db,
+            Seeded {
+                org: org.as_uuid(),
+                project: project.as_uuid(),
+                run: Uuid::now_v7(),
+                job: Uuid::now_v7(),
+                attempt: Uuid::now_v7(),
+                attempt_no: 1,
+                node: Uuid::now_v7(),
+            },
+            json!({}),
+        )
+        .await;
+        core.db.seed(&format!("INSERT INTO compute_nodes(id,pool_id,hostname,lifecycle,status,inventory)
+            VALUES ('{}','{pool}','{platform}','STATIC','ONLINE','{{\"platform\":\"{platform}\"}}')", seed.node)).await;
+        let reply = core
+            .call(
+                Method::GET,
+                &format!("/api/v1/runs/{}/isolation", seed.run_id()),
+                &auth,
+                None,
+            )
+            .await;
+        assert_eq!(reply.status, 200, "{}", reply.text());
+        assert_eq!(reply.json()["dev_isolation"], expected, "{platform}");
+    }
+    core.stop().await;
+}
