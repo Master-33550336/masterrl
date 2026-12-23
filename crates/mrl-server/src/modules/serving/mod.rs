@@ -275,7 +275,7 @@ impl Core {
         let mut launch = LaunchDeployment {
             deployment_id: id.simple().to_string(),
             model_version_id: model.into(),
-            config_json: serde_json::to_string(&op).map_err(unavailable)?,
+            config_json: mrl_agent::serving::encode(&op).map_err(unavailable)?,
             ..Default::default()
         };
         if let Operation::Start { role, .. } = op {
@@ -361,5 +361,52 @@ impl ServerModule for ServingModule {
                 Box::pin(openai::listen(listener, api, cancel))
             }),
         ]
+    }
+}
+
+#[cfg(test)]
+mod side_channel_tests {
+    //! The side channel matches `schemas/serving/*.v1` in both directions (ADR draft A-1).
+    use mrl_agent::serving::{decode, encode, Frame, Operation};
+    use serde_json::Value;
+
+    fn check<T: serde::Serialize + serde::de::DeserializeOwned>(schema: &str, examples: &[&str]) {
+        let schema: Value = serde_json::from_str(schema).unwrap();
+        let schema = jsonschema::draft202012::new(&schema).unwrap();
+        for text in examples {
+            let doc: Value = serde_json::from_str(text).unwrap();
+            assert!(schema.is_valid(&doc), "{text}");
+            let value: T = decode(text).unwrap_or_else(|| panic!("agent types reject {text}"));
+            let again: Value = serde_json::from_str(&encode(&value).unwrap()).unwrap();
+            assert_eq!(again, doc);
+            let mut other = doc.clone();
+            other["v"] = 2.into();
+            assert!(decode::<T>(&other.to_string()).is_none());
+            other.as_object_mut().unwrap().remove("v");
+            assert!(decode::<T>(&other.to_string()).is_none());
+        }
+    }
+
+    #[test]
+    fn operations_and_frames_match_their_schemas() {
+        check::<Operation>(
+            include_str!("../../../../../schemas/serving/operation.v1.schema.json"),
+            &[
+                include_str!("../../../../../tests/contracts/examples/serving/operation.v1/valid-start.json"),
+                include_str!("../../../../../tests/contracts/examples/serving/operation.v1/valid-renew.json"),
+                include_str!("../../../../../tests/contracts/examples/serving/operation.v1/valid-generate.json"),
+            ],
+        );
+        check::<Frame>(
+            include_str!("../../../../../schemas/serving/frame.v1.schema.json"),
+            &[
+                include_str!(
+                    "../../../../../tests/contracts/examples/serving/frame.v1/valid-output.json"
+                ),
+                include_str!(
+                    "../../../../../tests/contracts/examples/serving/frame.v1/valid-idle.json"
+                ),
+            ],
+        );
     }
 }

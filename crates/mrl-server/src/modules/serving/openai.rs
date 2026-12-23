@@ -155,7 +155,7 @@ impl Core {
         body: PlaygroundChat,
         retry: Retry,
     ) -> Result<PlaygroundReply> {
-        let id = scope::parse_id(&body.session_id, "session")?;
+        let id = crate::modules::playground::session_id(&body.session_id)?;
         let request = Request {
             model: body.session_id,
             messages: Some(body.messages),

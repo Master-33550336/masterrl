@@ -76,7 +76,8 @@ async fn only_named_members_can_issue_keys_and_revocation_is_immediate() {
          seconds',now())",
     )
         .bind(id).bind(org.as_uuid()).bind(project.as_uuid()).bind(who.to_string()).bind(node).bind(res).bind(Uuid::now_v7()).execute(core.db.pool()).await.unwrap();
-    let path = format!("/api/v1/projects/{project}/playground/sessions/{id}");
+    let dep = mrl_domain::ids::DeploymentId::from_uuid(id).to_string();
+    let path = format!("/api/v1/projects/{project}/playground/sessions/{dep}");
     let token = format!("{path}/token");
     for auth in [&peer, &stranger] {
         assert_eq!(
@@ -132,6 +133,7 @@ async fn only_named_members_can_issue_keys_and_revocation_is_immediate() {
     );
     for (auth, is_owner) in [(&own_pat, true), (&peer_pat, false)] {
         let result = core.call(Method::GET, &base, auth, None).await;
+        assert_eq!(result.json()["sessions"][0]["id"], dep.as_str());
         assert_eq!(
             result.json()["sessions"][0]["owner"],
             is_owner,
