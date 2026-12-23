@@ -386,6 +386,35 @@ async fn ranking_cannot_borrow_another_machines_runtime_or_launch_a_probe() {
         )
         .await;
     assert_eq!(refused.status, 404, "{}", refused.text());
+    // Another project's published reward and this project's draft are not visible either.
+    let (other, foreign, draft) = (
+        ProjectId::new(),
+        RewardVersionId::new(),
+        RewardVersionId::new(),
+    );
+    core.db.seed(&format!(
+        "INSERT INTO projects (id, org_id, workspace_id, slug, name)
+           SELECT '{other}', org_id, workspace_id, 'other', 'Other' FROM projects WHERE id = '{p}';
+         INSERT INTO reward_definitions(id,org_id,project_id,name,created_by) VALUES
+           ('{d1}','{o}','{other}','theirs','owner'), ('{d2}','{o}','{p}','draft','owner');
+         INSERT INTO reward_versions(id,org_id,project_id,reward_id,version_no,state,policy,content_sha256,hash_inputs,sandbox_tier,created_by) VALUES
+           ('{f}','{o}','{other}','{d1}',1,'PUBLISHED','{{}}',repeat('a',64),'{{}}','standard','owner'),
+           ('{r}','{o}','{p}','{d2}',1,'DRAFT','{{}}',repeat('a',64),'{{}}','standard','owner');",
+        o = org.as_uuid(), p = prj.as_uuid(), other = other.as_uuid(), d1 = Uuid::now_v7(),
+        d2 = Uuid::now_v7(), f = foreign.as_uuid(), r = draft.as_uuid(),
+    )).await;
+    for hidden in [foreign, draft] {
+        with_reward["reward_version_id"] = json!(hidden);
+        let res = core
+            .call(
+                Method::POST,
+                "/api/v1/guided/plan",
+                &auth,
+                Some(with_reward.clone()),
+            )
+            .await;
+        assert_eq!(res.status, 404, "{}", res.text());
+    }
     let (def, version) = (Uuid::now_v7(), RewardVersionId::new());
     core.db.seed(&format!(
         "INSERT INTO reward_definitions(id,org_id,project_id,name,created_by) VALUES ('{def}','{o}','{p}','exact','owner');
