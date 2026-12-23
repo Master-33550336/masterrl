@@ -155,22 +155,28 @@ function Start({
       const subject = formValue(fields, 'subject');
       const subjects = both && base ? [base.id, subject] : [subject];
       const ids: string[] = [];
-      for (const one of subjects) {
-        const body = {
-          node_id: formValue(fields, 'node'),
-          subject: one,
-          engine: formValue(fields, 'engine'),
-          idle_minutes: Number(fields.get('idle') ?? 30),
-        };
-        const receipt = await submit('serve:' + prj, body, (headers) =>
-          mrl().POST('/api/v1/projects/{prj}/playground/sessions', {
-            path: { prj },
-            headers,
-            body: { ...body, id: headers['Idempotency-Key'] ?? crypto.randomUUID() },
-          }),
-        );
-        await receipt.acknowledge?.();
-        ids.push(receipt.value.id);
+      try {
+        for (const one of subjects) {
+          const body = {
+            node_id: formValue(fields, 'node'),
+            subject: one,
+            engine: formValue(fields, 'engine'),
+            idle_minutes: Number(fields.get('idle') ?? 30),
+          };
+          const receipt = await submit('serve:' + prj, body, (headers) =>
+            mrl().POST('/api/v1/projects/{prj}/playground/sessions', {
+              path: { prj },
+              headers,
+              body: { ...body, id: headers['Idempotency-Key'] ?? crypto.randomUUID() },
+            }),
+          );
+          await receipt.acknowledge?.();
+          ids.push(receipt.value.id);
+        }
+      } catch (error) {
+        // Show (and let the person stop) what did start, so a retry doesn't start it twice.
+        if (ids.length > 0) started(ids);
+        throw error;
       }
       return ids;
     },
