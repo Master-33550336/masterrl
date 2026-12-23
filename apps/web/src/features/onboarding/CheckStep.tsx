@@ -2,6 +2,8 @@ import { useQuery } from '@tanstack/react-query';
 import { describeError } from '@mrl/api-client';
 import { AsyncView, Button, formatRange, Icon } from '@mrl/ui';
 import { mrl, type Schemas } from '../../app/session';
+import { AddThisComputer } from '../machines/AddMachine';
+import { useMachines } from '../machines/shared';
 import { StepFooter, type StepProps } from './StepFooter';
 
 /** Query key of `POST /api/v1/desktop/doctor` (it only reads this computer). */
@@ -100,6 +102,7 @@ export function CheckStep({ onBack, onNext, nextLabel }: StepProps) {
     queryFn: () => mrl().POST('/api/v1/desktop/doctor'),
     staleTime: Infinity,
   });
+  const machines = useMachines();
   return (
     <>
       <AsyncView
@@ -117,6 +120,11 @@ export function CheckStep({ onBack, onNext, nextLabel }: StepProps) {
           {report.isFetching ? 'Checking…' : 'Check again'}
         </Button>
       </div>
+      {machines.data && (
+        <div className="mt-4">
+          <AddThisComputer added={machines.data.items.some((m) => m.this_computer)} />
+        </div>
+      )}
       <StepFooter onBack={onBack} onNext={onNext} nextLabel={nextLabel} />
     </>
   );

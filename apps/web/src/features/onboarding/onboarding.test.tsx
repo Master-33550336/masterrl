@@ -1,11 +1,14 @@
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { http, HttpResponse } from 'msw';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { resetSession, setDesktopBridge } from '../../app/session';
 import { fakeBridge } from '../../app/session/fake-bridge';
 import { fakeCore } from '../../app/session/fake-core';
 import { getPrefs, setPrefs } from '../../app/prefs';
 import { renderDesktop, axeViolations } from '../../app/session/test-render';
+import { API_URL } from '../../lib/api';
+import { server } from '../../mocks/test-setup';
 
 afterEach(() => {
   setDesktopBridge(undefined);
@@ -25,6 +28,7 @@ describe('onboarding', () => {
       core.state.signIn = 'active';
       return Promise.resolve({ status: 'signed_in' });
     });
+    server.use(http.get(API_URL + '/api/v1/machines', () => HttpResponse.json({ items: [] })));
     const { router, container } = await renderDesktop('/welcome', { core, bridge: fake });
 
     expect(await screen.findByText('Step 1 of 4: Welcome')).toBeDefined();
@@ -56,6 +60,7 @@ describe('onboarding', () => {
     expect(screen.getByText(/needs an NVIDIA GPU/)).toBeDefined();
     expect(screen.getByText(/PyTorch/)).toBeDefined();
     expect(screen.getByText('Only 20 GB free.')).toBeDefined();
+    expect(await screen.findByRole('button', { name: 'Add this computer' })).toBeDefined();
     expect(await axeViolations(container)).toEqual([]);
     await user.click(screen.getByRole('button', { name: 'Start using MasterRL' }));
 
