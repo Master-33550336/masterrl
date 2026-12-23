@@ -489,5 +489,10 @@ async fn a_server_started_through_pg_ctl_is_watched() {
         .unwrap();
     kill_hard(pid);
     ended(server).await;
+
+    // After a failed clean stop, kill still ends a server that pg_ctl started.
+    let mut server = start().await.unwrap();
+    server.kill(&bins, &pgdata).await;
+    ended(server).await;
     cluster::stop_leftover(&bins, &pgdata).await;
 }

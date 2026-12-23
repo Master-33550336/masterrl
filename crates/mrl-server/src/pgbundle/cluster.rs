@@ -164,11 +164,32 @@ impl Server {
         }
     }
 
-    /// After a failed clean stop: kills and reaps a child server. A `pg_ctl` server is left
-    /// to the next start, which stops leftovers first.
-    pub async fn kill(&mut self) {
-        if let Server::Child(child) = self {
-            let _ = child.kill().await;
+    /// After a failed clean stop: kills and reaps a child server. A `pg_ctl` server gets
+    /// `pg_ctl stop -m immediate`, then `pg_ctl kill KILL` on the pid in `postmaster.pid`,
+    /// so it does not keep the data folder after the app quits.
+    pub async fn kill(&mut self, bins: &PgBinaries, pgdata: &Path) {
+        match self {
+            Server::Child(child) => {
+                let _ = child.kill().await;
+            }
+            Server::PgCtl => {
+                let mut cmd = tool(bins.tool("pg_ctl"));
+                cmd.arg("stop")
+                    .arg("-D")
+                    .arg(pgdata)
+                    .args(["-m", "immediate", "-w", "-t", "30"]);
+                if let Err(e) = run(cmd, "pg_ctl stop -m immediate").await {
+                    tracing::warn!(error = %e, "killing the database server");
+                    let pid = std::fs::read_to_string(pgdata.join("postmaster.pid"))
+                        .ok()
+                        .and_then(|t| t.lines().next().map(|l| l.trim().to_owned()));
+                    if let Some(pid) = pid {
+                        let mut cmd = tool(bins.tool("pg_ctl"));
+                        cmd.args(["kill", "KILL", &pid]);
+                        let _ = run(cmd, "pg_ctl kill").await;
+                    }
+                }
+            }
         }
     }
 

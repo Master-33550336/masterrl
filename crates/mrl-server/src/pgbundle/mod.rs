@@ -280,7 +280,7 @@ async fn supervise(s: Supervised, mut server: Server) {
             () = s.stop.cancelled() => {
                 if let Err(e) = cluster::stop(&s.bins, &s.pgdata).await {
                     tracing::error!(error = %e, "could not stop the database cleanly");
-                    server.kill().await;
+                    server.kill(&s.bins, &s.pgdata).await;
                 }
                 server.reap().await;
                 remove_socket_dir(&s.target);

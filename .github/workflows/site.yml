@@ -2,6 +2,9 @@ name: MasterRL site
 on:
   push:
     branches: [main]
+  # "Verified in the last 14 days" is decided at build time: rebuild daily so expired cells drop.
+  schedule:
+    - cron: '17 4 * * *'
 permissions:
   contents: read
 concurrency:
@@ -27,7 +30,7 @@ jobs:
           path: site/dist
   deploy:
     needs: build
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     permissions:
       pages: write
