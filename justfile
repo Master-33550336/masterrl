@@ -82,9 +82,9 @@ guidance-check:
 invariants:
     @cargo run -q -p mrl-invariants
 
-# Print the requirement -> tests report (needs the local registry)
-traceability:
-    uv run --script tools/traceability/report.py
+# Print the requirement -> tests report (needs the local registry; --ci prints milestone tests only)
+traceability *ARGS:
+    uv run --script tools/traceability/report.py {{ARGS}}
 
 [private]
 _cargo +args:

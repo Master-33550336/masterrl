@@ -1,0 +1,27 @@
+name: ci-traceability
+
+# Doc 12 §11, 1.0 scope: requirement -> milestone test -> workflow. Fails when the map in
+# tools/traceability/milestones.yaml names a missing test or workflow.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  report:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: 0.11.28
+      - name: Tool tests
+        working-directory: tools/traceability
+        run: uv run --no-project --with pyyaml==6.0.2 python -m unittest test_report
+      - name: Requirement -> milestone tests
+        run: uv run --script tools/traceability/report.py --ci . | tee -a "$GITHUB_STEP_SUMMARY"
