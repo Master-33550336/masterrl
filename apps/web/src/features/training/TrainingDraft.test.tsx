@@ -249,6 +249,11 @@ it.each([
   expect(saved).toHaveProperty('resources.roles.0.gpu', {});
 });
 
+it('sets no GPU-count cap of its own; the planner decides what fits', () => {
+  show(<Fields />, initial);
+  expect(screen.getByLabelText('Number of graphics processors').hasAttribute('max')).toBe(false);
+});
+
 it('does not revive a pending check after editing and reverting settings', async () => {
   let finish!: (answer: typeof success) => void;
   const pending = new Promise<typeof success>((resolve) => {

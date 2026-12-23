@@ -278,7 +278,6 @@ export function MachineStep({ draft, onChange }: WizardStepProps) {
         <input
           type="number"
           min={0}
-          max={128}
           value={Number(trainer.gpu_count ?? 0)}
           onChange={(e) => {
             set({ ...trainer, gpu_count: e.target.valueAsNumber || 0 });
