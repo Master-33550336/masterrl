@@ -93,6 +93,10 @@ pub mod reward_compare;
 #[path = "safety/rh04/mod.rs"]
 pub(crate) mod rh04;
 // <mrl:modules P47> P47 `pub mod` lines go right below this line.
+#[path = "engines/install/mod.rs"]
+pub mod engine_install;
+#[path = "safety/vl01/mod.rs"]
+pub(crate) mod vl01;
 // <mrl:modules P48> P48 `pub mod` lines go right below this line.
 // <mrl:modules P49> P49 `pub mod` lines go right below this line.
 // <mrl:modules P50> P50 `pub mod` lines go right below this line.
