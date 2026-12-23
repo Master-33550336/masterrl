@@ -373,12 +373,17 @@ async fn ranking_cannot_borrow_another_machines_runtime_or_launch_a_probe() {
             "{answer}"
         );
     }
-    // A reward goes through the same submission rules: unknown ones are refused, and a
-    // project's published version is carried into every built submission.
+    // Only a published reward of this project is accepted, and only methods that use a
+    // reward get it: this goal's SFT plans are built without it.
     let mut with_reward = body(prj);
     with_reward["reward_version_id"] = json!(RewardVersionId::new());
     let refused = core
-        .call(Method::POST, "/api/v1/guided/plan", &auth, Some(with_reward.clone()))
+        .call(
+            Method::POST,
+            "/api/v1/guided/plan",
+            &auth,
+            Some(with_reward.clone()),
+        )
         .await;
     assert_eq!(refused.status, 404, "{}", refused.text());
     let (def, version) = (Uuid::now_v7(), RewardVersionId::new());
@@ -390,13 +395,21 @@ async fn ranking_cannot_borrow_another_machines_runtime_or_launch_a_probe() {
     )).await;
     with_reward["reward_version_id"] = json!(version);
     let planned = core
-        .call(Method::POST, "/api/v1/guided/plan", &auth, Some(with_reward))
+        .call(
+            Method::POST,
+            "/api/v1/guided/plan",
+            &auth,
+            Some(with_reward),
+        )
         .await;
     assert_eq!(planned.status, 200, "{}", planned.text());
-    for plan in planned.json()["plans"].as_array().unwrap() {
-        if !plan["submission"].is_null() {
-            assert_eq!(plan["submission"]["reward_version_id"], json!(version), "{plan}");
-        }
+    let plans = planned.json()["plans"].as_array().unwrap().clone();
+    assert!(plans.iter().any(|p| !p["submission"].is_null()));
+    for plan in plans {
+        assert!(
+            plan["submission"].get("reward_version_id").is_none(),
+            "{plan}"
+        );
     }
     let probes: i64 =
         sqlx::query_scalar("SELECT count(*) FROM jobs WHERE subject_ref->>'kind' = 'run_probe'")

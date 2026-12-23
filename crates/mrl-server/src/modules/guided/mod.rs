@@ -204,11 +204,10 @@ async fn plan(
     let dataset = dataset(&ctx.db, (org, project), body.data).await?;
     let model = model(&ctx.db, (org, project), body.base_model_version_id).await?;
     let machines = preflight::inventory(&ctx.db, org, None).await?;
-    // Checked by the submission rules below like any run's reward.
-    let reward = body
-        .reward_version_id
-        .map(|id| scope::parse_id::<RewardVersionId>(&id, "reward version"))
-        .transpose()?;
+    let reward = match body.reward_version_id {
+        Some(id) => Some(published_reward(&ctx.db, (org, project), &id).await?),
+        None => None,
+    };
     let mut plans = Vec::new();
 
     for recipe_id in goal
@@ -310,7 +309,10 @@ async fn plan(
                             "config": {"common": common, "engine": engine_settings},
                             "resources": resources,
                         });
-                        if let Some(reward) = &reward {
+                        // Only methods that learn from a reward get it (manifest `requires`).
+                        if let Some(reward) =
+                            reward.filter(|_| takes_reward(&engine.manifest, method))
+                        {
                             body["reward_version_id"] = json!(reward.to_string());
                         }
                         let submission = serde_json::from_value(body.clone()).map_err(|e| {
@@ -575,6 +577,36 @@ fn recipe_settings(
     settings
 }
 
+/// A published reward version of this project, or 404.
+async fn published_reward(
+    db: &Db,
+    (org, project): (Uuid, Uuid),
+    id: &str,
+) -> Result<RewardVersionId, JobsError> {
+    let id: RewardVersionId = scope::parse_id(id, "published reward version")?;
+    let row = crate::modules::rewards::store::version(db, id.as_uuid())
+        .await
+        .map_err(|e| crate::seams::SeamError::new("guided", format!("reading the reward: {e}")))?;
+    match row {
+        Some(v) if v.org_id == org && v.project_id == project && v.state == "PUBLISHED" => Ok(id),
+        _ => Err(JobsError::not_found("published reward version")),
+    }
+}
+
+/// Whether the engine's `method` uses a reward (`requires.signals.reward` is not `none`).
+fn takes_reward(manifest: &Value, method: &str) -> bool {
+    manifest["spec"]["algorithms"]
+        .as_array()
+        .is_some_and(|algos| {
+            algos.iter().any(|a| {
+                a["id"] == method
+                    && a.pointer("/requires/signals/reward")
+                        .and_then(Value::as_str)
+                        .is_some_and(|r| r != "none")
+            })
+        })
+}
+
 async fn dataset(
     db: &Db,
     (org, project): (Uuid, Uuid),
@@ -647,6 +679,19 @@ async fn model(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_methods_that_use_a_reward_take_one() {
+        let manifest = serde_json::json!({"spec": {"algorithms": [
+            {"id": "grpo", "requires": {"signals": {"reward": "required"}}},
+            {"id": "online", "requires": {"signals": {"reward": "optional"}}},
+            {"id": "sft", "requires": {"signals": {"reward": "none"}}}
+        ]}});
+        assert!(super::takes_reward(&manifest, "grpo"));
+        assert!(super::takes_reward(&manifest, "online"));
+        assert!(!super::takes_reward(&manifest, "sft"));
+        assert!(!super::takes_reward(&manifest, "missing"));
+    }
 
     #[test]
     fn a_machine_uses_the_largest_profile_it_can_hold() {

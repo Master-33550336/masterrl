@@ -739,10 +739,25 @@ mod family_tests {
         let family = |n: CapabilityRequires| n.family();
         assert_eq!(family(needs(&["rl.prompt.v1"], "required", "none")), "rl");
         assert_eq!(family(needs(&["rl.prompt.v1"], "optional", "none")), "rl");
-        assert_eq!(family(needs(&["distill.v1"], "none", "required")), "distillation");
-        assert_eq!(family(needs(&["pref.pairwise.v1"], "none", "none")), "preference");
-        assert_eq!(family(needs(&["rm.pairwise.v1"], "none", "none")), "preference");
-        assert_eq!(family(needs(&["pretrain.text.v1"], "none", "none")), "pretraining");
-        assert_eq!(family(needs(&["sft.messages.v1"], "none", "none")), "supervised");
+        assert_eq!(
+            family(needs(&["distill.v1"], "none", "required")),
+            "distillation"
+        );
+        assert_eq!(
+            family(needs(&["pref.pairwise.v1"], "none", "none")),
+            "preference"
+        );
+        assert_eq!(
+            family(needs(&["rm.pairwise.v1"], "none", "none")),
+            "preference"
+        );
+        assert_eq!(
+            family(needs(&["pretrain.text.v1"], "none", "none")),
+            "pretraining"
+        );
+        assert_eq!(
+            family(needs(&["sft.messages.v1"], "none", "none")),
+            "supervised"
+        );
     }
 }
