@@ -145,7 +145,7 @@ fn pw_arg(pwfile: &Path) -> OsString {
 /// ended, and a leftover after a core crash is stopped by the next start.
 pub enum Server {
     /// Our `postgres` child process.
-    Child(Child),
+    Child(Box<Child>),
     /// Started by `pg_ctl start`.
     PgCtl,
 }
@@ -324,7 +324,7 @@ pub(super) async fn launch_as(
             return Ok(if via_pg_ctl {
                 Server::PgCtl
             } else {
-                Server::Child(child)
+                Server::Child(Box::new(child))
             });
         }
         if started.elapsed() > START_TIMEOUT {
