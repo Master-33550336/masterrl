@@ -3801,3 +3801,87 @@ async fn pools_get_the_doc_20_lease_defaults() {
         Duration::from_secs(12)
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL (just test-integration)"]
+async fn a_gang_over_a_slow_link_is_placed_with_the_comm_time_warning() {
+    // ADR-032 through the tick: a 0.5 B full fine-tune in fp32 over 200 Mbit/s sends about
+    // 80 s per step; the job is placed anyway and its reason says why it may be slow.
+    let w = World::start(false).await;
+    let (a, b) = (w.agent(0).await, w.agent(0).await);
+    let run = w.run().await;
+    sqlx::query(
+        "WITH m AS (INSERT INTO models (id, org_id, project_id, name, created_by)
+                    VALUES ($2, $3, $4, 'm', 't') RETURNING id)
+         INSERT INTO model_versions (id, org_id, project_id, model_id, seq, source_kind, source_ref,
+                                     param_count, state, created_by)
+         SELECT base_model_version_id, org_id, project_id, (SELECT id FROM m), 1, 'hub', '{}',
+                500000000, 'IMPORTING', 't' FROM runs WHERE id = $1",
+    )
+    .bind(run)
+    .bind(Uuid::now_v7())
+    .bind(w.org)
+    .bind(w.project)
+    .execute(w.db.pool())
+    .await
+    .unwrap();
+    let ids = [a.node, b.node].map(mrl_domain::ids::NodeId::from_uuid);
+    let job = w
+        .queue_with(
+            json!({"roles":[{"role":"trainer","replicas":2,"gpu_count":0,"cpu_millis":100,
+                             "mem_bytes":1<<20,"node_ids":ids}]}),
+            Some(run),
+        )
+        .await;
+    // No Link Doctor result yet: the job waits (it is never placed without one).
+    w.until("waiting for a Link Doctor result", || async {
+        w.job(job).await.state_reason.is_some()
+    })
+    .await;
+    // The gang runs on Linux (or WSL2) machines; the test agents report this computer's OS.
+    w.db.seed(
+        r#"UPDATE compute_nodes SET inventory = inventory || '{"platform":"PLATFORM_LINUX"}'"#,
+    )
+    .await;
+    sqlx::query(
+        r#"INSERT INTO link_checks
+          (id,org_id,project_id,node_a,node_b,address,port,state,job_a,side_a,side_b,result,created_by,finished_at)
+         SELECT $1,org_id,$2,$3,$4,'192.0.2.10',29500,'DONE',$6,
+                '{"role":"listen","connected":true,"peer":"192.0.2.11","local_ip":"192.0.2.10","interface":"eth0"}',
+                '{"role":"connect","connected":true,"interface":"eth0"}',
+                '{"ready":true,"method":"tcp","a_to_b_mbps":200.0,"b_to_a_mbps":900.0}','test',now()
+           FROM compute_pools WHERE id=$5"#,
+    )
+    .bind(Uuid::now_v7())
+    .bind(w.project)
+    .bind(a.node)
+    .bind(b.node)
+    .bind(w.pool)
+    .bind(job)
+    .execute(w.db.pool())
+    .await
+    .unwrap();
+    w.until("the gang is placed", || async {
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM outbox_events WHERE aggregate_id=$1 AND type='job.placed'",
+        )
+        .bind(job)
+        .fetch_one(w.db.pool())
+        .await
+        .unwrap()
+            > 0
+    })
+    .await;
+    let reason: Value = sqlx::query_scalar(
+        "SELECT payload->'reason' FROM outbox_events WHERE aggregate_id=$1 AND type='job.placed'",
+    )
+    .bind(job)
+    .fetch_one(w.db.pool())
+    .await
+    .unwrap();
+    assert_eq!(reason["code"], "MRL-LINK-934", "{reason}");
+    assert!(
+        (reason["comm_seconds_per_step"].as_f64().unwrap() - 80.0).abs() < 0.1,
+        "{reason}"
+    );
+}

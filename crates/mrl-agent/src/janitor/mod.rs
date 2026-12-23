@@ -129,8 +129,10 @@ pub fn gpu_memory(
     ctx: &AgentContext,
     uuids: &HashSet<String>,
 ) -> std::collections::BTreeMap<String, u64> {
+    // Unified memory (Apple) counts every app's use: no baseline, no leftover check.
     ctx.hw
         .iter()
+        .filter(|b| !b.unified_memory())
         .filter_map(|b| b.sample().ok())
         .flatten()
         .filter(|s| uuids.contains(&s.uuid))
@@ -244,8 +246,7 @@ fn kill_cgroup(cg: &Path, token: &str) -> Option<usize> {
     Some(found.len())
 }
 
-/// Waits a few seconds for the attempt's GPUs to free their memory; reports the ones that don't.
-/// Waits up to 5 s for the attempt's GPUs to give their memory back (to the saved baseline
+/// Waits up to 30 s (Doc 07 §4.6) for the attempt's GPUs to give their memory back (to the saved baseline
 /// plus [`GPU_TOLERANCE_BYTES`]). A GPU that doesn't is reported to the core, which quarantines
 /// it until the memory is free (Doc 07 §4.6). Without a baseline (a record from an older
 /// agent) it is only a warning.
@@ -263,7 +264,7 @@ async fn gpu_residue(
             .map_or(GPU_RESIDUE_BYTES, |b| b + GPU_TOLERANCE_BYTES)
     };
     let mut left = Vec::new();
-    for _ in 0..10 {
+    for _ in 0..60 {
         left = gpu_memory(ctx, uuids)
             .into_iter()
             .filter(|(uuid, used)| *used > limit(uuid))
@@ -519,6 +520,45 @@ mod tests {
         assert_eq!(report.envs_removed, ["uv:sha256:old"]);
         assert!(!unused.exists());
         assert!(report.short_on_space.is_some(), "{report:?}");
+    }
+
+    /// Apple's unified memory is the whole computer's: another app's growth during an attempt
+    /// must never quarantine the Mac's only GPU (MRL-NODE-931).
+    #[tokio::test]
+    async fn unified_memory_is_never_reported_as_left_behind() {
+        use crate::hw::{fake::FakeHw, BackendInventory, GpuSample, HwBackend, HwEvent};
+        struct Unified(FakeHw);
+        impl HwBackend for Unified {
+            fn name(&self) -> &'static str {
+                "unified"
+            }
+            fn inventory(&self) -> crate::Result<Option<BackendInventory>> {
+                self.0.inventory()
+            }
+            fn sample(&self) -> crate::Result<Vec<GpuSample>> {
+                self.0.sample()
+            }
+            fn drain_events(&self) -> Vec<HwEvent> {
+                Vec::new()
+            }
+            fn unified_memory(&self) -> bool {
+                true
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let config = crate::config::AgentConfig {
+            state_dir: dir.path().join("state"),
+            ..crate::config::AgentConfig::default()
+        };
+        let hw = FakeHw::with_gpus(1, "Apple M3", 16 << 30);
+        hw.update_sample(0, |s| s.memory_used_bytes = 12 << 30);
+        let uuid = hw.sample().unwrap()[0].uuid.clone();
+        let ctx = AgentContext::with_hw(config, vec![Arc::new(Unified(hw))]).unwrap();
+        let uuids = HashSet::from([uuid.clone()]);
+        let baseline = std::collections::BTreeMap::from([(uuid, 1 << 30)]);
+        assert!(gpu_memory(&ctx, &uuids).is_empty());
+        assert!(gpu_residue(&ctx, &uuids, &baseline).await.is_empty());
+        assert!(ctx.gpu_events.take().is_empty());
     }
 
     #[test]

@@ -34,6 +34,11 @@ pub trait HwBackend: Send + Sync {
     fn sample(&self) -> Result<Vec<GpuSample>>;
     /// Hardware events (XID errors, out-of-memory, device loss) since the last call.
     fn drain_events(&self) -> Vec<HwEvent>;
+    /// True when the GPU shares the system's memory (Apple): its "used" reading is the whole
+    /// computer's, so it says nothing about what an attempt left behind.
+    fn unified_memory(&self) -> bool {
+        false
+    }
 }
 
 /// What one backend found.

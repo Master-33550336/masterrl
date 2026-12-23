@@ -161,6 +161,14 @@ mod tests {
                 mrl_storage::sha256_hex(b"192.168.1.20,192.168.1.9,192.168.1.21")
             )
         );
+        // The same literal is in the core's Link Doctor test (doctor/link.rs).
+        assert_eq!(
+            network_name(
+                &"10.0.0.1".parse().unwrap(),
+                &["10.0.0.2".parse().unwrap()].into()
+            ),
+            "mrl-trainers-186e4ccebfa49a0fcb33ef6b180cba0b87793e6315fad20a431b59d6f14ad8f9"
+        );
         assert!(!provisioned()
             .iter()
             .any(|n| n == &network_name(&local, &peers)));

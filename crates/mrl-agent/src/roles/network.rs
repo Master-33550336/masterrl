@@ -7,6 +7,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 
 const HELPER: &str = "/usr/local/libexec/mrl-rollout-network";
+#[cfg(unix)]
 const POLICY: &str = "/etc/masterrl/rollout-network.toml";
 
 /// True when an admin installed the root-owned rollout network helper and its peer policy

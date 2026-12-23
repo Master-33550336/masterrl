@@ -76,6 +76,8 @@ pub struct MachineFacts {
     pub trainer_networks: BTreeSet<String>,
     /// The rollout network helper is installed.
     pub rollout_helper: bool,
+    /// Its agent reports the two fields above (agents before 1.0 send no boot time either).
+    pub reports_setup: bool,
 }
 
 impl MachineFacts {
@@ -124,6 +126,7 @@ impl MachineFacts {
                 .map(str::to_owned)
                 .collect(),
             rollout_helper: inv["rollout_network_helper"].as_bool() == Some(true),
+            reports_setup: inv["boot_time_unix_s"].as_u64().is_some_and(|t| t > 0),
         }
     }
 
@@ -647,10 +650,11 @@ fn setup_findings(
     }
     let mut out = Vec::new();
     for (m, local, peer) in [(a, ip_a, ip_b), (b, ip_b, ip_a)] {
-        if !matches!(m.platform.as_str(), "PLATFORM_LINUX" | "PLATFORM_WSL2") {
+        // ponytail: an older agent can't say what is set up; the launch still names 932.
+        if !m.reports_setup || !matches!(m.platform.as_str(), "PLATFORM_LINUX" | "PLATFORM_WSL2") {
             continue;
         }
-        let name = mrl_agent::distributed::network::network_name(&local, &[peer].into());
+        let name = trainer_network(local, peer);
         if !m.trainer_networks.contains(&name) {
             out.push(finding(
                 "MRL-LINK-932",
@@ -675,6 +679,15 @@ fn setup_findings(
         }
     }
     out
+}
+
+/// The agent's private trainer network name for this machine and its one peer:
+/// `mrl-trainers-` + SHA-256 of `"<local>,<peer>"` (the agent's `network_name`).
+fn trainer_network(local: std::net::IpAddr, peer: std::net::IpAddr) -> String {
+    format!(
+        "mrl-trainers-{}",
+        mrl_storage::sha256_hex(format!("{local},{peer}").as_bytes())
+    )
 }
 
 fn list(ports: &[u16]) -> String {
@@ -1297,6 +1310,7 @@ mod tests {
             Some(
                 &json!({"platform": platform, "disk_free_bytes": 100u64 << 30,
                 "cuda_runtime": "12.4", "wsl2_mirrored_networking": true,
+                "boot_time_unix_s": 1_700_000_000u64,
                 "gpus": [{"vendor": "nvidia", "driver_version": "550.1"}]}),
             ),
             Some("0.7.0".into()),
@@ -1356,10 +1370,7 @@ mod tests {
         let ip = |s: &str| s.parse::<std::net::IpAddr>().unwrap();
         // b already has its trainer network and the rollout helper.
         b.trainer_networks
-            .insert(mrl_agent::distributed::network::network_name(
-                &ip("10.0.0.2"),
-                &[ip("10.0.0.1")].into(),
-            ));
+            .insert(trainer_network(ip("10.0.0.2"), ip("10.0.0.1")));
         b.rollout_helper = true;
         let sa = LinkSide {
             local_ip: Some("10.0.0.1".into()),
@@ -1380,9 +1391,11 @@ mod tests {
             found,
             [("MRL-LINK-932", Some("a")), ("MRL-LINK-933", Some("a"))]
         );
-        let want = mrl_agent::distributed::network::network_name(
-            &ip("10.0.0.1"),
-            &[ip("10.0.0.2")].into(),
+        let want = trainer_network(ip("10.0.0.1"), ip("10.0.0.2"));
+        // The same literal is in the agent's network_name test.
+        assert_eq!(
+            want,
+            "mrl-trainers-186e4ccebfa49a0fcb33ef6b180cba0b87793e6315fad20a431b59d6f14ad8f9"
         );
         assert!(r.findings[0].detail.contains(&want));
         assert!(r.ready, "setup is needed for training, not for the check");
@@ -1390,6 +1403,12 @@ mod tests {
         let mac = nvidia("m", "PLATFORM_MACOS");
         assert!(setup_findings(&mac, ip("10.0.0.1"), &mac, ip("10.0.0.2")).is_empty());
         assert!(setup_findings(&a, ip("127.0.0.1"), &a, ip("127.0.0.1")).is_empty());
+        // An older agent reports neither field: no findings it could never clear.
+        let old = MachineFacts {
+            reports_setup: false,
+            ..nvidia("o", "PLATFORM_LINUX")
+        };
+        assert!(setup_findings(&old, ip("10.0.0.1"), &old, ip("10.0.0.2")).is_empty());
     }
 
     #[test]

@@ -1191,6 +1191,27 @@ pub const REGISTRY: &[(ErrorCode, &str)] = &[
     // <mrl:errors P48> rows for P48 go right below this line.
     // <mrl:errors P49> rows for P49 go right below this line.
     // <mrl:errors P50> rows for P50 go right below this line.
+    // Architecture fix pass, agent workstream (930-934).
+    (
+        code(ErrorFamily::Node, 930),
+        "A GPU stopped responding and is set aside.",
+    ),
+    (
+        code(ErrorFamily::Node, 931),
+        "A GPU kept memory after a job ended.",
+    ),
+    (
+        code(ErrorFamily::Link, 932),
+        "These machines need a private trainer network first.",
+    ),
+    (
+        code(ErrorFamily::Link, 933),
+        "Separate rollout machines need the rollout network helper.",
+    ),
+    (
+        code(ErrorFamily::Link, 934),
+        "The link between these machines will slow training.",
+    ),
 ];
 
 /// Every code with its title: the registry plus every capability rejection.
