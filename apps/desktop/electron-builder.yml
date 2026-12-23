@@ -43,7 +43,8 @@ nsis:
   perMachine: false
   runAfterFinish: false
 linux:
-  artifactName: MasterRL-${version}-linux-x64.${ext}
+  # electron-builder's ${arch} says x86_64/amd64/aarch64 per format; keep one name per arch.
+  artifactName: MasterRL-${version}-linux-${env.MRL_LINUX_ARCH}.${ext}
   target: [AppImage, deb, rpm]
   executableName: masterrl
   category: Development
