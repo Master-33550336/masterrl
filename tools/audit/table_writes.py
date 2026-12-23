@@ -121,7 +121,9 @@ def problems(found: dict[str, dict[str, list[str]]]) -> list[str]:
             continue
         for module in sorted(set(by_module) - allowed):
             for where in by_module[module]:
-                out.append(f"{where}: {module} writes {table}, owned by {', '.join(sorted(allowed))}")
+                out.append(
+                    f"{where}: {module} writes {table}, owned by {', '.join(sorted(allowed))}"
+                )
     return out
 
 

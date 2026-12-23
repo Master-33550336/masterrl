@@ -51,7 +51,7 @@ class TableWritesTest(unittest.TestCase):
                 "team/mod.rs": (
                     'sqlx::query("SELECT * FROM jobs FOR UPDATE SKIP LOCKED");\n'
                     'sqlx::query("INSERT INTO t VALUES (1) ON CONFLICT DO UPDATE SET a = 1");\n'
-                    '// UPDATE jobs SET x = 1\n'
+                    "// UPDATE jobs SET x = 1\n"
                     '#[cfg(test)]\nmod tests { fn t() { "UPDATE jobs SET x = 1"; } }\n'
                 ),
                 "team/integration_tests.rs": '"DELETE FROM jobs"',
