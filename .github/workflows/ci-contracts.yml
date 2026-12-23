@@ -85,6 +85,9 @@ jobs:
       - name: JSON Schemas and examples
         run: uv run --script tests/contracts/check_schemas.py
 
+      - name: modules write only their own tables (Doc 13 R2)
+        run: uv run --script tools/audit/table_writes.py
+
       - name: golden round-trip (Python)
         run: |
           uv sync --locked

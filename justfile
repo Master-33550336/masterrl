@@ -70,6 +70,10 @@ e2e:
 audit-placeholders:
     uv run --script tools/audit/placeholders.py
 
+# Fail when a server module writes another module's table (Doc 13 R2)
+audit-table-writes:
+    uv run --script tools/audit/table_writes.py
+
 # Fail if this branch edits paths outside a part, e.g. `just audit-ownership PART=P04 BASE=wave-00-done`
 audit-ownership *ARGS:
     uv run --script tools/audit/ownership.py {{ARGS}}

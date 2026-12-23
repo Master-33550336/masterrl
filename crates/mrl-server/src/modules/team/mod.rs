@@ -115,17 +115,20 @@ impl StartupStep for RestoreRequests {
     }
     async fn run(&self) -> Result<(), SeamError> {
         let mut tx = self.0.begin().await?;
-        let restored = sqlx::query_as::<_, (Uuid, Uuid)>(
-            "WITH saved AS (DELETE FROM team_requests RETURNING job_id,original)
-             UPDATE jobs j SET resource_request=s.original FROM saved s WHERE j.id=s.job_id
-               AND j.state NOT IN ('COMPLETED','FAILED','CANCELLED','REJECTED')
-               AND j.resource_request IS DISTINCT FROM s.original RETURNING j.org_id,j.id",
+        let saved = sqlx::query_as::<_, (Uuid, serde_json::Value)>(
+            "DELETE FROM team_requests RETURNING job_id,original",
         )
         .fetch_all(&mut *tx)
         .await
         .map_err(crate::db::DbError::from)?;
         let sink = audit::PgAuditSink::new(self.0.clone());
-        for (org, job) in restored {
+        for (job, original) in saved {
+            // The jobs module owns `jobs` and writes the request back (Doc 13 R2).
+            let restored =
+                crate::modules::jobs::JobTransitions::restore_request(&mut tx, job, &original)
+                    .await
+                    .map_err(|e| SeamError::new("team", e.to_string()))?;
+            let Some(org) = restored else { continue };
             sink.record_in(
                 &mut tx,
                 audit::event(

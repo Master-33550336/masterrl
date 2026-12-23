@@ -123,6 +123,24 @@ fn is_live(s: JobAttemptState) -> bool {
 }
 
 impl JobTransitions {
+    /// Puts a saved `resource_request` back on job `id` if it is unfinished and differs (the
+    /// owner-side write for other modules, Doc 13 R2). Returns the job's org when it changed.
+    pub async fn restore_request(
+        tx: &mut Tx,
+        id: Uuid,
+        request: &Value,
+    ) -> Result<Option<Uuid>, JobsError> {
+        Ok(sqlx::query_scalar(
+            "UPDATE jobs SET resource_request = $2 WHERE id = $1
+               AND state NOT IN ('COMPLETED','FAILED','CANCELLED','REJECTED')
+               AND resource_request IS DISTINCT FROM $2 RETURNING org_id",
+        )
+        .bind(id)
+        .bind(request)
+        .fetch_optional(&mut **tx)
+        .await?)
+    }
+
     /// Reads a job and locks it for this transaction.
     pub async fn lock(tx: &mut Tx, org: Uuid, id: Uuid) -> Result<Option<JobRow>, JobsError> {
         Ok(sqlx::query_as::<_, JobRow>(concat!(
