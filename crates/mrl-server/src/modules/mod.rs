@@ -98,6 +98,10 @@ pub mod engine_install;
 #[path = "safety/vl01/mod.rs"]
 pub(crate) mod vl01;
 // <mrl:modules P48> P48 `pub mod` lines go right below this line.
+#[path = "serving/engines/llama_cpp/mod.rs"]
+pub(crate) mod llama_cpp;
+#[path = "serving/engines/llama_cpp/teacher.rs"]
+pub(crate) mod teacher;
 // <mrl:modules P49> P49 `pub mod` lines go right below this line.
 // <mrl:modules P50> P50 `pub mod` lines go right below this line.
 // </mrl:modules>

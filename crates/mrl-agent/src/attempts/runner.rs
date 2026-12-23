@@ -190,6 +190,11 @@ async fn prepare(
                 .envs
                 .materialize_for(rt, &id, &say, spec.distributed_trainer())
                 .await?;
+            if spec.engine == "builtin"
+                && matches!(spec.job_spec["task"].as_str(), Some("gguf" | "quantize"))
+            {
+                crate::envs::builtin::llama_cpp(&m).await?;
+            }
             envs.insert(rt.runtime_ref.clone(), m);
         }
     }

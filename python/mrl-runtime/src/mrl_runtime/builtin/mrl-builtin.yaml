@@ -6,7 +6,7 @@ apiVersion: mrl.dev/builtin/v1
 kind: BuiltinManifest
 metadata:
   name: mrl-builtin
-  version: 0.1.1
+  version: 0.1.2
   displayName: Built-in utilities
   license: Apache-2.0
 spec:
@@ -62,5 +62,7 @@ spec:
     # <mrl:job-kinds P46> P46 job kinds go right below this line.
     # <mrl:job-kinds P47> P47 job kinds go right below this line.
     # <mrl:job-kinds P48> P48 job kinds go right below this line.
+    - kind: QUANTIZE
+      sandbox: data_prep
     # <mrl:job-kinds P49> P49 job kinds go right below this line.
     # <mrl:job-kinds P50> P50 job kinds go right below this line.

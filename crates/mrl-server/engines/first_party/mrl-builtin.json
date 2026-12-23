@@ -8,7 +8,7 @@
       "displayName": "Built-in utilities",
       "license": "Apache-2.0",
       "name": "mrl-builtin",
-      "version": "0.1.1"
+      "version": "0.1.2"
     },
     "spec": {
       "adapter": {
@@ -47,6 +47,10 @@
         },
         {
           "kind": "CONVERT",
+          "sandbox": "data_prep"
+        },
+        {
+          "kind": "QUANTIZE",
           "sandbox": "data_prep"
         }
       ],

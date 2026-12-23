@@ -153,6 +153,9 @@ mod p46_rlhf;
 #[path = "../../mrl-server/src/modules/engines/install/integration_tests.rs"]
 mod p47_install;
 // <mrl:testkit P48> P48 `pub mod` lines go right below this line.
+#[cfg(test)]
+#[path = "../../mrl-server/src/modules/serving/engines/llama_cpp/integration_tests.rs"]
+mod p48_gguf;
 // <mrl:testkit P49> P49 `pub mod` lines go right below this line.
 // <mrl:testkit P50> P50 `pub mod` lines go right below this line.
 
