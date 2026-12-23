@@ -1,7 +1,7 @@
 import { Link } from '@tanstack/react-router';
 import { useId, useRef, useState, type ReactNode } from 'react';
 import { describeError, ProblemError } from '@mrl/api-client';
-import { AsyncView, Button, PageHeader, PlainError } from '@mrl/ui';
+import { AsyncView, Button, PageHeader, PlainError, StateChip } from '@mrl/ui';
 import { usePrefs } from '../../app/prefs';
 import type { Schemas } from '../../app/session';
 import { useBenchmarkVersion } from '../benchmarks/api';
@@ -17,7 +17,7 @@ import {
   type Evaluation,
   type Suite,
 } from './api';
-import { Field, IntervalCell, StateBadge } from './parts';
+import { Field, IntervalCell } from './parts';
 
 const METRICS = ['exact_match', 'contains', 'token_f1', 'rouge_l', 'loss'] as const;
 
@@ -376,7 +376,7 @@ export function EvaluationTable({ items }: { items: Evaluation[] }) {
                 </code>
               </td>
               <td className="py-2 pr-4">
-                <StateBadge state={e.state} />
+                <StateChip machine="evaluation" state={e.state} />
               </td>
               <td className="py-2 pr-4">
                 {r ? (

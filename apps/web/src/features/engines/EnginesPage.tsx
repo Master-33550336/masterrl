@@ -1,19 +1,18 @@
 import { describeError } from '@mrl/api-client';
 import { useQuery } from '@tanstack/react-query';
 import { Suspense, lazy, useMemo } from 'react';
-import { AsyncView, LoadingState, MaturityBadge, PageHeader, type Maturity } from '@mrl/ui';
+import {
+  AsyncView,
+  LoadingState,
+  MaturityBadge,
+  PageHeader,
+  type Maturity,
+  StateChip,
+} from '@mrl/ui';
 import { visibleFor } from '../../app/pages';
 import { usePrefs } from '../../app/prefs';
 import { mrl, type Schemas } from '../../app/session';
 import { enginesSlots } from './engines-slots.registry';
-
-const statusWords: Record<string, string> = {
-  PENDING_APPROVAL: 'Waiting for approval',
-  PROBING: 'Being checked',
-  ENABLED: 'Ready',
-  DISABLED: 'Turned off',
-  REVOKED: 'Withdrawn',
-};
 
 const hardwareWords: Record<string, string> = {
   cpu: 'CPU',
@@ -141,7 +140,7 @@ export default function EnginesPage() {
                   <ul className="ml-5 list-disc">
                     {engine.versions.map((v) => (
                       <li key={v.version}>
-                        {v.version}: {statusWords[v.status] ?? v.status}
+                        {v.version}: <StateChip machine="engineVersion" state={v.status} />
                         {Object.keys(v.hardware).length > 0 &&
                           ` · ${Object.entries(v.hardware)
                             .map(([h, s]) => `${hw(h)} ${s === 'ENABLED' ? 'passed' : 'failed'}`)

@@ -237,9 +237,7 @@ export function ReasonError({
           {problems.map((p, i) => (
             <li key={i}>
               {p.message} {p.hint}{' '}
-              {p.code && p.code !== code && (
-                <code className="text-xs text-fg-muted">{p.code}</code>
-              )}
+              {p.code && p.code !== code && <code className="text-xs text-fg-muted">{p.code}</code>}
             </li>
           ))}
         </ul>

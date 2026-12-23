@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEventStream, type StreamEvent } from '@mrl/ui';
+import { stateLabel, useEventStream, type FreshnessBadgeProps, type StreamEvent } from '@mrl/ui';
 import { mrl, type Schemas } from '../../app/session';
 
 export const runKey = (id: string) => ['training run', id];
@@ -18,11 +18,12 @@ function timestamp(value: unknown) {
   return typeof value === 'string' ? Date.parse(value) : undefined;
 }
 
-export function freshnessLabel(connected: boolean, now: number, updated: number) {
-  if (!connected) return 'Disconnected';
-  if (!updated) return 'Waiting for live updates';
+/** How fresh a run feed is, for the shared `FreshnessBadge` (Doc 10 §6). */
+export function freshnessOf(connected: boolean, now: number, updated: number): FreshnessBadgeProps {
+  if (!connected) return { freshness: 'stale', asOf: updated ? new Date(updated) : undefined };
+  if (!updated) return { freshness: 'delayed' };
   const age = Math.max(0, Math.floor((now - updated) / 1000));
-  return age < 15 ? 'Live' : String(age) + ' seconds old';
+  return age < 15 ? { freshness: 'live' } : { freshness: 'delayed', asOf: new Date(updated) };
 }
 
 export function useRunFeed(
@@ -78,7 +79,7 @@ export function useRunFeed(
     };
   }, [enabled]);
   const snapshot = timestamp(snapshotAt);
-  return freshnessLabel(stream.status === 'live' && enabled, now, Math.max(updated, snapshot || 0));
+  return freshnessOf(stream.status === 'live' && enabled, now, Math.max(updated, snapshot || 0));
 }
 
 export function useProgress(run: string) {
@@ -89,27 +90,9 @@ export function useProgress(run: string) {
   });
 }
 
-const words: Record<string, string> = {
-  CREATED: 'Setting up',
-  VALIDATING: 'Checking settings',
-  QUEUED: 'Waiting for a machine',
-  ALLOCATING: 'Choosing a machine',
-  PREPARING: 'Preparing files',
-  RUNNING: 'Learning',
-  PAUSING: 'Saving progress before pausing',
-  PAUSED: 'Paused',
-  RESUMING: 'Getting ready to continue',
-  FINALIZING: 'Checking the saved model',
-  COMPLETED: 'Training finished',
-  CANCELLING: 'Stopping',
-  CANCELLED: 'Stopped',
-  FAILED: 'Training stopped with a problem',
-  REJECTED: 'Training could not start',
-  RETRY_WAIT: 'Waiting to try again',
-};
-
+/** The shared plain label for a job state (one wording on every page). */
 export function statusWords(state: string) {
-  return words[state] ?? state;
+  return stateLabel('job', state);
 }
 
 export function progressLine(

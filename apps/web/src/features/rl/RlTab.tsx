@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Button, Histogram, LiveMetricsStore, TimeSeriesChart } from '@mrl/ui';
+import { Button, FreshnessBadge, Histogram, LiveMetricsStore, TimeSeriesChart } from '@mrl/ui';
 import { mrl, type Schemas } from '../../app/session';
 import { Failure, panel } from '../../app/shared';
 import { distribution } from '../rewards/preview';
@@ -279,8 +279,9 @@ export default function RlTab({ runId }: RunTabProps) {
       <section className={panel}>
         <h2 className="text-xl font-semibold">Reinforcement learning</h2>
         <p>
-          {freshness} · Rewards show how answers score. KL measures how far the model moves from its
-          reference. Entropy measures variety. Clip fraction tracks how often updates are limited.
+          <FreshnessBadge {...freshness} /> Rewards show how answers score. KL measures how far the
+          model moves from its reference. Entropy measures variety. Clip fraction tracks how often
+          updates are limited.
         </p>
         <Failure error={series.error} />
         {!series.data?.series.length && !series.isError && (

@@ -1,7 +1,7 @@
 import { submitOnce, useRegistrySubmission } from '../models/submission';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { PageHeader, Button } from '@mrl/ui';
+import { PageHeader, Button, StateChip } from '@mrl/ui';
 import { mrl, type Schemas } from '../../app/session';
 import {
   Field,
@@ -107,7 +107,7 @@ function Dataset({ ds }: { ds: string }) {
                 <a className={linkClass} href={recordHref('dataset-versions', v.id)}>
                   Version {v.seq}
                 </a>{' '}
-                · {v.state} · {v.schema_id}
+                <StateChip machine="datasetVersion" state={v.state} /> {v.schema_id}
               </p>
             ))}
           {versions.hasNextPage && (

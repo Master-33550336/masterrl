@@ -270,7 +270,7 @@ test('Advanced refusal, training, live loss, pause, resume, promotion and restar
   expect(pinned.status()).toBe(204);
   const beforeRestart = await metricStep();
   const restart = request.post(origin + '/restart-test-core', { headers });
-  await expect(page.getByText('Disconnected', { exact: true }).first()).toBeVisible({
+  await expect(page.getByText(/^Not up to date/).first()).toBeVisible({
     timeout: 35_000,
   });
   expect((await restart).status()).toBe(204);

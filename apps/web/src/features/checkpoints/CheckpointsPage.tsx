@@ -7,7 +7,9 @@ import { CheckpointList } from './CheckpointList';
 function Checkpoints({ project }: { project: string }) {
   const runs = useRuns(project);
   const [selected, select] = useState('');
-  const runNames = new Map(runs.data?.pages.flatMap((p) => p.items.map((run) => [run.id, run.name])));
+  const runNames = new Map(
+    runs.data?.pages.flatMap((p) => p.items.map((run) => [run.id, run.name])),
+  );
   return (
     <>
       <PageHeader

@@ -52,7 +52,6 @@ describe('RL setup', () => {
     expect(submission(draft)).not.toHaveProperty('guided');
     expect(submission(draft)?.reward_version_id).toBe('rwdv_a');
   });
-
 });
 describe('RL measurements', () => {
   it('uses the last snapshot value per step and drops invalid points', () => {

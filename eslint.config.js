@@ -21,6 +21,20 @@ const noRawApiFetch = {
   ],
 };
 
+// Pages show canonical states with `StateChip`/`stateLabel` from @mrl/ui, not their own word
+// maps (Doc 21 §4), so one state reads the same everywhere. A map is spotted by two keys of
+// the same state machine.
+// ponytail: add PENDING_APPROVAL+ENABLED once engines/install/Install.tsx uses StateChip.
+const localStateMaps = [
+  ['QUEUED', 'RUNNING'],
+  ['COMMITTED', 'CORRUPT'],
+  ['DRAFT', 'PUBLISHED'],
+  ['ONLINE', 'OFFLINE'],
+].map(([a, b]) => ({
+  selector: `ObjectExpression:has(> Property[key.name='${a}']):has(> Property[key.name='${b}'])`,
+  message: 'Show states with StateChip or stateLabel from @mrl/ui, not a local word map.',
+}));
+
 export default defineConfig(
   { ignores: ['**/dist/**', '**/release/**', '**/test-results/**', '**/playwright-report/**'] },
   js.configs.recommended,
@@ -44,6 +58,13 @@ export default defineConfig(
       ...reactHooks.configs.flat['recommended-latest'].rules,
       ...jsxA11y.flatConfigs.strict.rules,
       ...noRawApiFetch,
+    },
+  },
+  {
+    files: ['apps/web/**/*.{ts,tsx}'],
+    ignores: ['apps/web/src/mocks/**', '**/*.test.{ts,tsx}'],
+    rules: {
+      'no-restricted-syntax': [...noRawApiFetch['no-restricted-syntax'], ...localStateMaps],
     },
   },
   {

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { z } from 'zod';
-import { Button, LiveMetricsStore, ReasonError, TimeSeriesChart } from '@mrl/ui';
+import { Button, FreshnessBadge, LiveMetricsStore, ReasonError, TimeSeriesChart } from '@mrl/ui';
 import { mrl, type Schemas } from '../../app/session';
 import { CheckpointList } from '../checkpoints/CheckpointList';
 import { Failure, linkClass, recordHref, usePages } from '../../app/shared';
@@ -125,7 +125,7 @@ export function Metrics({ runId }: RunTabProps) {
   }, [metric, selection]);
   return (
     <View title="Metrics" error={catalog.error ?? points.error ?? tail.error}>
-      <p>{freshness}</p>
+      <FreshnessBadge {...freshness} />
       {series.length ? (
         <>
           <label>
@@ -235,7 +235,7 @@ export function Logs({ runId }: RunTabProps) {
   return (
     <View title="Logs" error={logs.error ?? download.error}>
       <div className="flex flex-wrap items-center gap-3">
-        <p>{freshness}</p>
+        <FreshnessBadge {...freshness} />
         <Button
           disabled={download.isPending}
           variant="secondary"

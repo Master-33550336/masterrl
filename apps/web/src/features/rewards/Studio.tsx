@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Button, PageHeader } from '@mrl/ui';
+import { Button, PageHeader, stateLabel } from '@mrl/ui';
 import { mrl, type Schemas } from '../../app/session';
 import {
   Project,
@@ -174,7 +174,8 @@ function Versions({
             >
               {record.versions.map((v) => (
                 <option key={v.id} value={v.id}>
-                  Version {v.version_no} · {v.id === current.id ? current.state : v.state}
+                  Version {v.version_no} ·{' '}
+                  {stateLabel('rewardVersion', v.id === current.id ? current.state : v.state)}
                 </option>
               ))}
             </select>

@@ -1,3 +1,4 @@
+import { StateChip } from '@mrl/ui';
 import { z } from 'zod';
 import type { Schemas } from '../../app/session';
 import { linkClass, recordHref } from '../../app/shared';
@@ -71,11 +72,15 @@ export function VersionTable({
                 </a>
               )}
             </td>
-            <td>{v.state}</td>
+            <td>
+              <StateChip machine="modelVersion" state={v.state} />
+            </td>
             <td>{v.kind?.replaceAll('_', ' ') ?? 'Pending'}</td>
             <td>{v.param_count?.toLocaleString() ?? 'Unknown'}</td>
             <td>{v.license.spdx ?? v.license.kind ?? 'Unknown'}</td>
-            <td>{v.stage}</td>
+            <td>
+              <StateChip machine="modelVersionStage" state={v.stage} />
+            </td>
           </tr>
         ))}
       </tbody>

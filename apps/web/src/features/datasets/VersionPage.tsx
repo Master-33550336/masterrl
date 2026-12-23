@@ -3,7 +3,7 @@ import { ValidationReport, Statistics } from './Reports';
 import { WorkReport, useWorkReport } from './WorkReport';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { PageHeader, Button, ReasonError } from '@mrl/ui';
+import { PageHeader, Button, ReasonError, StateChip } from '@mrl/ui';
 import { mrl, type Schemas } from '../../app/session';
 import {
   Failure,
@@ -74,7 +74,8 @@ function Version({ dsv }: { dsv: string }) {
               View lineage
             </a>
             <p role="status">
-              {v.state} · {v.row_count?.toLocaleString() ?? 'Pending'} records
+              <StateChip machine="datasetVersion" state={v.state} />{' '}
+              {v.row_count?.toLocaleString() ?? 'Pending'} records
             </p>
             <ReasonError reason={v.state_reason} />
             {info.data?.sensitivity === 'restricted-pii' && (

@@ -102,6 +102,12 @@ export const stateMachines = {
     INVALID: ['Has problems', 'bad'],
     ARCHIVED: ['Archived', 'archived'],
   },
+  modelVersion: {
+    IMPORTING: ['Importing', 'progress'],
+    READY: ['Ready', 'ok'],
+    INVALID: ['Has problems', 'bad'],
+    ARCHIVED: ['Archived', 'archived'],
+  },
   rewardVersion: {
     DRAFT: ['Draft', 'new'],
     TESTING: ['Testing', 'progress'],
@@ -115,6 +121,21 @@ export const stateMachines = {
     ENABLED: ['Enabled', 'ok'],
     DISABLED: ['Disabled', 'stopped'],
     REVOKED: ['Revoked', 'bad'],
+  },
+  evaluation: {
+    PENDING: ['Running', 'progress'],
+    SCORING: ['Scoring answers', 'progress'],
+    READY: ['Done', 'ok'],
+    FAILED: ['Failed', 'bad'],
+    INVALID: ['Has problems', 'bad'],
+    BLOCKED: ['Blocked', 'bad'],
+    REJECTED: ['Rejected', 'bad'],
+  },
+  benchmarkVersion: {
+    IMPORTING: ['Importing', 'progress'],
+    CHECKING: ['Checking', 'progress'],
+    READY: ['Ready', 'ok'],
+    INVALID: ['Has problems', 'bad'],
   },
   feedbackItem: {
     PENDING: ['To do', 'wait'],

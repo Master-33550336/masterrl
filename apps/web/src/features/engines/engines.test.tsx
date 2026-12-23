@@ -89,7 +89,11 @@ describe('engines', () => {
     expect(screen.getByText('Your machines: Apple silicon.')).toBeDefined();
     const engines = screen.getByRole('list', { name: 'Engines' });
     expect(
-      within(engines).getByText(/0\.2\.0: Ready · CPU passed, NVIDIA GPU failed · sft, grpo/),
+      within(engines).getByText(
+        (_, el) =>
+          el?.tagName === 'LI' &&
+          /^0\.2\.0: Enabled · CPU passed, NVIDIA GPU failed · sft, grpo/.test(el.textContent),
+      ),
     ).toBeDefined();
     expect(await axeViolations(container)).toEqual([]);
   });

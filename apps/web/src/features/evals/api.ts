@@ -146,9 +146,3 @@ export function warningsOf(e: Evaluation): Warning[] {
 }
 
 /** Words for an evaluation's state. */
-export const stateWords: Record<string, string> = {
-  PENDING: 'Running',
-  SCORING: 'Scoring answers',
-  READY: 'Done',
-  FAILED: 'Failed',
-};

@@ -7,7 +7,7 @@ import { Project, projectSlug } from './shared';
 const post = vi.fn();
 const choose = vi.fn();
 const scope = vi.hoisted(() => ({
-  current: {} as { workspace?: { id: string }; project?: { id: string; name: string } },
+  current: {},
 }));
 vi.mock('./session', () => ({ mrl: () => ({ POST: post }) }));
 vi.mock('./scopes', () => ({

@@ -30,8 +30,7 @@ function useDraftState(project: string) {
       }),
   });
   const method = capabilities.data?.items.find(
-    (item) =>
-      item.algorithm === algo && (!engine || engine === item.engine + '@' + item.version),
+    (item) => item.algorithm === algo && (!engine || engine === item.engine + '@' + item.version),
   );
   const strategy = updateStrategy(config, schema.data);
   const body = !strategy && !schema.isSuccess ? null : submission(draft, strategy, method);
