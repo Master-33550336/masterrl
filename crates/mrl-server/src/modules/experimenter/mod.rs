@@ -582,6 +582,26 @@ async fn finish(c: &Call, session: Uuid, item: Entry, plan: &Plan) -> Result<Val
     out
 }
 
+/// Adds `price` (USD) to the session's spend if the total stays within `cap`. Spend is
+/// `numeric(18,6)` like provider spend, so the cap compares exact amounts.
+pub async fn reserve_spend(
+    tx: &mut Tx,
+    session: Uuid,
+    price: f64,
+    cap: f64,
+) -> std::result::Result<bool, sqlx::Error> {
+    let done = sqlx::query(
+        "UPDATE experiment_sessions SET spend = spend + $2::float8::numeric(18,6)
+          WHERE id = $1 AND spend + $2::float8::numeric(18,6) <= $3::float8::numeric(18,6)",
+    )
+    .bind(session)
+    .bind(price)
+    .bind(cap)
+    .execute(&mut **tx)
+    .await?;
+    Ok(done.rows_affected() == 1)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

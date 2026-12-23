@@ -1047,6 +1047,14 @@ impl CheckpointService {
         .execute(&mut *tx)
         .await?;
         super::cleanup::queue_staging(&mut tx, &row).await?;
+        crate::modules::lineage::LineageWriter::link(
+            &mut tx,
+            &storage_org(row.org_id),
+            crate::modules::lineage::NodeRef::new("run", row.run_id),
+            crate::modules::lineage::Relation::Produced,
+            crate::modules::lineage::NodeRef::new("ckpt", id),
+        )
+        .await?;
         if row.is_final {
             sqlx::query("UPDATE runs SET final_checkpoint_id = $2 WHERE id = $1")
                 .bind(row.run_id)

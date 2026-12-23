@@ -1132,3 +1132,33 @@ async fn train_and_eval_launch_check_remaining_time_and_estimates() {
     }
     core.stop().await;
 }
+
+/// B-9: session spend is exact money. Ten-cent and twenty-cent reservations fill a
+/// thirty-cent cap exactly (a float column refused the second), and one more cent is refused.
+#[tokio::test]
+#[ignore = "needs DATABASE_URL"]
+async fn session_spend_is_exact_money() {
+    let db = TestDb::new().await;
+    let session = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO experiment_sessions(id,org_id,project_id,owner_id,plan,deadline)
+         VALUES ($1,$2,$2,$2,'{}',now()+interval '1 hour')",
+    )
+    .bind(session)
+    .bind(Uuid::now_v7())
+    .execute(db.pool())
+    .await
+    .unwrap();
+    let mut tx = db.db().begin().await.unwrap();
+    let reserve = mrl_server::modules::experimenter::reserve_spend;
+    assert!(reserve(&mut tx, session, 0.1, 0.3).await.unwrap());
+    assert!(reserve(&mut tx, session, 0.2, 0.3).await.unwrap());
+    assert!(!reserve(&mut tx, session, 0.01, 0.3).await.unwrap());
+    let spend: String =
+        sqlx::query_scalar("SELECT spend::text FROM experiment_sessions WHERE id=$1")
+            .bind(session)
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap();
+    assert_eq!(spend, "0.300000");
+}

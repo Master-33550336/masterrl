@@ -1,9 +1,10 @@
 use crate::db::{Db, Tx};
 use crate::modules::audit::PgAuditSink;
+use crate::modules::events::{NewEvent, OutboxWriter};
 use crate::modules::jobs::{scope::org_text, JobsError};
 use crate::modules::nodes::lanes::{Admission, Delivery, LaneItem, LaneKind, LaneSink, SinkError};
 use crate::seams::{AuditEvent, AuditOutcome, AuditSink};
-use mrl_domain::ids::{ArtifactId, AttemptId, JobId, ProjectId};
+use mrl_domain::ids::{ArtifactId, AttemptId, JobId, ProjectId, RunId};
 use mrl_proto::agent::v1::agent_message::Body;
 use mrl_proto::worker::v1::{
     worker_message::Body as WorkerBody, PolicyVersionState, RolloutArchiveStaged,
@@ -119,6 +120,7 @@ async fn store_version(
     .bind(version)
     .fetch_optional(&mut **tx)
     .await?;
+    let stored = current.as_ref().map(|c| c.1);
     let mut next = state;
     let mut recovered = false;
     if let Some((owner, previous, mut kept, before_recovery)) = current {
@@ -208,6 +210,9 @@ async fn store_version(
     .bind(before_recovery)
     .execute(&mut **tx)
     .await?;
+    if next == PolicyVersionState::Active && stored != Some(PolicyVersionState::Active as i16) {
+        activated(tx, run, attempt, version, &summary).await?;
+    }
     super::policy::release(
         tx,
         attempt.as_uuid(),
@@ -217,6 +222,39 @@ async fn store_version(
     )
     .await?;
     Ok(true)
+}
+
+/// `run.policy_version_activated` (Doc 09 §5.4), on the run's aggregate, in the transaction
+/// that stores the ACTIVE state: rollout workers now sample from `version`.
+async fn activated(
+    tx: &mut Tx,
+    run: Uuid,
+    attempt: AttemptId,
+    version: i64,
+    summary: &Value,
+) -> Result<(), JobsError> {
+    let org: Uuid = sqlx::query_scalar("SELECT org_id FROM runs WHERE id = $1")
+        .bind(run)
+        .fetch_one(&mut **tx)
+        .await?;
+    let seq: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(max(aggregate_seq), 0) + 1 FROM outbox_events
+          WHERE aggregate_kind = 'run' AND aggregate_id = $1",
+    )
+    .bind(run)
+    .fetch_one(&mut **tx)
+    .await?;
+    let payload = json!({
+        "run_id": RunId::from_uuid(run).to_string(),
+        "attempt_id": attempt.to_string(),
+        "policy_version": version,
+        "trainer_step": summary["trainer_step"],
+    });
+    let e = NewEvent::new("run.policy_version_activated", "run", run, seq, payload)
+        .map_err(|e| JobsError::from(sqlx::Error::Protocol(format!("event payload: {e}"))))?
+        .org(org);
+    OutboxWriter::write(tx, &e).await?;
+    Ok(())
 }
 
 // The worker supplies a P19 artifact ID. Only its checked Parquet file for this

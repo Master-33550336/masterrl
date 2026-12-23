@@ -491,6 +491,62 @@ async fn resume_continues_paused_runs_in_place_and_finished_ones_as_a_branch() {
     w.core.stop().await;
 }
 
+/// H-1: a training submit records `run trained_on dsv|mv` under the run's org, and the
+/// 51020 backfill writes the same edges (and `produced` for committed checkpoints) for runs
+/// made before that, with the same org text as Rust.
+#[tokio::test]
+#[ignore = "needs DATABASE_URL"]
+async fn training_runs_record_their_inputs_and_the_backfill_matches() {
+    let w = world().await;
+    let run = RunId::from_str(&w.run).unwrap().as_uuid();
+    let (dsv, mv): (Vec<Uuid>, Uuid) = sqlx::query_as(
+        "SELECT c.dataset_version_ids, r.base_model_version_id FROM runs r
+           JOIN run_configs c ON c.run_id = r.id WHERE r.id = $1",
+    )
+    .bind(run)
+    .fetch_one(w.core.db.pool())
+    .await
+    .unwrap();
+    let edges = || async {
+        sqlx::query_as::<_, (String, String, String, Uuid)>(
+            "SELECT org_id, relation, to_kind, to_id FROM lineage_edges
+              WHERE from_kind = 'run' AND from_id = $1 ORDER BY relation, to_kind, to_id",
+        )
+        .bind(run)
+        .fetch_all(w.core.db.pool())
+        .await
+        .unwrap()
+    };
+    let org = w.org.to_string();
+    let e = |r: &str, k: &str, id: Uuid| (org.clone(), r.to_owned(), k.to_owned(), id);
+    assert_eq!(
+        edges().await,
+        [e("trained_on", "dsv", dsv[0]), e("trained_on", "mv", mv)]
+    );
+
+    // The checkpoints were seeded without a commit, so only the backfill links them.
+    w.core.db.seed("DELETE FROM lineage_edges").await;
+    w.core
+        .db
+        .seed(include_str!(
+            "../../../../migrations/51020_run_lineage_backfill.sql"
+        ))
+        .await;
+    let mut produced = [w.early.as_uuid(), w.latest.as_uuid()];
+    produced.sort();
+    assert_eq!(
+        edges().await,
+        [
+            e("produced", "ckpt", produced[0]),
+            e("produced", "ckpt", produced[1]),
+            e("trained_on", "dsv", dsv[0]),
+            e("trained_on", "mv", mv),
+        ],
+        "the WRITING checkpoint is not linked"
+    );
+    w.core.stop().await;
+}
+
 #[tokio::test]
 #[ignore = "needs DATABASE_URL"]
 async fn other_orgs_get_404_and_readers_without_runs_submit_get_403() {

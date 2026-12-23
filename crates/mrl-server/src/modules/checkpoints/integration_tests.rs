@@ -808,6 +808,36 @@ async fn happy_path_commits_lists_verifies_and_completes_the_job() {
             "checkpoint.committed"
         ]
     );
+    // Lineage (Doc 08 §3.4): the submit recorded the run's inputs, each commit its output.
+    let edges: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT org_id, relation, to_kind FROM lineage_edges
+          WHERE from_kind = 'run' AND from_id = $1 ORDER BY relation, to_kind",
+    )
+    .bind(run)
+    .fetch_all(env.db.pool())
+    .await
+    .unwrap();
+    let edge = |r: &str, k: &str| ("local".to_owned(), r.to_owned(), k.to_owned());
+    assert_eq!(
+        edges,
+        [
+            edge("produced", "ckpt"),
+            edge("produced", "ckpt"),
+            edge("trained_on", "dsv"),
+            edge("trained_on", "mv"),
+        ]
+    );
+    let produced: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT to_id FROM lineage_edges WHERE from_id = $1 AND relation = 'produced'
+          ORDER BY to_id",
+    )
+    .bind(run)
+    .fetch_all(env.db.pool())
+    .await
+    .unwrap();
+    let mut want = vec![first, last];
+    want.sort();
+    assert_eq!(produced, want);
 
     let r = env
         .get(&format!(
