@@ -1168,6 +1168,14 @@ pub const REGISTRY: &[(ErrorCode, &str)] = &[
         code(ErrorFamily::Link, 432),
         "The team server is unreachable.",
     ),
+    (
+        code(ErrorFamily::Auth, 950),
+        "This team invite is for a different email.",
+    ),
+    (
+        code(ErrorFamily::Link, 951),
+        "Confirm you trust this team server.",
+    ),
     // <mrl:errors P44> rows for P44 go right below this line.
     // <mrl:errors P45> rows for P45 go right below this line.
     // <mrl:errors P46> rows for P46 go right below this line.

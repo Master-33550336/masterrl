@@ -34,8 +34,55 @@ function parseInvite(link: string) {
   return null;
 }
 
+/** The core refused an address that is not yet trusted on this computer. */
+const untrusted = (error: unknown) => describeError(error).code === 'MRL-LINK-951';
+
+/** Asks once before this computer sends the sign-in to a new team server address. */
+function Trust({ address, accept }: { address: string; accept: () => void }) {
+  return (
+    <div role="alert" className="grid gap-2">
+      <p>
+        Trust <strong className="break-all">{address}</strong>? This computer sends your team
+        sign-in to it. Trust it only if the team owner gave you this address.
+      </p>
+      <Button onClick={accept}>Trust this team server</Button>
+    </div>
+  );
+}
+
+/** Tests the address without sending the sign-in, and says what to fix. */
+function Check({ address, transport }: { address: string; transport?: string }) {
+  const check = useMutation({
+    mutationFn: () =>
+      soloClient().POST('/api/v1/team/check', {
+        body: { address: address.trim(), transport: transport ?? null },
+      }),
+  });
+  return (
+    <div className="grid gap-1">
+      <Button
+        type="button"
+        disabled={!address.trim() || check.isPending}
+        onClick={() => {
+          check.mutate();
+        }}
+      >
+        {check.isPending ? 'Testing connection…' : 'Test connection'}
+      </Button>
+      {check.data && (
+        <p role="status" className={check.data.ok ? '' : 'text-danger'}>
+          {check.data.message}
+        </p>
+      )}
+      <Failure error={check.error} />
+    </div>
+  );
+}
+
 function Create({ onInstalled }: { onInstalled: (address: string) => void }) {
   const [node, setNode] = useState('');
+  const [address, setAddress] = useState('');
+  const [transport, setTransport] = useState('tailscale');
   const machines = useQuery({
     queryKey: ['team-solo', 'machines'],
     queryFn: () => soloClient().GET('/api/v1/machines'),
@@ -58,6 +105,7 @@ function Create({ onInstalled }: { onInstalled: (address: string) => void }) {
           node,
           address: formValue(f, 'address'),
           transport: formValue(f, 'transport'),
+          trust: f.has('trust'),
         });
       }}
     >
@@ -94,7 +142,7 @@ function Create({ onInstalled }: { onInstalled: (address: string) => void }) {
         Team name
         <input required className={control} name="name" maxLength={100} />
       </label>
-      <Transport />
+      <Transport onChange={setTransport} />
       <label>
         Team server address
         <input
@@ -103,16 +151,25 @@ function Create({ onInstalled }: { onInstalled: (address: string) => void }) {
           name="address"
           className={control}
           placeholder="https://lab.example.org:8443"
+          value={address}
+          onChange={(e) => {
+            setAddress(e.target.value);
+          }}
         />
       </label>
+      <label>
+        <input type="checkbox" name="trust" required /> This is my team server. Trust it on this
+        computer.
+      </label>
       <p className="text-sm text-fg-muted">
-        Add this address to team.trusted_cores in your app settings. For a direct connection,
-        install the HTTPS certificate on the machine first. Upgrading restarts the team service.
+        For a direct connection, install the HTTPS certificate on the machine first. Upgrading
+        restarts the team service.
       </p>
       <Button type="submit" disabled={!node || install.isPending}>
         {install.isPending ? 'Installing team server…' : 'Install team server'}
       </Button>
       <Failure error={install.error} />
+      {install.isSuccess && <Check address={address} transport={transport} />}
     </form>
   );
 }
@@ -278,7 +335,17 @@ function Workspace({ address, close }: { address: string; close: () => void }) {
       {view.isPending && <p role="status">Opening the team…</p>}
       {view.isError &&
         (describeError(view.error).code === 'MRL-LINK-432' ? (
-          <p role="alert">Team server unreachable — your running jobs are safe</p>
+          <>
+            <p role="alert">Team server unreachable — your running jobs are safe</p>
+            <Check address={address} />
+          </>
+        ) : untrusted(view.error) ? (
+          <Trust
+            address={address}
+            accept={() => {
+              update.mutate({ address, trust: true }, { onSuccess: () => void view.refetch() });
+            }}
+          />
         ) : (
           <Failure error={view.error} />
         ))}
@@ -416,6 +483,7 @@ function TeamEntry({ token }: { token: string }) {
                   />
                 </label>
                 <Button type="submit">Open team</Button>
+                <Check address={entry} />
               </form>
             </section>
             <form
@@ -448,7 +516,17 @@ function TeamEntry({ token }: { token: string }) {
               <Button type="submit" disabled={!invite || join.isPending}>
                 Join team
               </Button>
-              <Failure error={join.error} />
+              {invite && <Check address={invite.address} />}
+              {invite && untrusted(join.error) ? (
+                <Trust
+                  address={invite.address}
+                  accept={() => {
+                    join.mutate({ ...invite, trust: true });
+                  }}
+                />
+              ) : (
+                <Failure error={join.error} />
+              )}
             </form>
           </div>
           <Create onInstalled={setAddress} />

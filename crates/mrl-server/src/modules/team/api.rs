@@ -39,6 +39,16 @@ pub(super) fn forbidden() -> JobsError {
     )
     .into()
 }
+fn wrong_account() -> JobsError {
+    match mrl_domain::errors::ErrorCode::new(ErrorFamily::Auth, 950) {
+        Some(c) => JobsError::domain(
+            c,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "This invite is for a different email. Sign in with the invited account, or ask the owner for a new invite.",
+        ),
+        None => invalid(),
+    }
+}
 pub(super) fn invalid() -> JobsError {
     match mrl_domain::errors::ErrorCode::new(ErrorFamily::Auth, 431) {
         Some(c) => JobsError::domain(
@@ -156,6 +166,13 @@ pub(super) enum TeamChange {
     Invite {
         role: String,
         hours: u32,
+        /// Only the person signed in with this email can use the invite.
+        #[serde(default)]
+        email: Option<String>,
+    },
+    /// Withdraw an unused invite.
+    Withdraw {
+        invite: String,
     },
     Member {
         user: String,
@@ -190,6 +207,15 @@ pub(super) struct TeamMachine {
     name: String,
     status: String,
 }
+/// An invite nobody has used yet. Only owners see these.
+#[derive(Serialize, Deserialize, ToSchema)]
+pub(super) struct TeamInvite {
+    id: String,
+    role: Option<String>,
+    email: Option<String>,
+    /// Unix seconds.
+    expires: i64,
+}
 #[derive(Serialize, Deserialize, ToSchema)]
 pub(super) struct TeamOverview {
     revision: i64,
@@ -200,6 +226,8 @@ pub(super) struct TeamOverview {
     machines: Vec<TeamMachine>,
     queue: Vec<usage::TeamWaiting>,
     usage: Vec<usage::TeamUsage>,
+    #[serde(default)]
+    invites: Vec<TeamInvite>,
 }
 #[derive(Serialize, Deserialize, ToSchema)]
 pub(super) struct TeamHistory {
@@ -211,6 +239,25 @@ fn role(s: &str) -> Result<Role, JobsError> {
         .into_iter()
         .find(|r| r.is_human() && r.as_str() == s)
         .ok_or_else(|| bad("Choose a human team role."))
+}
+/// A plain email check; Supabase verified the address itself at sign-in.
+fn email(v: Option<String>) -> Result<Option<String>, JobsError> {
+    let Some(v) = v.map(|v| v.trim().to_lowercase()).filter(|v| !v.is_empty()) else {
+        return Ok(None);
+    };
+    match v.split_once('@') {
+        Some((a, b))
+            if !a.is_empty()
+                && b.contains('.')
+                && v.len() <= 320
+                && !v.contains(char::is_whitespace) =>
+        {
+            Ok(Some(v))
+        }
+        _ => Err(bad(
+            "Enter the teammate’s email address, or leave it empty for a link anyone can use once.",
+        )),
+    }
 }
 fn signature(key: &[u8], body: &str) -> Result<Hmac<Sha256>, JobsError> {
     let mut mac = <Hmac<Sha256> as KeyInit>::new_from_slice(key).map_err(|_| invalid())?;
@@ -270,6 +317,22 @@ pub(super) async fn join(
             return Err(invalid());
         }
         let invite = Uuid::parse_str(&c.id).map_err(|_| invalid())?;
+        let bound: Option<Option<String>> =
+            sqlx::query_scalar("SELECT i.email FROM team_invites i WHERE i.id=$1 AND i.org_id=$2")
+                .bind(invite)
+                .bind(id)
+                .fetch_optional(&mut *tx)
+                .await?;
+        if let Some(Some(bound)) = bound {
+            let mine: Option<String> =
+                sqlx::query_scalar("SELECT lower(email) FROM users WHERE id=$1")
+                    .bind(user.as_uuid())
+                    .fetch_one(&mut *tx)
+                    .await?;
+            if mine.as_deref() != Some(bound.as_str()) {
+                return Err(wrong_account());
+            }
+        }
         let redeemed=sqlx::query("UPDATE team_invites i SET used_by=$1 WHERE id=$2 AND org_id=$3 AND used_by IS NULL AND NOT withdrawn
             AND expires_at=to_timestamp($4) AND expires_at>clock_timestamp()
             AND EXISTS(SELECT FROM role_bindings r WHERE r.org_id=i.org_id AND r.scope_kind='org' AND r.principal_id=i.issuer AND r.principal_kind='user' AND r.role='owner')")
@@ -372,8 +435,13 @@ pub(super) async fn manage(
             .await?;
             record(&mut tx, &state, &ctx, org, "team.delete", &id).await?;
         }
-        TeamChange::Invite { role: r, hours } => {
+        TeamChange::Invite {
+            role: r,
+            hours,
+            email: to,
+        } => {
             let role = role(&r)?;
+            let to = email(to)?;
             if role == Role::Owner || !(1..=168).contains(&hours) {
                 return Err(bad(
                     "Choose a non-owner role and an expiry between 1 and 168 hours.",
@@ -386,8 +454,8 @@ pub(super) async fn manage(
                     .await?;
             let token = Uuid::new_v4();
             let expires = OffsetDateTime::now_utc().unix_timestamp() + i64::from(hours) * 3600;
-            sqlx::query("INSERT INTO team_invites(id,org_id,issuer,expires_at) VALUES($1,$2,$3,to_timestamp($4))")
-                .bind(token).bind(o).bind(actor.as_uuid()).bind(expires as f64).execute(&mut *tx).await?;
+            sqlx::query("INSERT INTO team_invites(id,org_id,issuer,expires_at,email,role) VALUES($1,$2,$3,to_timestamp($4),$5,$6)")
+                .bind(token).bind(o).bind(actor.as_uuid()).bind(expires as f64).bind(&to).bind(role.as_str()).execute(&mut *tx).await?;
             reply.invite = Some(
                 Invite {
                     id: token.to_string(),
@@ -405,6 +473,28 @@ pub(super) async fn manage(
                 org,
                 "team.invite",
                 &format!("{token}/{role}"),
+            )
+            .await?;
+        }
+        TeamChange::Withdraw { invite } => {
+            let invite = Uuid::parse_str(&invite).map_err(|_| JobsError::not_found("invite"))?;
+            let withdrawn = sqlx::query(
+                "UPDATE team_invites SET withdrawn=true WHERE id=$1 AND org_id=$2 AND used_by IS NULL AND NOT withdrawn",
+            )
+            .bind(invite)
+            .bind(o)
+            .execute(&mut *tx)
+            .await?;
+            if withdrawn.rows_affected() != 1 {
+                return Err(JobsError::not_found("open invite"));
+            }
+            record(
+                &mut tx,
+                &state,
+                &ctx,
+                org,
+                "team.invite_withdraw",
+                &invite.to_string(),
             )
             .await?;
         }
@@ -503,7 +593,7 @@ pub(super) async fn overview(
     Caller(ctx): Caller,
     Path(id): Path<String>,
 ) -> Result<Json<TeamOverview>, JobsError> {
-    let (org, _, mut tx) = begin(&db, &state, &ctx, &id, "tenancy.read").await?;
+    let (org, me, mut tx) = begin(&db, &state, &ctx, &id, "tenancy.read").await?;
     let o = org.as_uuid();
     let (revision, preemption, transport, personal): (i64, bool, String, Vec<Uuid>) =
         sqlx::query_as(
@@ -536,6 +626,29 @@ pub(super) async fn overview(
         .bind(o).fetch_all(&mut *tx).await?.into_iter().map(|(n,name,status)|TeamMachine{id:NodeId::from_uuid(n).to_string(),name,status}).collect();
     let queue = usage::queue(&mut tx, o).await?;
     let usage = usage::totals(&mut tx, o).await?;
+    let manager = tenancy::roles_allowing(
+        tenancy::action_from_str("tenancy.manage_members").ok_or_else(forbidden)?,
+    );
+    let invites = sqlx::query_as::<_, (Uuid, Option<String>, Option<String>, i64)>(
+        "SELECT i.id,i.role,i.email,extract(epoch FROM i.expires_at)::bigint FROM team_invites i
+         WHERE i.org_id=$1 AND i.used_by IS NULL AND NOT i.withdrawn AND i.expires_at>now()
+         AND EXISTS(SELECT FROM role_bindings b WHERE b.org_id=$1 AND b.principal_kind='user'
+           AND b.principal_id=$2 AND b.scope_kind='org' AND b.role=ANY($3))
+         ORDER BY i.expires_at,i.id",
+    )
+    .bind(o)
+    .bind(me.as_uuid())
+    .bind(manager)
+    .fetch_all(&mut *tx)
+    .await?
+    .into_iter()
+    .map(|(id, role, email, expires)| TeamInvite {
+        id: id.to_string(),
+        role,
+        email,
+        expires,
+    })
+    .collect();
     record(&mut tx, &state, &ctx, org, "team.overview", &id).await?;
     tx.commit().await?;
     Ok(Json(TeamOverview {
@@ -547,6 +660,7 @@ pub(super) async fn overview(
         machines,
         queue,
         usage,
+        invites,
     }))
 }
 
