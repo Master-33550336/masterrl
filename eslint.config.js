@@ -24,12 +24,12 @@ const noRawApiFetch = {
 // Pages show canonical states with `StateChip`/`stateLabel` from @mrl/ui, not their own word
 // maps (Doc 21 §4), so one state reads the same everywhere. A map is spotted by two keys of
 // the same state machine.
-// ponytail: add PENDING_APPROVAL+ENABLED once engines/install/Install.tsx uses StateChip.
 const localStateMaps = [
   ['QUEUED', 'RUNNING'],
   ['COMMITTED', 'CORRUPT'],
   ['DRAFT', 'PUBLISHED'],
   ['ONLINE', 'OFFLINE'],
+  ['PENDING_APPROVAL', 'ENABLED'],
 ].map(([a, b]) => ({
   selector: `ObjectExpression:has(> Property[key.name='${a}']):has(> Property[key.name='${b}'])`,
   message: 'Show states with StateChip or stateLabel from @mrl/ui, not a local word map.',
