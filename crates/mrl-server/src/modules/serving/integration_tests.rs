@@ -192,6 +192,18 @@ async fn only_named_members_can_issue_keys_and_revocation_is_immediate() {
         request().bearer_auth(key).send().await.unwrap().status(),
         404
     );
+    // The model is the session id, `dep_…` or a bare UUID: past the model check, the
+    // unusable temperature is refused before any dispatch.
+    for model in [dep.clone(), id.to_string()] {
+        let r = reqwest::Client::new()
+            .post(&url)
+            .bearer_auth(key)
+            .json(&json!({"model":model,"prompt":"Hello","temperature":1e-50}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 422, "{model}");
+    }
     let mut statuses = Vec::new();
     for revoke in [true, false] {
         let (issuer, tid) = pat(&owner, "*").await;

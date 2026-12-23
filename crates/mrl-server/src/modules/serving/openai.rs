@@ -450,7 +450,8 @@ async fn request(
         let request: Request = serde_json::from_slice(&bytes)
             .map_err(|_| invalid("Check your completion request and model ID."))?;
         let model = request.model.clone();
-        if model != id.to_string() {
+        // The session id, as `dep_…` (A-10) or a bare UUID from older clients.
+        if crate::modules::playground::session_id(&model).ok() != Some(id) {
             return Err(JobsError::not_found("model"));
         }
         let chat = path.path() == "/v1/chat/completions";
