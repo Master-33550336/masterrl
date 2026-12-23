@@ -2799,7 +2799,7 @@ async fn secret_delete_and_rotation_never_interleave() {
             "org-a",
             id,
             mrl_domain::ids::RunId::new(),
-            "file",
+            "env",
         )
         .await
         .unwrap();
