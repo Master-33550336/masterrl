@@ -72,6 +72,12 @@ const maturities = { stable: 1, beta: 1, experimental: 1 };
 const yesNo = (need: string) => (need === 'none' ? '✘' : need === 'optional' ? 'optional' : '✔');
 
 /** Method cards from `GET /capabilities`, grouped by family (Doc 10 §4.5). */
+/** NoEngineForHardware, not probed yet, no machine: a missing machine is a note, not a block
+ * (Doc 10 §4.5 disables a method only for an unsupported model or data combination). */
+const hardwareCodes = new Set(['MRL-CAP-018', 'MRL-CAP-241', 'MRL-CAP-245']);
+const hardwareOnly = (item: Schemas['CapabilityItem']) =>
+  item.problems.every((p) => hardwareCodes.has(p.code));
+
 export function MethodStep({ draft, onChange }: WizardStepProps) {
   const { strategy, schema, capabilities } = useTrainingDraft();
   const config = object(draft.config);
@@ -135,7 +141,7 @@ export function MethodStep({ draft, onChange }: WizardStepProps) {
                         type="radio"
                         name="method"
                         checked={chosen}
-                        disabled={!item.runnable && !chosen}
+                        disabled={!item.runnable && !chosen && !hardwareOnly(item)}
                         onChange={() => {
                           pick(item);
                         }}
@@ -278,13 +284,14 @@ export function MachineStep({ draft, onChange }: WizardStepProps) {
         <input
           type="number"
           min={0}
+          max={1}
           value={Number(trainer.gpu_count ?? 0)}
           onChange={(e) => {
             set({ ...trainer, gpu_count: e.target.valueAsNumber || 0 });
           }}
         />
       </label>
-      <p>Use zero for training on the main processor.</p>
+      <p>One GPU per machine in 1.0. Use zero for training on the main processor.</p>
       {machines.data?.items.length === 0 && (
         <a href="#/machines" className="text-accent underline">
           Connect a machine

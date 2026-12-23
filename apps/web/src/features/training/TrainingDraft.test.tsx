@@ -249,9 +249,10 @@ it.each([
   expect(saved).toHaveProperty('resources.roles.0.gpu', {});
 });
 
-it('sets no GPU-count cap of its own; the planner decides what fits', () => {
+it('offers one GPU per machine, as 1.0 trains on one GPU per machine (ADR-048)', () => {
   show(<Fields />, initial);
-  expect(screen.getByLabelText('Number of graphics processors').hasAttribute('max')).toBe(false);
+  expect(screen.getByLabelText('Number of graphics processors').getAttribute('max')).toBe('1');
+  expect(screen.getByText(/One GPU per machine in 1.0/)).toBeTruthy();
 });
 
 it('does not revive a pending check after editing and reverting settings', async () => {
@@ -300,23 +301,44 @@ it('keeps an implicit strategy blocked when its schema fails to load', async () 
   });
 });
 
-it('groups methods from /capabilities by family, disables them with the reason, and picks the reward step from requires', async () => {
-  const item = (algorithm: string, family: string, reward: string, runnable = true) => ({
-    engine: 'trl',
-    version: '1',
-    algorithm,
-    display_name: algorithm.toUpperCase() + ' method',
-    maturity: 'stable',
-    runnable,
-    update_strategies: ['full'],
-    precision: [],
-    enabled_hardware: ['cpu'],
-    problems: runnable
-      ? []
-      : [{ code: 'MRL-CAP-018', message: 'Model too old.', hint: 'Pick another.' }],
-    family,
-    requires: { dataset_schemas: ['x.v1'], reward, reference: 'none', teacher: 'none' },
+const item = (algorithm: string, family: string, reward: string, problem?: string) => ({
+  engine: 'trl',
+  version: '1',
+  algorithm,
+  display_name: algorithm.toUpperCase() + ' method',
+  maturity: 'stable',
+  runnable: !problem,
+  update_strategies: ['full'],
+  precision: [],
+  enabled_hardware: ['cpu'],
+  problems: problem
+    ? [
+        problem === 'MRL-CAP-245'
+          ? { code: problem, message: 'No machine is online.', hint: 'Connect one.' }
+          : { code: problem, message: 'Model too old.', hint: 'Pick another.' },
+      ]
+    : [],
+  family,
+  requires: { dataset_schemas: ['x.v1'], reward, reference: 'none', teacher: 'none' },
+});
+
+it('keeps a method selectable when only the hardware is missing, with the note', async () => {
+  get.mockImplementation((path: string) => {
+    if (path.endsWith('/schema')) return schema;
+    if (path.endsWith('/capabilities'))
+      return { hardware: [], items: [item('sft', 'supervised', 'none', 'MRL-CAP-245')] };
+    return { items: [] };
   });
+  function Picker() {
+    return <MethodStep {...useTrainingDraft()} level="beginner" />;
+  }
+  show(<Picker />, initial);
+  const sft = await screen.findByRole<HTMLInputElement>('radio', { name: /SFT method/ });
+  expect(sft.disabled).toBe(false);
+  screen.getByText(/No machine is online\. Connect one\./);
+});
+
+it('groups methods from /capabilities by family, disables them with the reason, and picks the reward step from requires', async () => {
   get.mockImplementation((path: string) => {
     if (path.endsWith('/schema')) return schema;
     if (path.endsWith('/capabilities'))
@@ -325,7 +347,7 @@ it('groups methods from /capabilities by family, disables them with the reason, 
         items: [
           item('sft', 'supervised', 'none'),
           item('new_rl', 'rl', 'required'),
-          item('dpo', 'preference', 'none', false),
+          item('dpo', 'preference', 'none', 'MRL-CAP-244'),
         ],
       };
     return { items: [] };
