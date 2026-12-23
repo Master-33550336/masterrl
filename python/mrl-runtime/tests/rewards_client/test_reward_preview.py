@@ -160,8 +160,9 @@ def test_calibration_scores_each_gold_pair_chosen_then_rejected(tmp: Path) -> No
         encoding="utf-8",
     )
     preview = {"n": 5, "seed": 3, "completion_field": "chosen", "rejected_field": "rejected"}
-    report, _, out = run(tmp, {"mode": "preview", "reward": reward(), "preview": preview},
-                         {"dataset": data})
+    report, _, out = run(
+        tmp, {"mode": "preview", "reward": reward(), "preview": preview}, {"dataset": data}
+    )
     rows = [json.loads(line) for line in (out / ROWS).read_text(encoding="utf-8").splitlines()]
     assert [r["i"] for r in rows] == list(range(10))
     assert [r["total"] for r in rows] == [1.0, 0.0] * 5, "chosen first, then rejected"

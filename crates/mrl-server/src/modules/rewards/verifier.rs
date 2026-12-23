@@ -333,7 +333,7 @@ fn calibration(rows: &[Row]) -> Result<Value, String> {
         }
     }
     let pairs = scored.len() / 2;
-    if scored.len() % 2 != 0 || scored.keys().copied().ne(0..scored.len() as u64) {
+    if !scored.len().is_multiple_of(2) || scored.keys().copied().ne(0..scored.len() as u64) {
         return Err("the calibration rows are not whole chosen and rejected pairs".into());
     }
     let votes: Vec<f64> = (0..pairs as u64)

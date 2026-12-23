@@ -5350,6 +5350,19 @@ class Restored(TypedDict):
     """The copy used."""
 
 
+class RewardCalibrationRequest(TypedDict):
+    """`POST /reward-versions/{rwdv}:calibrate`."""
+
+    dataset_version_id: str
+    """The human gold set, `dsv_…`: a pairwise feedback export of this project that kept"""
+
+    n: NotRequired[int]
+    """Gold pairs drawn at random (with `seed`); each scores two answers."""
+
+    seed: NotRequired[int]
+    """Seed for drawing pairs."""
+
+
 class RewardCaseExpect(TypedDict):
     """What a test case expects (Doc 06 §1.4.2)."""
 
@@ -5619,6 +5632,9 @@ class RewardReport(TypedDict):
     created_by: str
     """Who asked."""
 
+    dev_isolation: bool
+    """The rewards ran with no sandbox: the job ran on a macOS or native Windows machine."""
+
     finished_at: NotRequired[str | None]
     """When it settled."""
 
@@ -5679,6 +5695,9 @@ class RewardTestCase(TypedDict):
 class RewardVersion(TypedDict):
     """A reward version."""
 
+    calibration: NotRequired[dict[str, Any] | None]
+    """The latest judge calibration against human gold labels: agreement, its 95% interval,"""
+
     code: NotRequired[dict[str, Any]]
 
     content_sha256: str
@@ -5704,6 +5723,9 @@ class RewardVersion(TypedDict):
 
     model_refs: list[str]
     """Model versions the policy reads."""
+
+    non_reproducible: bool
+    """A judge without a pinned model version scores it: the same inputs may not give the"""
 
     notes: str
     """Notes."""
@@ -6070,6 +6092,13 @@ class RunEstimate(TypedDict):
     """`fits`, `tight`, `does_not_fit` or `unknown`."""
 
     wall_seconds: NotRequired[dict[str, Any]]
+
+
+class RunIsolation(TypedDict):
+    """Whether the run's rewards and workers ran without a sandbox (Doc 06 §1.8.2 `dev_isolation`)."""
+
+    dev_isolation: bool
+    """An attempt ran on a macOS or native Windows machine: built-in rewards and the worker"""
 
 
 RunKind = Literal["TRAIN", "EVAL"]
@@ -7333,6 +7362,7 @@ __all__ = [
     "ResourceActualView",
     "RestoreRequest",
     "Restored",
+    "RewardCalibrationRequest",
     "RewardCaseExpect",
     "RewardCaseSample",
     "RewardCodeBundle",
@@ -7369,6 +7399,7 @@ __all__ = [
     "RunCompareSeries",
     "RunConfig",
     "RunEstimate",
+    "RunIsolation",
     "RunKind",
     "RunMetrics",
     "RunPage",

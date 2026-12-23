@@ -194,7 +194,12 @@ pub(super) async fn start(
             )]));
         }
     }
-    let job = builtin::submit(
+    let roles = if managed {
+        vec![crate::modules::reward_compare::reward_role()]
+    } else {
+        Vec::new()
+    };
+    let job = builtin::submit_with_roles(
         tx,
         BuiltinJob {
             org_id: v.org_id,
@@ -208,6 +213,7 @@ pub(super) async fn start(
             grants: Vec::new(),
             node_id: None,
         },
+        roles,
     )
     .await?;
     if managed {
@@ -221,14 +227,6 @@ pub(super) async fn start(
             )
             .await?;
         }
-        sqlx::query(
-            "UPDATE jobs SET resource_request=jsonb_set(resource_request,'{roles}',
-                     (resource_request->'roles') || jsonb_build_array($2::jsonb)) WHERE id=$1",
-        )
-        .bind(job.id)
-        .bind(json!(crate::modules::reward_compare::reward_role()))
-        .execute(&mut **tx)
-        .await?;
     }
     Ok(sqlx::query_as::<_, ReportRow>(concat!(
         "INSERT INTO reward_reports

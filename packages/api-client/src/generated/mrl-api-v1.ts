@@ -2636,6 +2636,22 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/reward-versions/{rwdv}:calibrate': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post: operations['calibrate_reward_version'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/v1/reward-versions/{rwdv}:deprecate': {
     parameters: {
       query?: never;
@@ -2974,6 +2990,22 @@ export interface paths {
     };
     /** `GET /runs/{run}/config` */
     get: operations['get_run_config'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/runs/{run}/isolation': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get: operations['get_run_isolation'];
     put?: never;
     post?: never;
     delete?: never;
@@ -8375,6 +8407,8 @@ export interface components {
         created_at: string;
         /** @description Who asked. */
         created_by: string;
+        /** @description The rewards ran with no sandbox: the job ran on a macOS or native Windows machine. */
+        dev_isolation: boolean;
         /**
          * Format: date-time
          * @description When it settled.
@@ -9358,6 +9392,24 @@ export interface components {
        */
       version?: number | null;
     };
+    /** @description `POST /reward-versions/{rwdv}:calibrate`. */
+    RewardCalibrationRequest: {
+      /**
+       * @description The human gold set, `dsv_…`: a pairwise feedback export of this project that kept
+       *     human labels only. Its rows have `prompt`, `chosen` and `rejected`.
+       */
+      dataset_version_id: string;
+      /**
+       * Format: int32
+       * @description Gold pairs drawn at random (with `seed`); each scores two answers.
+       */
+      n?: number;
+      /**
+       * Format: int64
+       * @description Seed for drawing pairs.
+       */
+      seed?: number;
+    };
     /** @description What a test case expects (Doc 06 §1.4.2). */
     RewardCaseExpect: {
       /** @description Flags it must not carry. */
@@ -9538,6 +9590,8 @@ export interface components {
       created_at: string;
       /** @description Who asked. */
       created_by: string;
+      /** @description The rewards ran with no sandbox: the job ran on a macOS or native Windows machine. */
+      dev_isolation: boolean;
       /**
        * Format: date-time
        * @description When it settled.
@@ -9581,6 +9635,11 @@ export interface components {
     };
     /** @description A reward version. */
     RewardVersion: {
+      /**
+       * @description The latest judge calibration against human gold labels: agreement, its 95% interval,
+       *     pairs scored, the threshold and whether it passed. A judge trains only after a pass.
+       */
+      calibration?: Record<string, never> | null;
       code?: components['schemas']['RewardCodeBundle'] | null;
       /** @description sha256 of the canonical JSON of `hash_inputs`. */
       content_sha256: string;
@@ -9604,6 +9663,11 @@ export interface components {
       id: string;
       /** @description Model versions the policy reads. */
       model_refs: string[];
+      /**
+       * @description A judge without a pinned model version scores it: the same inputs may not give the
+       *     same scores later (Doc 06 §1.6).
+       */
+      non_reproducible: boolean;
       /** @description Notes. */
       notes: string;
       /** @description The policy. */
@@ -9905,6 +9969,14 @@ export interface components {
       /** @description `fits`, `tight`, `does_not_fit` or `unknown`. */
       verdict: components['schemas']['Verdict'];
       wall_seconds?: components['schemas']['EstimateRange'] | null;
+    };
+    /** @description Whether the run's rewards and workers ran without a sandbox (Doc 06 §1.8.2 `dev_isolation`). */
+    RunIsolation: {
+      /**
+       * @description An attempt ran on a macOS or native Windows machine: built-in rewards and the worker
+       *     ran as plain processes, with no sandbox.
+       */
+      dev_isolation: boolean;
     };
     /**
      * @description Run kinds (other job kinds have no run).
@@ -17613,6 +17685,51 @@ export interface operations {
       };
     };
   };
+  calibrate_reward_version: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Reward version id, `rwdv_…`. */
+        rwdv: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['RewardCalibrationRequest'];
+      };
+    };
+    responses: {
+      /** @description The calibration started. When it ends, the version's `calibration` holds the agreement with the human choices and whether it passed; a judge trains only after a pass. */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['RewardReport'];
+        };
+      };
+      /** @description No such reward version. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Problem'];
+        };
+      };
+      /** @description The gold set is not a human pairwise feedback export of this project (MRL-RWD-922), or `n` is out of range (MRL-VAL-*). */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
   deprecate_reward_version: {
     parameters: {
       query?: never;
@@ -18536,6 +18653,43 @@ export interface operations {
         content: {
           'application/json': components['schemas']['RunConfig'];
         };
+      };
+    };
+  };
+  get_run_isolation: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        run: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['RunIsolation'];
+        };
+      };
+      /** @description You cannot read this run */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description No such run */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
       };
     };
   };

@@ -20,13 +20,13 @@ errors:
         - Run the version's calibration with that export, then submit the run again.
   - code: MRL-RWD-921
     title: The judge's model changed after this reward version was made.
-    why: The version's content hash names the judge's model and address. The provider now points at a different model, so the version would score with a judge it was not tested with.
+    why: The version's hash names the judge's model, and the provider now names another. It would score with an untested judge.
     what_to_do:
       steps:
         - Create a new version of this reward, then test, calibrate and publish it.
   - code: MRL-RWD-922
     title: Calibrate the judge with a human pairwise feedback export.
-    why: Calibration compares the judge with people's choices, so it needs a pairwise feedback export of this project that kept human labels only.
+    why: Calibration compares the judge with people's choices. It needs this project's pairwise feedback export with human labels only.
     what_to_do:
       steps:
         - Export a pairwise feedback task with the human label source and use that dataset version.
