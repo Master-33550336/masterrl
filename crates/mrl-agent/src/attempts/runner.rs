@@ -460,6 +460,10 @@ impl Runner {
     /// Runs a new attempt to its end. `None` means it was detached (agent shutdown).
     pub async fn run(mut self, mut control: mpsc::Receiver<Control>) -> Option<ExitDecision> {
         self.gpu_uuids = self.lookup_gpus();
+        if self.rec.gpu_baseline.is_empty() && !self.gpu_uuids.is_empty() {
+            self.rec.gpu_baseline = crate::janitor::gpu_memory(&self.sh.ctx, &self.gpu_uuids);
+            self.save();
+        }
         // The lease was fixed when the launch was accepted; staging counts against it.
         if let Some(at) = self.rec.lease_deadline_unix_ms {
             self.arm_lease(at);
@@ -1189,7 +1193,7 @@ impl Runner {
                     ExecSpec::new(&self.exec_name(role_id), &prog, &arg_refs, &self.job_dir);
                 spec.log_dir = self.job_dir.join("logs").join(role_id);
                 spec.env = env;
-                spec.gpus = role.gpus.iter().map(u32::to_string).collect();
+                spec.gpus = crate::hw::visible_devices(&self.sh.ctx.inventory(), &role.gpus);
                 spec.limits = limits;
                 let mut allowed = cfg.allowed_paths.clone();
                 allowed.extend(mat.read_paths.iter().cloned());

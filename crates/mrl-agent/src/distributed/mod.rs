@@ -1,5 +1,5 @@
 //! The network identity and deadlines for one agent-supervised trainer.
-mod network;
+pub mod network;
 
 use crate::attempts::spec::Placement;
 use std::{

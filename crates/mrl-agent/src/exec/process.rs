@@ -61,6 +61,9 @@ impl ProcessExecutor {
             .collect();
         env.extend(spec.env.clone());
         env.insert("CUDA_VISIBLE_DEVICES".into(), spec.gpus.join(","));
+        // CUDA numbers GPUs fastest-first by default; the inventory (NVML) numbers them by
+        // PCI bus. Doc 07 §4.3: the same order everywhere, so no job lands on another's GPU.
+        env.insert("CUDA_DEVICE_ORDER".into(), "PCI_BUS_ID".into());
         env.insert(
             "MRL_STAGING_DIR".into(),
             spec.staging_dir.display().to_string(),
@@ -485,7 +488,7 @@ mod tests {
         let mut spec = shell(
             dir.path(),
             "env-test",
-            "echo cuda=$CUDA_VISIBLE_DEVICES; echo secret=$MRL_TEST_SECRET; echo extra=$EXTRA; echo staging=$MRL_STAGING_DIR; pwd; echo oops >&2; exit 3",
+            "echo cuda=$CUDA_VISIBLE_DEVICES; echo order=$CUDA_DEVICE_ORDER; echo secret=$MRL_TEST_SECRET; echo extra=$EXTRA; echo staging=$MRL_STAGING_DIR; pwd; echo oops >&2; exit 3",
         );
         spec.gpus = vec!["GPU-a".into(), "GPU-b".into()];
         spec.env.insert("EXTRA".into(), "yes".into());
@@ -498,6 +501,7 @@ mod tests {
         assert!(!report.success() && !report.oom_killed);
         let out = std::fs::read_to_string(spec.log_dir.join("stdout.log")).unwrap();
         assert!(out.contains("cuda=GPU-a,GPU-b"), "{out}");
+        assert!(out.contains("order=PCI_BUS_ID"), "{out}");
         assert!(out.contains("secret=\n"), "{out}");
         assert!(out.contains("extra=yes"), "{out}");
         assert!(out.contains(&format!("staging={}", spec.staging_dir.display())));

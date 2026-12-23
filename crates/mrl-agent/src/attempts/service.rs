@@ -145,16 +145,13 @@ async fn spool(
             Ok(_) => return true,
             // It can never fit; trying again would hold up everything after it.
             Err(e @ LinkError::TooLarge { .. }) => {
-                eprintln!("mrl-agent: {what} was not sent: {}", e.explain());
+                tracing::warn!("{what} was not sent: {}", e.explain());
                 return false;
             }
             Err(e) => {
                 failures = failures.saturating_add(1);
                 if failures == 1 || failures.is_multiple_of(20) {
-                    eprintln!(
-                        "mrl-agent: {what} is not saved yet (trying again): {}",
-                        e.explain()
-                    );
+                    tracing::warn!("{what} is not saved yet (trying again): {}", e.explain());
                 }
                 tokio::select! {
                     () = stop.cancelled() => return false,
@@ -248,6 +245,26 @@ async fn renew_leases(
     }
 }
 
+/// GPU events reach the attempts on those GPUs (exit evidence) whether or not the core is
+/// connected; the telemetry reader sends the same events to the core.
+async fn hw_events(ctx: &AgentContext, attempts: &Attempts, stop: CancellationToken) {
+    let mut live = ctx.gpu_events.subscribe();
+    let mut tick = tokio::time::interval(Duration::from_secs(1));
+    loop {
+        tokio::select! {
+            () = stop.cancelled() => return,
+            _ = tick.tick() => ctx.gpu_events.pump(&ctx.hw),
+            e = live.recv() => match e {
+                Ok(e) => attempts.hw_events(&[e]),
+                Err(broadcast::error::RecvError::Lagged(n)) => {
+                    tracing::warn!(missed = n, "gpu events came faster than the attempts read them");
+                }
+                Err(broadcast::error::RecvError::Closed) => return,
+            },
+        }
+    }
+}
+
 #[async_trait::async_trait]
 impl crate::registry::AgentService for AttemptsService {
     fn name(&self) -> &'static str {
@@ -317,6 +334,10 @@ impl crate::registry::AgentService for AttemptsService {
             let stop = stop.clone();
             async move { forward_events(&link, events, stop).await }
         });
+        let mut hardware = tokio::spawn({
+            let (stop, ctx, attempts) = (stop.clone(), Arc::clone(&ctx), Arc::clone(&attempts));
+            async move { hw_events(&ctx, &attempts, stop).await }
+        });
 
         shutdown.cancelled().await;
         let deadline = tokio::time::Instant::now() + SHUTDOWN_WAIT;
@@ -327,19 +348,18 @@ impl crate::registry::AgentService for AttemptsService {
             .await
             .is_err()
         {
-            eprintln!(
-                "mrl-agent: some attempts did not detach in time; the next agent re-adopts them"
-            );
+            tracing::info!("some attempts did not detach in time; the next agent re-adopts them");
         }
         stop.cancel();
         if tokio::time::timeout_at(deadline, async {
-            let _ = tokio::join!(&mut leases, &mut forwarding);
+            let _ = tokio::join!(&mut leases, &mut forwarding, &mut hardware);
         })
         .await
         .is_err()
         {
             leases.abort();
             forwarding.abort();
+            hardware.abort();
         }
         Ok(())
     }

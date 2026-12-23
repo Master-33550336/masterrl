@@ -830,6 +830,7 @@ mod tests {
             adhoc_uploads: Default::default(),
             peer_network: None,
             hw_events: Vec::new(),
+            gpu_baseline: Default::default(),
         }
     }
 

@@ -72,6 +72,10 @@ pub struct MachineFacts {
     pub wsl_mirrored: bool,
     /// Its clock against the core's, from heartbeats.
     pub clock_skew_ms: Option<i64>,
+    /// Private trainer networks an admin set up on it (`mrl-trainers-<digest>`).
+    pub trainer_networks: BTreeSet<String>,
+    /// The rollout network helper is installed.
+    pub rollout_helper: bool,
 }
 
 impl MachineFacts {
@@ -112,6 +116,14 @@ impl MachineFacts {
             disk_free_bytes: inv["disk_free_bytes"].as_u64(),
             wsl_mirrored: inv["wsl2_mirrored_networking"].as_bool() == Some(true),
             clock_skew_ms: skew,
+            trainer_networks: inv["trainer_networks"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect(),
+            rollout_helper: inv["rollout_network_helper"].as_bool() == Some(true),
         }
     }
 
@@ -605,6 +617,10 @@ pub fn evaluate(
             r.findings.push(finding("MRL-LINK-331", true, None,
                 "The two machines did not finish all required measurements. Run the Link Doctor again.".into()));
         }
+        let ip_a = side_a.local_ip.as_deref().unwrap_or(address).parse();
+        if let (Ok(ip_a), Some(Ok(ip_b))) = (ip_a, side_a.peer.as_deref().map(str::parse)) {
+            r.findings.extend(setup_findings(a, ip_a, b, ip_b));
+        }
     } else {
         r.findings
             .push(not_connected(a, b, side_a, side_b, address, port));
@@ -616,6 +632,49 @@ pub fn evaluate(
         r.alternatives = alternatives(a, b);
     }
     r
+}
+
+/// E-1: what an admin must set up once before these two machines train or roll out together
+/// (the app does not run admin steps in 1.0). Linux and WSL2 machines on a real network only.
+fn setup_findings(
+    a: &MachineFacts,
+    ip_a: std::net::IpAddr,
+    b: &MachineFacts,
+    ip_b: std::net::IpAddr,
+) -> Vec<LinkFinding> {
+    if ip_a.is_loopback() || ip_b.is_loopback() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for (m, local, peer) in [(a, ip_a, ip_b), (b, ip_b, ip_a)] {
+        if !matches!(m.platform.as_str(), "PLATFORM_LINUX" | "PLATFORM_WSL2") {
+            continue;
+        }
+        let name = mrl_agent::distributed::network::network_name(&local, &[peer].into());
+        if !m.trainer_networks.contains(&name) {
+            out.push(finding(
+                "MRL-LINK-932",
+                false,
+                Some(&m.name),
+                format!(
+                    "Before training across these machines, an admin must set up the private trainer network {name} on {} (this machine {local}, peer {peer}).",
+                    m.name
+                ),
+            ));
+        }
+        if !m.rollout_helper {
+            out.push(finding(
+                "MRL-LINK-933",
+                false,
+                Some(&m.name),
+                format!(
+                    "To use the other machine as a separate rollout machine, an admin must install the rollout network helper on {} with a rule for {local} and {peer}.",
+                    m.name
+                ),
+            ));
+        }
+    }
+    out
 }
 
 fn list(ports: &[u16]) -> String {
@@ -1289,6 +1348,48 @@ mod tests {
             (r.a_to_b_mbps, r.b_to_a_mbps, r.rtt_ms),
             (Some(940.0), Some(940.0), Some(0.6))
         );
+    }
+
+    #[test]
+    fn missing_admin_network_setup_is_named_per_machine() {
+        let (a, mut b) = (nvidia("a", "PLATFORM_LINUX"), nvidia("b", "PLATFORM_WSL2"));
+        let ip = |s: &str| s.parse::<std::net::IpAddr>().unwrap();
+        // b already has its trainer network and the rollout helper.
+        b.trainer_networks
+            .insert(mrl_agent::distributed::network::network_name(
+                &ip("10.0.0.2"),
+                &[ip("10.0.0.1")].into(),
+            ));
+        b.rollout_helper = true;
+        let sa = LinkSide {
+            local_ip: Some("10.0.0.1".into()),
+            peer: Some("10.0.0.2".into()),
+            ..side("listen", true)
+        };
+        let sb = LinkSide {
+            wsl_mirrored: Some(true),
+            ..side("connect", true)
+        };
+        let r = evaluate(&a, &b, &sa, &sb, "10.0.0.1", 29500);
+        let found: Vec<_> = r
+            .findings
+            .iter()
+            .map(|f| (f.code.as_str(), f.machine.as_deref()))
+            .collect();
+        assert_eq!(
+            found,
+            [("MRL-LINK-932", Some("a")), ("MRL-LINK-933", Some("a"))]
+        );
+        let want = mrl_agent::distributed::network::network_name(
+            &ip("10.0.0.1"),
+            &[ip("10.0.0.2")].into(),
+        );
+        assert!(r.findings[0].detail.contains(&want));
+        assert!(r.ready, "setup is needed for training, not for the check");
+        // A Mac or a loopback test needs no admin setup.
+        let mac = nvidia("m", "PLATFORM_MACOS");
+        assert!(setup_findings(&mac, ip("10.0.0.1"), &mac, ip("10.0.0.2")).is_empty());
+        assert!(setup_findings(&a, ip("127.0.0.1"), &a, ip("127.0.0.1")).is_empty());
     }
 
     #[test]

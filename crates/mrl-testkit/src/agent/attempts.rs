@@ -384,6 +384,7 @@ impl RunnerFixture {
             adhoc_uploads: Default::default(),
             peer_network: None,
             hw_events: Vec::new(),
+            gpu_baseline: Default::default(),
         };
         edit(&mut record);
         let job = agent.ctx.state.job_dir(&id);

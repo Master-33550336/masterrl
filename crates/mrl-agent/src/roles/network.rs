@@ -7,6 +7,20 @@ use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 
 const HELPER: &str = "/usr/local/libexec/mrl-rollout-network";
+const POLICY: &str = "/etc/masterrl/rollout-network.toml";
+
+/// True when an admin installed the root-owned rollout network helper and its peer policy
+/// (deploy/rollout/README.md). Reported in the inventory for Link Doctor's MRL-LINK-933.
+pub fn helper_installed() -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let root = |p: &str| std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.uid() == 0);
+        cfg!(target_os = "linux") && root(HELPER) && root(POLICY)
+    }
+    #[cfg(not(unix))]
+    false
+}
 const LABEL: &str = "dev.masterrl.rollout";
 
 /// Enough information to revalidate or remove the exact network after a restart.

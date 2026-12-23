@@ -13,6 +13,7 @@
 pub mod config;
 pub mod exec;
 pub mod hw;
+pub mod logging;
 pub mod registry;
 pub mod sandbox;
 pub mod service;
@@ -199,6 +200,8 @@ pub struct AgentContext {
     pub cache: Arc<state::cache::NodeCache>,
     /// Downloads and uploads by ticket.
     pub transfer: transfer::TransferClient,
+    /// GPU health events for the core and the attempts.
+    pub gpu_events: hw::GpuEvents,
 }
 
 impl AgentContext {
@@ -222,6 +225,7 @@ impl AgentContext {
             executor,
             cache,
             transfer,
+            gpu_events: hw::GpuEvents::default(),
         })
     }
 

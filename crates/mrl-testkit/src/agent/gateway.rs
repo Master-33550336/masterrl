@@ -583,6 +583,83 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     #[ignore = "needs PostgreSQL (just test-integration)"]
+    async fn gpu_faults_reach_the_core_and_quarantine_the_gpu() {
+        use mrl_agent::hw::fake::Fault;
+        use mrl_agent::hw::{HwEvent, HwEventKind};
+        let gw = GatewayHarness::start(TestDb::new().await).await;
+        let a = TestAgent::new(3, |_| {});
+        let node = a.enroll(&gw, &gw.token(json!({})).await).await.unwrap();
+        let link = a.run();
+        let n = gw
+            .wait(
+                &node,
+                |n| n["gpus"][2]["observed_at"].is_string(),
+                "telemetry",
+            )
+            .await;
+        let uuid = |i: usize| n["gpus"][i]["device_uuid"].as_str().unwrap().to_owned();
+        a.hw.inject(Fault::Xid { index: 0, code: 79 });
+        a.hw.inject(Fault::DeviceLost { index: 1 });
+        // The janitor's finding after an attempt left memory on GPU 2.
+        a.ctx.gpu_events.queue(HwEvent::now(
+            uuid(2),
+            HwEventKind::MemoryNotFreed {
+                used_bytes: 4 << 30,
+                baseline_bytes: 0,
+            },
+        ));
+        a.hw.update_sample(2, |s| s.memory_used_bytes = 4 << 30);
+        let n = gw
+            .wait(
+                &node,
+                |n| {
+                    n["gpus"][1]["health"] == "QUARANTINED"
+                        && n["gpus"][2]["health"] == "QUARANTINED"
+                },
+                "lost and leaking GPUs quarantined",
+            )
+            .await;
+        assert_eq!(
+            n["gpus"][0]["health"], "OK",
+            "an XID alone is recorded, not quarantined"
+        );
+        let kinds: Vec<String> =
+            sqlx::query_scalar("SELECT kind FROM node_events WHERE node_id = $1")
+                .bind(uuid_of(&node))
+                .fetch_all(gw.db.pool())
+                .await
+                .unwrap();
+        for k in ["gpu.xid", "gpu.lost", "gpu.memory_leak_suspected"] {
+            assert!(kinds.iter().any(|x| x == k), "{k} missing from {kinds:?}");
+        }
+        let xid: Option<i32> = sqlx::query_scalar(
+            "SELECT t.xid_last FROM node_telemetry_latest t JOIN gpu_devices g ON g.id = t.gpu_device_id
+              WHERE g.device_uuid = $1",
+        )
+        .bind(uuid(0))
+        .fetch_one(gw.db.pool())
+        .await
+        .unwrap();
+        assert_eq!(xid, Some(79));
+        // Memory back at its baseline: GPU 2 returns; the lost GPU 1 waits for a restart.
+        a.hw.update_sample(2, |s| s.memory_used_bytes = 0);
+        let n = gw
+            .wait(&node, |n| n["gpus"][2]["health"] == "OK", "GPU 2 released")
+            .await;
+        assert_eq!(n["gpus"][1]["health"], "QUARANTINED");
+        let code: String = sqlx::query_scalar(
+            "SELECT quarantine->>'code' FROM gpu_devices WHERE device_uuid = $1",
+        )
+        .bind(uuid(1))
+        .fetch_one(gw.db.pool())
+        .await
+        .unwrap();
+        assert_eq!(code, "MRL-NODE-930");
+        link.stop().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs PostgreSQL (just test-integration)"]
     async fn commands_survive_server_restart_and_reconnect_without_double_apply() {
         let gw = GatewayHarness::start(TestDb::new().await).await;
         let a = TestAgent::new(1, |_| {});

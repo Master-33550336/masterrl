@@ -211,7 +211,7 @@ impl AttemptGuard {
             self.tried_inhibitor = true;
             match power::inhibit() {
                 Ok(child) => self.inhibitor = child,
-                Err(err) => eprintln!("mrl-agent: could not keep the machine awake: {err}"),
+                Err(err) => tracing::warn!("could not keep the machine awake: {err}"),
             }
         } else if let Some(child) = &mut self.inhibitor {
             match child.try_wait() {
@@ -229,10 +229,10 @@ impl AttemptGuard {
                     }
                 }
                 Ok(Some(status)) => {
-                    eprintln!("mrl-agent: sleep inhibitor exited ({status})");
+                    tracing::warn!("sleep inhibitor exited ({status})");
                     self.inhibitor = None;
                 }
-                Err(err) => eprintln!("mrl-agent: could not check sleep inhibitor: {err}"),
+                Err(err) => tracing::warn!("could not check sleep inhibitor: {err}"),
             }
         }
     }
@@ -253,7 +253,7 @@ impl AttemptGuard {
             }
             if hard {
                 if let Err(err) = pending.save_stop(link) {
-                    eprintln!("mrl-agent: could not save guard stop: {}", err.explain());
+                    tracing::warn!("could not save guard stop: {}", err.explain());
                     continue;
                 }
             }
@@ -284,7 +284,7 @@ impl AttemptGuard {
                     Ok(_) if pending.issued => pending.reported = true,
                     Ok(_) => pending.warning_reported = true,
                     Err(err) => {
-                        eprintln!("mrl-agent: could not save guard event: {}", err.explain())
+                        tracing::warn!("could not save guard event: {}", err.explain())
                     }
                 }
             }
@@ -440,7 +440,7 @@ fn lower_priority(identity: &crate::attempts::record::ProcIdentity) {
     };
     if identity.alive() && getpriority_process(Some(pid)).is_ok_and(|nice| nice < 10) {
         if let Err(e) = setpriority_process(Some(pid), 10) {
-            eprintln!("mrl-agent: could not lower training priority: {e}");
+            tracing::warn!("could not lower training priority: {e}");
         }
     }
 }

@@ -6,20 +6,71 @@ use crate::attempts::record::{docker_output, DOCKER_TIMEOUT};
 use crate::attempts::AttemptError;
 use crate::exec::ExecSpec;
 
-fn unavailable() -> AttemptError {
-    AttemptError::Spec(
-        "Set up a private trainer network for the machines that passed Link Doctor.".into(),
-    )
+/// Name prefix of a private trainer network.
+pub const PREFIX: &str = "mrl-trainers-";
+
+fn unavailable(name: &str) -> AttemptError {
+    AttemptError::Spec(format!(
+        "This machine has no private trainer network {name} for these machines. An admin \
+         must set it up once; the app does not run admin steps (MRL-LINK-932)."
+    ))
+}
+
+/// The trainer network name for `local` and its `peers`: `mrl-trainers-` and the SHA-256 of
+/// the local IP, then the peer IPs in numeric order, comma-separated. The core computes the
+/// same name for Link Doctor's MRL-LINK-932.
+pub fn network_name(
+    local: &std::net::IpAddr,
+    peers: &std::collections::BTreeSet<std::net::IpAddr>,
+) -> String {
+    let ips = std::iter::once(local)
+        .chain(peers)
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(",");
+    format!("{PREFIX}{}", mrl_storage::sha256_hex(ips.as_bytes()))
+}
+
+/// Linux: true when `/run/<name>` pins a user and a network namespace other than the agent's.
+#[cfg(target_os = "linux")]
+fn pinned(name: &str) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    ["user", "net"].iter().all(|kind| {
+        let (Ok(pin), Ok(host)) = (
+            std::fs::metadata(format!("/run/{name}/{kind}")),
+            std::fs::metadata(format!("/proc/self/ns/{kind}")),
+        ) else {
+            return false;
+        };
+        pin.dev() == host.dev() && pin.ino() != host.ino()
+    })
+}
+
+/// The private trainer networks an admin set up on this machine (for the inventory).
+pub fn provisioned() -> Vec<String> {
+    #[cfg(target_os = "linux")]
+    {
+        let Ok(dir) = std::fs::read_dir("/run") else {
+            return Vec::new();
+        };
+        let mut names: Vec<String> = dir
+            .filter_map(|e| e.ok()?.file_name().into_string().ok())
+            .filter(|n| {
+                n.strip_prefix(PREFIX)
+                    .is_some_and(crate::attempts::spec::is_sha256)
+                    && pinned(n)
+            })
+            .collect();
+        names.sort();
+        names
+    }
+    #[cfg(not(target_os = "linux"))]
+    Vec::new()
 }
 
 impl Rendezvous {
     fn network_name(&self) -> String {
-        let ips = std::iter::once(&self.local)
-            .chain(&self.peers)
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-            .join(",");
-        format!("mrl-trainers-{}", mrl_storage::sha256_hex(ips.as_bytes()))
+        network_name(&self.local, &self.peers)
     }
 
     /// Only the provisioner can create a peer-restricted network with this name.
@@ -36,10 +87,10 @@ impl Rendezvous {
             DOCKER_TIMEOUT,
         )
         .await
-        .ok_or_else(unavailable)?;
+        .ok_or_else(|| unavailable(&self.network_name()))?;
         let id = String::from_utf8_lossy(&out.stdout).trim().to_owned();
         if !out.status.success() || !crate::attempts::spec::is_sha256(&id) {
-            return Err(unavailable());
+            return Err(unavailable(&self.network_name()));
         }
         Ok(id)
     }
@@ -49,16 +100,11 @@ impl Rendezvous {
     pub(crate) fn confine(&self, spec: ExecSpec) -> Result<ExecSpec, AttemptError> {
         #[cfg(target_os = "linux")]
         {
-            use std::os::unix::fs::MetadataExt;
-            let dir = format!("/run/{}", self.network_name());
-            for kind in ["user", "net"] {
-                let pin = std::fs::metadata(format!("{dir}/{kind}")).map_err(|_| unavailable())?;
-                let host = std::fs::metadata(format!("/proc/self/ns/{kind}"))
-                    .map_err(|_| unavailable())?;
-                if pin.dev() != host.dev() || pin.ino() == host.ino() {
-                    return Err(unavailable());
-                }
+            let name = self.network_name();
+            if !pinned(&name) {
+                return Err(unavailable(&name));
             }
+            let dir = format!("/run/{name}");
             let mut args = vec![
                 format!("--user={dir}/user"),
                 format!("--net={dir}/net"),
@@ -90,7 +136,33 @@ impl Rendezvous {
         #[cfg(not(target_os = "linux"))]
         {
             let _ = spec;
-            Err(unavailable())
+            Err(unavailable(&self.network_name()))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn network_name_matches_the_documented_digest() {
+        let local: std::net::IpAddr = "192.168.1.20".parse().unwrap();
+        let peers = [
+            "192.168.1.9".parse().unwrap(),
+            "192.168.1.21".parse().unwrap(),
+        ]
+        .into();
+        // Numeric peer order (.9 before .21), as the core computes it for MRL-LINK-932.
+        assert_eq!(
+            network_name(&local, &peers),
+            format!(
+                "mrl-trainers-{}",
+                mrl_storage::sha256_hex(b"192.168.1.20,192.168.1.9,192.168.1.21")
+            )
+        );
+        assert!(!provisioned()
+            .iter()
+            .any(|n| n == &network_name(&local, &peers)));
     }
 }

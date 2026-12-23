@@ -38,6 +38,7 @@ use mrl_proto::agent::v1::{
 use mrl_proto::common::v1::{AttemptRef, ClassifiedBy, Failure, FailureClass};
 use mrl_proto::worker::v1::ExitReport;
 use tokio::sync::{mpsc, oneshot, watch};
+use tracing::Instrument;
 
 use self::exit::ExitDecision;
 use self::record::{AttemptRecord, UploadTarget};
@@ -380,6 +381,7 @@ impl Attempts {
             results: BTreeMap::new(),
             adhoc_uploads: BTreeMap::new(),
             hw_events: Vec::new(),
+            gpu_baseline: Default::default(),
         };
         record::private_dir(&job_dir).map_err(|e| crate::AgentError::state(&job_dir, e))?;
         rec.save(&job_dir)?;
@@ -436,16 +438,36 @@ impl Attempts {
         );
         lock(&self.done).insert(id.clone(), rx_done);
         let me = Arc::clone(self);
-        tokio::spawn(async move {
-            let decision = if readopt {
-                runner.readopt(rx).await
-            } else {
-                runner.run(rx).await
-            };
-            lock(&me.live).remove(&id);
-            drop(claim);
-            let _ = tx_done.send(decision);
-        });
+        // Every log line of this attempt carries its job and attempt (Doc 21 §2).
+        let span = tracing::info_span!(
+            "attempt",
+            job_id = %rec.spec.attempt.job_id,
+            attempt_id = %id,
+            epoch = rec.spec.attempt.fencing_epoch,
+        );
+        tokio::spawn(
+            async move {
+                tracing::info!(readopt, "attempt started");
+                let decision = if readopt {
+                    runner.readopt(rx).await
+                } else {
+                    runner.run(rx).await
+                };
+                match &decision {
+                    Some(d) => tracing::info!(
+                        phase = d.phase,
+                        exit_kind = d.exit_kind,
+                        exit_code = d.exit_code,
+                        "attempt ended"
+                    ),
+                    None => tracing::info!("attempt detached"),
+                }
+                lock(&me.live).remove(&id);
+                drop(claim);
+                let _ = tx_done.send(decision);
+            }
+            .instrument(span),
+        );
     }
 
     /// The worker's secret environment: the spec's grants, plus every credential the core sent

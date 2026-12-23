@@ -3864,6 +3864,43 @@ pub static CATALOG: Value = Value::Map(&[
             ])),
         ]),
         Value::Map(&[
+            ("code", Value::Str("MRL-LINK-932")),
+            ("title", Value::Str("These machines need a private trainer network first.")),
+            ("why", Value::Str("Training across machines on Linux or WSL2 runs inside a private network that an admin sets up once. The app does not run admin steps.")),
+            ("what_to_do", Value::Map(&[
+                ("steps", Value::List(&[
+                    Value::Str("Ask an admin of the named machine to create the private trainer network that Link Doctor names."),
+                    Value::Str("Run Link Doctor again to confirm."),
+                ])),
+                ("linux", Value::List(&[
+                    Value::Str("The admin pins a user and a network namespace at `/run/<name>/user` and `/run/<name>/net`. They reach the other machine."),
+                ])),
+            ])),
+        ]),
+        Value::Map(&[
+            ("code", Value::Str("MRL-LINK-933")),
+            ("title", Value::Str("Separate rollout machines need the rollout network helper.")),
+            ("why", Value::Str("Using one machine for rollouts and another for training needs a small helper that an admin installs once. The app does not run admin steps.")),
+            ("what_to_do", Value::Map(&[
+                ("steps", Value::List(&[
+                    Value::Str("Ask an admin of the named machine to install the rollout network helper with a rule for both machine addresses."),
+                    Value::Str("Run Link Doctor again to confirm."),
+                ])),
+            ])),
+        ]),
+        Value::Map(&[
+            ("code", Value::Str("MRL-LINK-934")),
+            ("title", Value::Str("The link between these machines will slow training.")),
+            ("why", Value::Str("Each training step sends the model's changes between machines. On this link, sending takes as long as the computing or longer.")),
+            ("what_to_do", Value::Map(&[
+                ("steps", Value::List(&[
+                    Value::Str("Connect the machines with network cables instead of Wi-Fi."),
+                    Value::Str("Train a smaller model or use an adapter like LoRA, which sends much less data."),
+                    Value::Str("Or train on one machine."),
+                ])),
+            ])),
+        ]),
+        Value::Map(&[
             ("code", Value::Str("MRL-MODEL-001")),
             ("title", Value::Str("The app did not load this model's files, to keep your computer safe.")),
             ("why", Value::Str("The weights use the pickle format, which can run hidden code. The app allows only safetensors files.")),
@@ -4320,6 +4357,34 @@ pub static CATALOG: Value = Value::Map(&[
             ("what_to_do", Value::Map(&[
                 ("steps", Value::List(&[
                     Value::Str("Open the run and check the last committed checkpoint before resuming."),
+                ])),
+            ])),
+        ]),
+        Value::Map(&[
+            ("code", Value::Str("MRL-NODE-930")),
+            ("title", Value::Str("A GPU stopped responding and is set aside.")),
+            ("why", Value::Str("The GPU failed or vanished from the driver, so new work skips it until the machine restarts.")),
+            ("what_to_do", Value::Map(&[
+                ("steps", Value::List(&[
+                    Value::Str("Save your work on that machine, then restart it."),
+                    Value::Str("If the GPU fails again, check its power cables, cooling and driver."),
+                ])),
+                ("linux", Value::List(&[
+                    Value::Str("Run `nvidia-smi -q` and look for errors on that GPU."),
+                ])),
+            ])),
+        ]),
+        Value::Map(&[
+            ("code", Value::Str("MRL-NODE-931")),
+            ("title", Value::Str("A GPU kept memory after a job ended.")),
+            ("why", Value::Str("A finished job left memory in use on the GPU, so new work skips it until that memory is free.")),
+            ("what_to_do", Value::Map(&[
+                ("steps", Value::List(&[
+                    Value::Str("Stop any leftover program that still uses the GPU. The GPU returns on its own once its memory is free."),
+                    Value::Str("If the memory stays in use, restart the machine."),
+                ])),
+                ("linux", Value::List(&[
+                    Value::Str("Run `nvidia-smi` to see which programs use the GPU."),
                 ])),
             ])),
         ]),
