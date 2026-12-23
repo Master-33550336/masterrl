@@ -1,5 +1,6 @@
-//! Archive only the audit rate. Never send training samples to another provider.
-use super::INPUT;
+//! Archive only the audit rates. Never send training samples to another provider.
+//! ponytail: bounded serde checks of archived completions run in the core (ADR draft, D-12).
+use super::{DUPLICATES, INPUT};
 use crate::app::{ServerModule, Task};
 use crate::config::Role;
 use crate::db::Db;
@@ -28,6 +29,8 @@ struct Answer {
     completion: String,
     reward_total: Option<f64>,
     truncated: bool,
+    #[serde(default)]
+    group_id: String,
 }
 
 fn rejected(answer: &Answer) -> bool {
@@ -63,6 +66,27 @@ fn rate(batch: Batch) -> Option<f64> {
         failed += i32::from(rejected(answer));
     }
     Some(f64::from(failed) / f64::from(total))
+}
+
+/// Share of completions identical to another completion of their prompt group (mode collapse).
+/// Groups of one say nothing and are left out.
+fn duplicates(batch: &Batch) -> Option<f64> {
+    let mut groups: std::collections::HashMap<&str, Vec<&str>> = Default::default();
+    for answer in &batch.samples {
+        groups
+            .entry(answer.group_id.as_str())
+            .or_default()
+            .push(answer.completion.trim());
+    }
+    let (mut total, mut same) = (0usize, 0usize);
+    for texts in groups.values().filter(|t| t.len() > 1) {
+        total += texts.len();
+        same += texts
+            .iter()
+            .filter(|t| texts.iter().filter(|o| o == t).count() > 1)
+            .count();
+    }
+    (total > 0).then(|| same as f64 / total as f64)
 }
 
 #[derive(sqlx::FromRow)]
@@ -108,8 +132,6 @@ impl Audit {
             JOIN reward_versions v ON v.id=r.reward_version_id AND v.org_id=r.org_id AND v.project_id=r.project_id
             WHERE s.id>$1 AND j.kind='TRAIN' AND j.state='RUNNING' AND a.state='RUNNING' AND a.epoch=j.epoch
             AND s.count>0 AND s.sha256 IS NOT NULL AND s.reward_max IS NOT NULL
-            AND (v.policy #> '{spec,components}' @> '[{\"use\":\"builtin/learned_rm@1\"}]'::jsonb
-              OR v.policy #> '{spec,components}' @> '[{\"use\":\"judge/ai_judge@1\"}]'::jsonb)
             AND NOT EXISTS(SELECT 1 FROM telemetry_receipts t WHERE t.node_id=$2 AND t.stream=$3 AND t.seq=s.id)
             ORDER BY s.id LIMIT 16")
             .bind(after).bind(Uuid::nil()).bind(Lane::Telemetry as i32).fetch_all(self.db.pool()).await?;
@@ -132,9 +154,22 @@ impl Audit {
         if telemetry::ingest::sha256_hex(&bytes) != row.sha256 {
             return Err("Invalid sample checksum.".into());
         }
-        let Some(value) = rate(serde_json::from_slice(&bytes)?) else {
+        let batch: Batch = serde_json::from_slice(&bytes)?;
+        let collapse = duplicates(&batch);
+        let Some(value) = rate(batch) else {
             return Ok(());
         };
+        let step: u64 = row.step.try_into()?;
+        let point = |name: &str, value| MetricPoint {
+            name: name.into(),
+            step,
+            value,
+            kind: MetricKind::Delayed as i32,
+            ..Default::default()
+        };
+        // Both readings go in one delivery, so D-RH-04 sees them at the same step.
+        let mut points = vec![point(INPUT, value)];
+        points.extend(collapse.map(|share| point(DUPLICATES, share)));
         self.ingest
             .metrics(
                 Owner {
@@ -149,13 +184,7 @@ impl Audit {
                     seq: row.id.try_into()?,
                 },
                 None,
-                &[MetricPoint {
-                    name: INPUT.into(),
-                    step: row.step.try_into()?,
-                    value,
-                    kind: MetricKind::Delayed as i32,
-                    ..Default::default()
-                }],
+                &points,
             )
             .await?;
         Ok(())
@@ -197,6 +226,7 @@ mod tests {
             completion: text.into(),
             truncated: false,
             reward_total: Some(score),
+            group_id: String::new(),
         };
         assert_eq!(
             rate(Batch {
@@ -222,5 +252,29 @@ mod tests {
             Some(1.)
         );
         assert_eq!(rate(Batch { samples: vec![] }), None);
+    }
+
+    #[test]
+    fn duplicates_count_identical_answers_within_groups_only() {
+        let answer = |group: &str, text: &str| Answer {
+            completion: text.into(),
+            truncated: false,
+            reward_total: Some(1.),
+            group_id: group.into(),
+        };
+        let batch = |samples| Batch { samples };
+        // Group a: two of three identical; group b: all different; c is a single answer.
+        let mixed = batch(vec![
+            answer("a", "x"),
+            answer("a", " x "),
+            answer("a", "y"),
+            answer("b", "x"),
+            answer("b", "z"),
+            answer("c", "x"),
+        ]);
+        assert_eq!(duplicates(&mixed), Some(2. / 5.));
+        assert_eq!(duplicates(&batch(vec![answer("a", "x")])), None);
+        let collapsed = batch(vec![answer("a", "x"), answer("a", "x")]);
+        assert_eq!(duplicates(&collapsed), Some(1.));
     }
 }

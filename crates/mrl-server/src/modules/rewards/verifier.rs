@@ -322,6 +322,35 @@ enum Outcome {
     Regression(Value),
 }
 
+/// Agreement of the version's scores with human gold choices: each row scored its chosen
+/// answer (sample `2k`) and then its rejected one (`2k + 1`). A pair agrees only when the
+/// chosen answer scores strictly higher; a tie or a missing score counts against the judge.
+fn calibration(rows: &[Row]) -> Result<Value, String> {
+    let mut scored: BTreeMap<u64, Option<f64>> = BTreeMap::new();
+    for row in rows.iter().filter(|r| r.version == "a") {
+        if scored.insert(row.i, row.total).is_some() {
+            return Err(format!("sample {} was scored twice", row.i));
+        }
+    }
+    let pairs = scored.len() / 2;
+    if scored.len() % 2 != 0 || scored.keys().copied().ne(0..scored.len() as u64) {
+        return Err("the calibration rows are not whole chosen and rejected pairs".into());
+    }
+    let votes: Vec<f64> = (0..pairs as u64)
+        .map(|k| match (scored[&(2 * k)], scored[&(2 * k + 1)]) {
+            (Some(chosen), Some(rejected)) => f64::from(chosen > rejected),
+            _ => 0.0,
+        })
+        .collect();
+    let ci = crate::modules::evals::stats::bootstrap(
+        &votes,
+        1000,
+        crate::modules::evals::stats::seed_of("judge-calibration/v1"),
+    )
+    .ok_or("the calibration scored no pairs")?;
+    Ok(json!({"agreement": ci.mean, "lo": ci.lo, "hi": ci.hi, "pairs": pairs}))
+}
+
 fn evaluate(
     report: &ReportRow,
     files: &JobFiles,
@@ -363,6 +392,14 @@ fn evaluate(
                 })
             {
                 return Err("the frozen preview samples are invalid".into());
+            }
+            if report.request["calibration"].is_object() {
+                // Gold pairs are people's choices, never frozen as regression samples.
+                return Ok(Outcome::Preview {
+                    results: json!({"summary": stats::summarize(&a, warn_share),
+                                    "calibration": calibration(&rows)?}),
+                    golden_samples: Vec::new(),
+                });
             }
             Ok(Outcome::Preview {
                 results: json!({"summary": stats::summarize(&a, warn_share)}),
@@ -675,6 +712,50 @@ impl CompletionVerifier for ReportVerifier {
     }
 }
 
+/// Saves a finished calibration on its version (Doc 06 §1.6). A later calibration job wins.
+async fn store_calibration(
+    tx: &mut Tx,
+    report: &ReportRow,
+    job: Uuid,
+    results: &Value,
+) -> Result<(), sqlx::Error> {
+    let (asked, got) = (&report.request["calibration"], &results["calibration"]);
+    if !asked.is_object() || !got.is_object() {
+        return Ok(());
+    }
+    let passed = match (
+        got["pairs"].as_u64(),
+        asked["min_pairs"].as_u64(),
+        got["agreement"].as_f64(),
+        asked["min_agreement"].as_f64(),
+    ) {
+        (Some(pairs), Some(min_pairs), Some(agreement), Some(min)) => {
+            pairs >= min_pairs && agreement >= min
+        }
+        _ => false,
+    };
+    let job = JobId::from_uuid(job).to_string();
+    let value = json!({
+        "agreement": got["agreement"], "lo": got["lo"], "hi": got["hi"], "pairs": got["pairs"],
+        "min_agreement": asked["min_agreement"], "min_pairs": asked["min_pairs"],
+        "passed": passed, "dataset_version_id": asked["dataset_version_id"], "job_id": job,
+        "measured_at": time::OffsetDateTime::now_utc()
+            .format(&time::format_description::well_known::Rfc3339)
+            .unwrap_or_default(),
+    });
+    // Fixed-length job ids sort by creation time.
+    sqlx::query(
+        "UPDATE reward_versions SET calibration = $2
+         WHERE id = $1 AND (calibration IS NULL OR calibration->>'job_id' <= $3)",
+    )
+    .bind(report.version_id)
+    .bind(value)
+    .bind(job)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
 /// Settles a reward report after the check has reached a terminal job state.
 pub struct EndedEarly(Db);
 
@@ -730,7 +811,10 @@ impl EventConsumer for EndedEarly {
                         summary
                     }
                     Outcome::Results(results) => results,
-                    Outcome::Preview { results, .. } => results,
+                    Outcome::Preview { results, .. } => {
+                        store_calibration(tx, &report, event.aggregate_id, &results).await?;
+                        results
+                    }
                     Outcome::Regression(results) => {
                         let definition: Uuid = sqlx::query_scalar(
                             "SELECT reward_id FROM reward_versions WHERE id = $1",
@@ -907,6 +991,29 @@ mod tests {
             created_at: time::OffsetDateTime::UNIX_EPOCH,
             finished_at: None,
         }
+    }
+
+    #[test]
+    fn calibration_counts_strict_wins_of_the_chosen_answer() {
+        let row = |i: u64, total: Option<f64>| -> Row {
+            serde_json::from_value(json!({"i": i, "total": total, "resolution": "SCORED"}))
+                .unwrap()
+        };
+        // Pair 0 agrees, pair 1 ties, pair 2 prefers the rejected answer, pair 3 is masked.
+        let rows = [
+            row(0, Some(2.)),
+            row(1, Some(1.)),
+            row(2, Some(1.)),
+            row(3, Some(1.)),
+            row(4, Some(0.)),
+            row(5, Some(1.)),
+            row(6, None),
+            row(7, Some(0.)),
+        ];
+        let got = calibration(&rows).unwrap();
+        assert_eq!((got["agreement"].as_f64(), got["pairs"].as_u64()), (Some(0.25), Some(4)));
+        assert!(calibration(&rows[..7]).is_err(), "an unpaired answer");
+        assert!(calibration(&rows[2..]).is_err(), "pairs must start at sample 0");
     }
 
     #[test]

@@ -199,6 +199,13 @@ pub struct VersionView {
     pub exec_sha256: Option<String>,
     /// Whether it can be published now.
     pub publishable: Publishable,
+    /// A judge without a pinned model version scores it: the same inputs may not give the
+    /// same scores later (Doc 06 §1.6).
+    pub non_reproducible: bool,
+    /// The latest judge calibration against human gold labels: agreement, its 95% interval,
+    /// pairs scored, the threshold and whether it passed. A judge trains only after a pass.
+    #[schema(value_type = Option<Object>)]
+    pub calibration: Option<Value>,
     /// Test cases.
     pub test_cases: Vec<CaseView>,
     /// Who made it.
@@ -244,11 +251,12 @@ pub struct ComponentList {
 #[openapi(
     paths(list_rewards, create_reward, get_reward, create_version, get_version, publish_version,
           deprecate_version, list_components, super::check_api::test_version,
-          super::check_api::preview_version, super::check_api::regression_version,
+          super::check_api::preview_version, super::check_api::calibrate_version,
+          super::check_api::regression_version,
           super::check_api::compare_versions, super::check_api::list_reports),
     components(schemas(CreateReward, NewVersionBody, VersionSummary, RewardView, CodeView, CaseView,
         Publishable, VersionView, ComponentInfo, ComponentList, ComponentRow, CaseSample, Expect,
-        super::check_api::PreviewBody, super::check_api::CompareBody,
+        super::check_api::PreviewBody, super::check_api::CompareBody, super::check_api::CalibrateBody,
         super::check_api::ReportView)),
     tags((name = "rewards", description = "Reward Studio: reward definitions, versions, tests and publishing."))
 )]
@@ -448,6 +456,10 @@ pub fn version_view(
             ok: reasons.is_empty(),
             reasons,
         },
+        non_reproducible: v.hash_inputs["judges"]
+            .as_array()
+            .is_some_and(|j| j.iter().any(|x| x["non_reproducible"] == true)),
+        calibration: v.calibration.clone(),
         test_cases: cases
             .iter()
             .filter_map(|c| {
@@ -677,6 +689,8 @@ async fn new_version(
         executor_sha256: c.catalog.executor_sha256.clone(),
         model_refs: checked.model_refs.clone(),
         judge_templates: Vec::new(),
+        judges: crate::modules::reward_compare::judge_identities(&c.db, (org, project), &b.policy)
+            .await?,
     };
     let model_refs = checked
         .model_refs
@@ -922,6 +936,9 @@ async fn version_action(
         Some((id, "test")) => checks::test_version(s, e, ctx, headers, Path(id.to_owned())).await,
         Some((id, "preview")) => {
             checks::preview_version(s, e, ctx, headers, Path(id.to_owned()), raw).await
+        }
+        Some((id, "calibrate")) => {
+            checks::calibrate_version(s, e, ctx, headers, Path(id.to_owned()), raw).await
         }
         Some((id, "regression")) => {
             checks::regression_version(s, e, ctx, headers, Path(id.to_owned())).await

@@ -122,6 +122,68 @@ fn judge(policy: &Value) -> bool {
     parts(policy).any(|c| c["use"] == JUDGE)
 }
 
+/// What a judge component scores with (Doc 06 §1.6): the provider's kind, address, model and
+/// served model version. Without a registered model version the judge can't be pinned exactly.
+pub(crate) fn judge_identity(row: &providers::api::Row) -> Value {
+    serde_json::json!({
+        "provider_id": providers::provider_id_text(row.id),
+        "kind": row.kind,
+        "base_url": row.base_url,
+        "model": row.model,
+        "model_version_id": row.model_version_id.map(|v| ModelVersionId::from_uuid(v).to_string()),
+        "non_reproducible": row.model_version_id.is_none(),
+    })
+}
+
+/// The judge identities a new version's content hash covers, in policy order.
+pub(crate) async fn judge_identities(
+    db: &Db,
+    (org, project): (Uuid, Uuid),
+    policy: &Value,
+) -> Result<Vec<Value>, JobsError> {
+    let mut out = Vec::new();
+    for component in parts(policy).filter(|c| c["use"] == JUDGE) {
+        let missing = || JobsError::not_found("judge provider");
+        let id = component["params"]["provider_id"]
+            .as_str()
+            .and_then(providers::parse_provider_id)
+            .ok_or_else(missing)?;
+        let row = sqlx::query_as::<_, providers::api::Row>(
+            "SELECT * FROM ai_providers WHERE id=$1 AND org_id=$2 AND project_id=$3 AND deleted_at IS NULL",
+        )
+        .bind(id)
+        .bind(org)
+        .bind(project)
+        .fetch_optional(db.pool())
+        .await?
+        .ok_or_else(missing)?;
+        let identity = judge_identity(&row);
+        if !out.contains(&identity) {
+            out.push(identity);
+        }
+    }
+    Ok(out)
+}
+
+/// Doc 06 §1.6: a judge is a training reward only after a passing calibration against human
+/// gold labels, stored on the version.
+async fn calibrated(tx: &mut Tx, version: Uuid) -> Result<(), JobsError> {
+    let passed: Option<bool> = sqlx::query_scalar(
+        "SELECT (calibration->>'passed')::boolean FROM reward_versions WHERE id=$1",
+    )
+    .bind(version)
+    .fetch_one(&mut **tx)
+    .await?;
+    if passed != Some(true) {
+        return Err(JobsError::domain(
+            crate::modules::rewards::codes::JUDGE_UNCALIBRATED,
+            StatusCode::CONFLICT,
+            "This judge has not passed a calibration against human gold labels. Calibrate the reward version, then submit again.",
+        ));
+    }
+    Ok(())
+}
+
 async fn allow_judge_data(tx: &mut Tx, versions: &[Uuid]) -> Result<(), JobsError> {
     let blocked: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM unnest($1::uuid[]) src(id)
@@ -177,7 +239,8 @@ enum Use {
 
 /// Use before publishing, under the reward version lock. Never infer consent from its author.
 pub async fn check_publish(tx: &mut Tx, v: &VersionRow, who: &str) -> Result<(), JobsError> {
-    check(tx, (v.org_id, v.project_id), &v.policy, who, Use::Validate).await
+    let judges = &v.hash_inputs["judges"];
+    check(tx, (v.org_id, v.project_id), &v.policy, judges, who, Use::Validate).await
 }
 
 /// Save the admitting actor and exact notice hashes after a job ID is assigned.
@@ -189,11 +252,14 @@ pub async fn record_use(
 ) -> Result<(), JobsError> {
     if let Some(id) = scope.reward_version_id {
         let owner = (scope.org_id, scope.project_id);
-        let doc = policy(tx, id, owner).await?;
+        let (doc, judges) = policy(tx, id, owner).await?;
         if judge(&doc) {
             allow_judge_data(tx, &scope.dataset_version_ids).await?;
+            if scope.kind == "TRAIN" {
+                calibrated(tx, id).await?;
+            }
         }
-        check(tx, owner, &doc, who, Use::Admit(job)).await?;
+        check(tx, owner, &doc, &judges, who, Use::Admit(job)).await?;
     }
     Ok(())
 }
@@ -213,6 +279,7 @@ pub async fn record_preview(
         tx,
         (v.org_id, v.project_id),
         &v.policy,
+        &v.hash_inputs["judges"],
         who,
         Use::Admit(job),
     )
@@ -223,6 +290,7 @@ async fn check(
     tx: &mut Tx,
     (org, project): (Uuid, Uuid),
     policy: &Value,
+    judges: &Value,
     who: &str,
     action: Use,
 ) -> Result<(), JobsError> {
@@ -248,6 +316,16 @@ async fn check(
             let row=sqlx::query_as::<_,providers::api::Row>(
                 "SELECT * FROM ai_providers WHERE id=$1 AND org_id=$2 AND project_id=$3 AND deleted_at IS NULL FOR SHARE")
                 .bind(id).bind(org).bind(project).fetch_optional(&mut **tx).await?.ok_or_else(missing)?;
+            if !judges
+                .as_array()
+                .is_some_and(|known| known.contains(&judge_identity(&row)))
+            {
+                return Err(JobsError::domain(
+                    crate::modules::rewards::codes::JUDGE_CHANGED,
+                    StatusCode::CONFLICT,
+                    "The judge provider's model changed after this reward version was made. Create a new version.",
+                ));
+            }
             if row.kind == "custom_command" {
                 const COMMAND: mrl_domain::errors::ErrorCode =
                     match mrl_domain::errors::ErrorCode::new(
@@ -319,7 +397,8 @@ fn invalid(message: &str) -> ResolveError {
         "Check the model version and accept any current judge notices.",
     )])
 }
-async fn policy(tx: &mut Tx, id: Uuid, owner: (Uuid, Uuid)) -> Result<Value, JobsError> {
+/// The stored policy and the judge identities its content hash covers.
+async fn policy(tx: &mut Tx, id: Uuid, owner: (Uuid, Uuid)) -> Result<(Value, Value), JobsError> {
     find_policy(tx, id, owner)
         .await?
         .ok_or_else(|| JobsError::not_found("reward version"))
@@ -329,9 +408,10 @@ async fn find_policy(
     tx: &mut Tx,
     id: Uuid,
     owner: (Uuid, Uuid),
-) -> Result<Option<Value>, sqlx::Error> {
-    sqlx::query_scalar(
-        "SELECT policy FROM reward_versions WHERE id=$1 AND org_id=$2 AND project_id=$3",
+) -> Result<Option<(Value, Value)>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT policy, COALESCE(hash_inputs->'judges','[]'::jsonb) FROM reward_versions
+        WHERE id=$1 AND org_id=$2 AND project_id=$3",
     )
     .bind(id)
     .bind(owner.0)
@@ -355,8 +435,8 @@ impl SubmissionResolver for Managed {
         if let Some(id) = sub.reward_version_id {
             let mut tx = self.0.begin().await?;
             // RewardVersions validates missing and out-of-scope pins as field errors.
-            if let Some(doc) = find_policy(&mut tx, id.as_uuid(), owner).await? {
-                check(&mut tx, owner, &doc, &ctx.principal.id, Use::Validate).await?;
+            if let Some((doc, judges)) = find_policy(&mut tx, id.as_uuid(), owner).await? {
+                check(&mut tx, owner, &doc, &judges, &ctx.principal.id, Use::Validate).await?;
             }
         }
         Ok(())
@@ -369,7 +449,7 @@ impl SubmissionResolver for Managed {
     ) -> Result<Value, ResolveError> {
         if let Some(id) = scope.reward_version_id {
             let mut tx = self.0.begin().await.map_err(seam)?;
-            let doc = policy(&mut tx, id, (scope.org_id, scope.project_id))
+            let (doc, _) = policy(&mut tx, id, (scope.org_id, scope.project_id))
                 .await
                 .map_err(seam)?;
             if managed(&doc) {
@@ -429,7 +509,7 @@ impl SubmissionResolver for Managed {
             return Ok(());
         };
         let owner = (scope.org_id, scope.project_id);
-        let doc = policy(tx, id, owner).await.map_err(seam)?;
+        let (doc, _) = policy(tx, id, owner).await.map_err(seam)?;
         if parts(&doc).next().is_none() {
             return Ok(());
         }
@@ -581,7 +661,7 @@ impl LaunchContributor for ManagedLaunch {
                 .await
                 .map_err(|e| transient(e.to_string()))?;
             let owner = (job.org_id, job.project_id);
-            let stored = policy(&mut tx, id.as_uuid(), owner)
+            let (stored, judges) = policy(&mut tx, id.as_uuid(), owner)
                 .await
                 .map_err(|_| bad("Choose a reward from this project."))?;
             if let Some(estimate) = probe {
@@ -596,7 +676,7 @@ impl LaunchContributor for ManagedLaunch {
                 {
                     return Err(bad("The settings check lost its reward version."));
                 }
-                check(&mut tx, owner, &stored, &job.created_by, Use::Validate)
+                check(&mut tx, owner, &stored, &judges, &job.created_by, Use::Validate)
                     .await
                     .map_err(|_| bad("Check the reward model or judge notices."))?;
                 spec["managed_reward_probe"] = serde_json::json!(true);
@@ -623,12 +703,17 @@ impl LaunchContributor for ManagedLaunch {
                         .map_err(|_| restricted())?;
                 } else if !allowed {
                     return Err(restricted());
+                } else {
+                    calibrated(&mut tx, id.as_uuid())
+                        .await
+                        .map_err(|_| bad("This judge has not passed its calibration."))?;
                 }
             }
             check(
                 &mut tx,
                 owner,
                 &stored,
+                &judges,
                 &job.created_by,
                 Use::Launch(job.id),
             )

@@ -5,6 +5,7 @@
 //! |---|---|---|
 //! | `POST /reward-versions/{rwdv}:test` | `rewards.write` | DRAFT or FAILED_TESTS, test cases |
 //! | `POST /reward-versions/{rwdv}:preview` | `rewards.write` | a dataset artifact |
+//! | `POST /reward-versions/{rwdv}:calibrate` | `rewards.write` | a human pairwise feedback export (a judge trains only after a pass) |
 //! | `POST /reward-versions/{rwdv}:regression` | `rewards.write` | not published; a published earlier version with test cases |
 //! | `POST /rewards:compare` | `rewards.write` on `a`, `rewards.read` on `b` | two versions of one org, a dataset artifact |
 //! | `GET /reward-versions/{rwdv}/reports` | `rewards.read` | |
@@ -486,6 +487,135 @@ pub(super) async fn preview_version(
     )
     .await?;
     audit_start(&mut tx, &state, &ctx, &v, "rewards.preview").await?;
+    tx.commit().await.map_err(crate::db::DbError::from)?;
+    Ok(started(&report))
+}
+
+/// `POST /reward-versions/{rwdv}:calibrate`.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+#[schema(as = RewardCalibrationRequest)]
+pub struct CalibrateBody {
+    /// The human gold set, `dsv_…`: a pairwise feedback export of this project that kept
+    /// human labels only. Its rows have `prompt`, `chosen` and `rejected`.
+    pub dataset_version_id: String,
+    /// Gold pairs drawn at random (with `seed`); each scores two answers.
+    #[serde(default = "fifty")]
+    pub n: u32,
+    /// Seed for drawing pairs.
+    #[serde(default)]
+    pub seed: u64,
+}
+
+fn fifty() -> u32 {
+    50
+}
+
+#[utoipa::path(post, path = "/reward-versions/{rwdv}:calibrate", tag = "rewards", operation_id = "calibrate_reward_version",
+    params(("rwdv" = String, Path, description = "Reward version id, `rwdv_…`.")),
+    request_body = CalibrateBody,
+    responses((status = 202, description = "The calibration started. When it ends, the version's `calibration` holds the agreement with the human choices and whether it passed; a judge trains only after a pass.", body = ReportView),
+              (status = 404, description = "No such reward version.", body = crate::error::Problem),
+              (status = 422, description = "The gold set is not a human pairwise feedback export of this project (MRL-RWD-922), or `n` is out of range (MRL-VAL-*).", body = crate::error::Problem)))]
+pub(super) async fn calibrate_version(
+    State(state): State<AppState>,
+    Extension(c): Extension<Ctx>,
+    ctx: RequestContext,
+    headers: HeaderMap,
+    Path(rwdv): Path<String>,
+    raw: Bytes,
+) -> Result<Response, RewardsError> {
+    let v = read_version(&state, &ctx, &c, &rwdv, "rewards.write").await?;
+    let b: CalibrateBody = body(&raw)?;
+    let (min_pairs, max) = (c.config.judge_min_pairs, c.config.max_preview_samples / 2);
+    if b.n < min_pairs || b.n > max {
+        return Err(RewardsError::fields(vec![field(
+            "/n",
+            format!("Use {min_pairs} to {max} gold pairs."),
+            "A calibration needs enough pairs to pass, and scores two answers per pair.",
+        )]));
+    }
+    let gold = b
+        .dataset_version_id
+        .parse::<mrl_domain::ids::DatasetVersionId>()
+        .ok()
+        .map(|d| d.as_uuid());
+    // Only people's choices count as gold: AI-labelled exports are refused.
+    let artifact: Option<Uuid> = sqlx::query_scalar(
+        "SELECT d.artifact_id FROM feedback_exports e
+         JOIN feedback_tasks t ON t.id = e.task_id AND t.org_id = e.org_id
+         JOIN dataset_versions d ON d.id = e.dataset_version_id AND d.org_id = e.org_id
+         WHERE e.dataset_version_id = $1 AND t.org_id = $2 AND t.project_id = $3
+           AND t.kind = 'pairwise' AND e.filters->>'source' = 'human'
+           AND d.state = 'READY' AND d.artifact_id IS NOT NULL
+         LIMIT 1",
+    )
+    .bind(gold)
+    .bind(v.org_id)
+    .bind(v.project_id)
+    .fetch_optional(c.db.pool())
+    .await?
+    .flatten();
+    let Some(artifact) = artifact else {
+        return Err(RewardsError::problem(
+            codes::GOLD_INVALID,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Calibrate with a ready pairwise feedback export of this project that kept human labels only.",
+        ));
+    };
+    let idem = Idempotency::of(
+        &headers,
+        &("calibrate", rwdv.as_str(), super::hash::sha256_hex(&raw)),
+    );
+    if let Some(report) = prior_check(&c, &ctx, v.org_id, idem.as_ref()).await? {
+        return Ok(started(&report));
+    }
+    let artifact = ArtifactId::from_uuid(artifact).to_string();
+    let pairs = PreviewBody {
+        dataset_artifact_id: artifact.clone(),
+        n: b.n,
+        seed: b.seed,
+        completions: stored(),
+        num_generations: 1,
+        max_new_tokens: sixty_four(),
+        model_artifact_id: None,
+        prompt_field: prompt(),
+        completion_field: "chosen".into(),
+        reference_field: reference(),
+    };
+    let (mut preview, mut files) =
+        samples(&state, &ctx, &c, (v.org_id, v.project_id), &pairs, "").await?;
+    // Each row scores its chosen answer, then its rejected one (worker: `rejected_field`).
+    preview["rejected_field"] = json!("rejected");
+    files.extend(code_of(&c, &v, 0).await?);
+    let request = json!({
+        "dataset_artifact_id": artifact, "n": b.n, "seed": b.seed,
+        "calibration": {"dataset_version_id": b.dataset_version_id,
+                        "min_agreement": c.config.judge_min_agreement, "min_pairs": min_pairs},
+    });
+    let mut tx = c.db.begin().await?;
+    if let Some(report) =
+        checks::replay(&mut tx, v.org_id, &ctx.principal.id, idem.as_ref()).await?
+    {
+        return Ok(started(&report));
+    }
+    let report = checks::start(
+        &mut tx,
+        NewCheck {
+            mode: Mode::Preview,
+            version: &v,
+            other: None,
+            cases: &[],
+            baseline_cases: &[],
+            preview: Some(preview),
+            files,
+            request,
+            created_by: ctx.principal.id.clone(),
+        },
+        idem.as_ref(),
+    )
+    .await?;
+    audit_start(&mut tx, &state, &ctx, &v, "rewards.calibrate").await?;
     tx.commit().await.map_err(crate::db::DbError::from)?;
     Ok(started(&report))
 }

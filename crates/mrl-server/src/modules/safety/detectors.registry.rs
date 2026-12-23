@@ -104,11 +104,12 @@ pub(super) const DETECTORS: &[Detector] = &[
             id: "D-RH-04",
             code: "MRL-RWD-460",
             title: "An independent check rejected many high-scoring answers.",
-            inputs: &[crate::modules::rh04::INPUT],
-            condition: "Over 25% of top answers fail an independent audit. Pause after two consecutive failures.",
+            inputs: &[crate::modules::rh04::INPUT, crate::modules::rh04::DUPLICATES],
+            condition: "Over 25% of top answers fail an independent audit (pause after two consecutive failures), or over 50% of completions repeat within their groups for 20 readings (warning).",
             test: |history| {
                 let audits = history.series.get(crate::modules::rh04::INPUT)?;
-                let (step, onset, action) = crate::modules::rh04::evaluate(audits)?;
+                let duplicates = history.series.get(crate::modules::rh04::DUPLICATES);
+                let (step, onset, action) = crate::modules::rh04::evaluate(audits, duplicates)?;
                 let level = match action {
                     crate::modules::rh04::Action::Clear => Level::Clear,
                     crate::modules::rh04::Action::Warn => Level::Warn,

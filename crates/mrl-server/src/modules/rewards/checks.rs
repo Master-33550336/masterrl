@@ -164,6 +164,8 @@ pub(super) async fn start(
             let n = preview["n"].as_u64().unwrap_or_default();
             let generations = if preview["completions"] == "generate" {
                 preview["num_generations"].as_u64().unwrap_or(1)
+            } else if preview.get("rejected_field").is_some() {
+                2
             } else {
                 1
             };
@@ -281,6 +283,7 @@ mod tests {
             created_at: OffsetDateTime::UNIX_EPOCH,
             published_at: None,
             deprecated_at: None,
+            calibration: None,
         }
     }
 
