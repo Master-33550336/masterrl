@@ -286,8 +286,8 @@ pub fn enabled_classes(probe_results: &Value) -> BTreeSet<HardwareClass> {
         .unwrap_or_default()
 }
 
-/// Live training-engine versions that declare `algorithm` (any method when `None`), oldest
-/// engine name first.
+/// Live training-engine versions that declare `algorithm` (any method when `None`), by
+/// engine name, with engines that offer `algorithm` only as experimental last.
 pub async fn candidates(db: &Db, algorithm: Option<&str>) -> Result<Vec<Candidate>, EnginesError> {
     candidates_for_version(db, algorithm, None).await
 }
@@ -313,7 +313,10 @@ pub(super) async fn candidates_for_version(
            AND ($1::text IS NULL OR EXISTS (SELECT 1 FROM algorithm_definitions ad
                  WHERE ad.engine_version_id = ev.id AND ad.algorithm_id = $1))
            AND ($2::uuid IS NULL OR ev.id = $2)
-         ORDER BY te.name, ev.id",
+         -- First fit wins when no engine is named: an engine offering the method only as
+         -- experimental is tried last, so it is never the default (ADR-029).
+         ORDER BY EXISTS (SELECT 1 FROM algorithm_definitions ad WHERE ad.engine_version_id = ev.id
+                    AND ad.algorithm_id = $1 AND ad.maturity = 'experimental'), te.name, ev.id",
     )
     .bind(algorithm)
     .bind(version)

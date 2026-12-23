@@ -11,15 +11,10 @@ vi.mock('../../../app/scopes', () => ({ useCurrentScope: () => ({ current: null 
 
 it('keeps signing and approval separate and lets an owner turn off a version', async () => {
   const user = userEvent.setup();
-  const list = (status: string) => ({
-    items: [
-      { name: 'trl', versions: [{ version: '0.2.5', status: 'ENABLED' }] },
-      { name: 'ext-hello', versions: [{ version: '1', status }] },
-    ],
-  });
-  api.GET.mockResolvedValueOnce(list('PENDING_APPROVAL'))
-    .mockResolvedValueOnce(list('PROBING'))
-    .mockResolvedValueOnce(list('DISABLED'));
+  const receipt = { name: 'ext-hello', version: '1', id: 'ext-hello@1' };
+  api.GET.mockResolvedValueOnce([{ ...receipt, status: 'PENDING_APPROVAL' }])
+    .mockResolvedValueOnce([{ ...receipt, status: 'PROBING' }])
+    .mockResolvedValueOnce([{ ...receipt, status: 'DISABLED' }]);
   const { container } = render(
     <QueryClientProvider client={new QueryClient()}>
       <Install />
@@ -47,5 +42,4 @@ it('keeps signing and approval separate and lets an owner turn off a version', a
   expect(api.POST).toHaveBeenLastCalledWith('/api/v1/engine-versions/{ev}:disable', {
     path: { ev: 'ext-hello@1' },
   });
-  expect(screen.queryByText(/trl/)).toBeNull();
 });

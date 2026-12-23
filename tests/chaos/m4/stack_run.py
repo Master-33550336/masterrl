@@ -332,7 +332,7 @@ def main():
             child = stack.api(
                 "POST",
                 f"/runs/{run}:branch",
-                {"checkpoint_id": first, "config_patch": {"common": {"max_steps": 2}}},
+                {"checkpoint_id": first, "config_patch": {"engine": {"max_steps": 2}}},
                 key=str(uuid.uuid4()),
             )
             assert child["parent_checkpoint_id"] == first

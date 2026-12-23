@@ -165,6 +165,26 @@ pub fn move_aliases(config: &mut Value, schema: &Value) -> Result<(), ResolveErr
     Ok(())
 }
 
+/// Before a branch merges `patch` over the parent's `config`: move aliased settings in both to
+/// their own place, with the schema of the method they name, so a patch given at the alias
+/// replaces the parent's value instead of disagreeing with it.
+pub async fn move_patch_aliases(
+    db: &Db,
+    algorithm: &str,
+    config: &mut Value,
+    patch: &mut Value,
+) -> Result<(), ResolveError> {
+    let choice = engine_choice(patch).or_else(|| engine_choice(config));
+    let found = methods(db, Some(algorithm), choice.as_ref(), None)
+        .await
+        .map_err(|e| ResolveError::Seam(SeamError::from(crate::db::DbError::from(e))))?;
+    if let Some(schema) = found.first().and_then(|m| m.schema.as_ref()) {
+        move_aliases(config, schema)?;
+        move_aliases(patch, schema)?;
+    }
+    Ok(())
+}
+
 /// Defaults < preset < submitted settings. `schema` is the method's config schema: for the
 /// whole config (with `common` and `engine` properties, like TRL's) or the engine block.
 pub fn layer(submitted: &Value, preset: Option<&Value>, schema: Option<&Value>) -> Value {
@@ -296,7 +316,9 @@ pub async fn methods(
             AND ($2::text IS NULL OR te.name = $2)
             AND ($3::text IS NULL OR ev.version = $3)
             AND ($4::text IS NULL OR ad.presets @> jsonb_build_array(jsonb_build_object('id', $4::text)))
-          ORDER BY te.name, ev.status = 'ENABLED' DESC, ev.id DESC, ad.algorithm_id",
+          -- With no engine named, the first fit wins: experimental offers go last (ADR-029).
+          ORDER BY ad.maturity = 'experimental', te.name, ev.status = 'ENABLED' DESC, ev.id DESC,
+                   ad.algorithm_id",
     )
     .bind(algorithm)
     .bind(engine.map(|e| e.0.as_str()))

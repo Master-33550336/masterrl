@@ -635,6 +635,67 @@ async fn reference_trainer_aliases_reach_the_budget_and_rollback() {
     }
 }
 
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn an_unnamed_engine_never_defaults_to_the_experimental_reference_trainer() {
+    use crate::p22_telemetry::World;
+    use mrl_server::modules::{engines, submission::resolve};
+    // "mrl-rl-reference" sorts before "trl"; its GRPO is experimental, so it goes last.
+    let w = World::solo().await;
+    let db = &w.db;
+    let bundles = engines::embedded_bundles().unwrap();
+    engines::store::register(db.db(), &bundles.iter().collect::<Vec<_>>(), false)
+        .await
+        .unwrap();
+    for method in ["grpo", "rloo", "dapo"] {
+        let resolved = resolve::resolve(db.db(), Some(method), &json!({}), None, None)
+            .await
+            .unwrap();
+        assert_eq!(resolved.method.unwrap().engine, "trl", "{method}");
+        let candidates = engines::store::candidates(db.db(), Some(method))
+            .await
+            .unwrap();
+        assert_eq!(candidates[0].name, "trl", "{method}");
+        assert!(
+            candidates.iter().any(|c| c.name == "mrl-rl-reference"),
+            "{method}"
+        );
+    }
+    w.srv.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn a_branch_patch_at_an_alias_replaces_the_parent_value() {
+    use crate::p22_telemetry::World;
+    use mrl_server::modules::{engines, submission::resolve};
+    let w = World::solo().await;
+    let db = &w.db;
+    let bundles = engines::embedded_bundles().unwrap();
+    engines::store::register(db.db(), &bundles.iter().collect::<Vec<_>>(), false)
+        .await
+        .unwrap();
+    let parent =
+        || json!({"common": {"engine": "mrl-rl-reference", "max_steps": 10}, "engine": {}});
+    for patch in [
+        json!({"engine": {"max_steps": 2}}),
+        json!({"common": {"max_steps": 2}}),
+    ] {
+        let (mut config, mut patch) = (parent(), patch);
+        resolve::move_patch_aliases(db.db(), "grpo", &mut config, &mut patch)
+            .await
+            .unwrap();
+        resolve::merge_patch(&mut config, &patch);
+        assert_eq!(config["common"]["max_steps"], 2, "{config}");
+        assert!(config["engine"].get("max_steps").is_none(), "{config}");
+        let input = json!({"common": config["common"], "engine": config["engine"]});
+        resolve::resolve(db.db(), Some("grpo"), &input, None, None)
+            .await
+            .unwrap();
+    }
+    w.srv.shutdown().await.unwrap();
+}
+
 async fn wait_for_safety(db: &TestDb, count: i64) {
     tokio::time::timeout(Duration::from_secs(10), async {
         while db.count("safety_metric_receipts").await < count {

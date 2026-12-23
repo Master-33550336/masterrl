@@ -748,6 +748,22 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/engine-installs': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get: operations['list_engine_installs'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/v1/engine-versions/{ev}:approve': {
     parameters: {
       query?: never;
@@ -12385,6 +12401,26 @@ export interface operations {
           [name: string]: unknown;
         };
         content?: never;
+      };
+    };
+  };
+  list_engine_installs: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Installed versions of this authority; `id` is the `{ev}` of the approve and disable routes. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['EngineInstallReceipt'][];
+        };
       };
     };
   };

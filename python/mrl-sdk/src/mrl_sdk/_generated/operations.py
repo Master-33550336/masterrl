@@ -1149,6 +1149,14 @@ OPERATIONS: dict[str, Operation] = {
         (),
         False,
     ),
+    "list_engine_installs": Operation(
+        "GET",
+        "/api/v1/engine-installs",
+        (),
+        (),
+        (),
+        False,
+    ),
     "list_engines": Operation(
         "GET",
         "/api/v1/engines",

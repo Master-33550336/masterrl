@@ -16,3 +16,8 @@ ALTER TABLE engine_installs
   DROP COLUMN status,
   DROP COLUMN approved_by,
   ADD CONSTRAINT engine_installs_version FOREIGN KEY (id) REFERENCES engine_versions(id);
+
+-- The P47 engine was renamed to mrl-rl-reference (ADR-029). The agent no longer ships a
+-- `verl` runtime, so hide the old first-party row from lists, probes and engine choice.
+-- Rows stay for the history and foreign keys of earlier runs.
+UPDATE training_engines SET listed = false WHERE name = 'verl' AND origin = 'first_party';

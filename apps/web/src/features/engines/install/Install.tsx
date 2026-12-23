@@ -31,16 +31,6 @@ async function change(input: Change) {
     : mrl().POST('/api/v1/engine-versions/{ev}:disable', { path });
 }
 
-/** Signed third-party adapters are the `ext-` engines; first-party ones are built in. */
-async function listInstalls() {
-  const { items } = await mrl().GET('/api/v1/engines');
-  return items
-    .filter(({ name }) => name.startsWith('ext-'))
-    .flatMap(({ name, versions }) =>
-      versions.map(({ version, status }) => ({ ev: `${name}@${version}`, name, version, status })),
-    );
-}
-
 /** Signed platform adapters require a separate decision before any machine is contacted. */
 export default function Install() {
   const { current } = useCurrentScope();
@@ -48,7 +38,7 @@ export default function Install() {
   const client = useQueryClient();
   const installs = useQuery({
     queryKey: ['engine-installs', current],
-    queryFn: listInstalls,
+    queryFn: () => mrl().GET('/api/v1/engine-installs'),
     enabled: false,
   });
   function refresh() {
@@ -99,7 +89,7 @@ export default function Install() {
           ? 'Checking installations…'
           : installs.data?.length === 0 && 'No installations yet.'}
       </div>
-      {installs.data?.map(({ ev, name, version, status: state }) => (
+      {installs.data?.map(({ id: ev, name, version, status: state }) => (
         <div className="flex flex-wrap items-center gap-2" key={ev}>
           <strong>
             {name} {version}

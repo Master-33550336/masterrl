@@ -1367,6 +1367,20 @@ paths:
           description: No bundled database (MRL-ENV-300), busy (MRL-CONFLICT-300) or a team core (MRL-STATE-300)
         '500':
           description: The required backup failed (MRL-INTERNAL-300)
+  /api/v1/engine-installs:
+    get:
+      tags:
+      - engines
+      operationId: list_engine_installs
+      responses:
+        '200':
+          description: Installed versions of this authority; `id` is the `{ev}` of the approve and disable routes.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/EngineInstallReceipt'
   /api/v1/engine-versions/{ev}:approve:
     post:
       tags:

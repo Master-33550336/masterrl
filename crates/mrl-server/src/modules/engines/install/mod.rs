@@ -26,7 +26,7 @@ use crate::modules::nodes::{
 use crate::seams::{PrincipalKind, RequestContext, Resource};
 use axum::{
     extract::{Path, State},
-    routing::post,
+    routing::{get, post},
     Extension, Json, Router,
 };
 use jsonwebtoken::{Algorithm, DecodingKey};
@@ -224,6 +224,34 @@ async fn receipt(tx: &mut crate::db::Tx, id: Uuid) -> Reply {
     }))
 }
 
+#[utoipa::path(get,path="/engine-installs",tag="engines",operation_id="list_engine_installs",
+    responses((status=200,description="Installed versions of this authority; `id` is the `{ev}` of the approve and disable routes.",body=[EngineInstallReceipt])))]
+async fn list(
+    State(state): State<AppState>,
+    Extension(service): Extension<Installs>,
+    ctx: RequestContext,
+) -> Result<Json<Vec<EngineInstallReceipt>>, JobsError> {
+    authorize(&state, &ctx, true).await?;
+    let rows = sqlx::query(
+        "SELECT i.name, i.version, v.status FROM engine_installs i JOIN engine_versions v ON v.id = i.id
+         WHERE i.org IS NOT DISTINCT FROM $1 ORDER BY i.id DESC",
+    )
+    .bind(&ctx.org)
+    .fetch_all(service.db.pool())
+    .await?;
+    let mut out = Vec::with_capacity(rows.len());
+    for row in rows {
+        let (name, version): (String, String) = (row.try_get("name")?, row.try_get("version")?);
+        out.push(EngineInstallReceipt {
+            id: format!("{name}@{version}"),
+            name,
+            version,
+            status: row.try_get("status")?,
+        });
+    }
+    Ok(Json(out))
+}
+
 #[utoipa::path(post,path="/engines",tag="engines",operation_id="install_signed_engine",
     request_body=EngineInstallRequest,responses((status=200,description="The registered version, PENDING_APPROVAL until approved.",body=EngineInstallReceipt)))]
 async fn install(
@@ -380,7 +408,7 @@ fn request(row: &sqlx::postgres::PgRow) -> Result<EngineInstallRequest, sqlx::Er
 
 #[derive(OpenApi)]
 #[openapi(
-    paths(install, approve, disable),
+    paths(list, install, approve, disable),
     components(schemas(EngineInstallRequest, EngineInstallReceipt))
 )]
 struct Doc;
@@ -391,6 +419,7 @@ impl ServerModule for Installs {
     }
     fn routes(&self) -> Router<AppState> {
         Router::new()
+            .route("/engine-installs", get(list))
             .route("/engines", post(install))
             .route("/engine-versions/{ev}", post(action))
             .layer(Extension(self.clone()))

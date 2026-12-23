@@ -512,13 +512,17 @@ async fn branch(
     let req: RunBranchRequest = parse(body)?;
     let ckpt = start_point(state, db, ctx, row, req.checkpoint_id).await?;
     let name = child_name(req.name.as_deref(), &row.name, "(branch)");
-    let sub = child_submission(
-        &submitted(db, row).await?,
-        row,
-        ckpt,
-        name,
-        req.config_patch.as_ref(),
-    )?;
+    let mut parent = submitted(db, row).await?;
+    let mut patch = req.config_patch;
+    if let (Some(config), Some(p)) = (
+        parent.get_mut("config"),
+        patch.as_mut().filter(|p| p.is_object()),
+    ) {
+        crate::modules::submission::resolve::move_patch_aliases(db, &row.algorithm_id, config, p)
+            .await
+            .map_err(resolve_error)?;
+    }
+    let sub = child_submission(&parent, row, ckpt, name, patch.as_ref())?;
     submit_child(state, db, ctx, row, sub, key).await
 }
 
