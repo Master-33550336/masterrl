@@ -13,7 +13,7 @@
         "MasterRL core"
       ],
       "name": "trl",
-      "version": "0.2.4"
+      "version": "0.2.5"
     },
     "spec": {
       "adapter": {
@@ -3380,7 +3380,8 @@
               "maximum": 1000000,
               "minimum": 1,
               "title": "Max Steps",
-              "type": "integer"
+              "type": "integer",
+              "x-mrl-alias": "/engine/max_steps"
             },
             "precision": {
               "default": "auto",
@@ -3583,7 +3584,8 @@
               "maximum": 1000000,
               "minimum": 1,
               "title": "Max Steps",
-              "type": "integer"
+              "type": "integer",
+              "x-mrl-alias": "/engine/max_steps"
             },
             "precision": {
               "default": "auto",

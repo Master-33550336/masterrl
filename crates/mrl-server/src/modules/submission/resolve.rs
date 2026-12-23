@@ -3,6 +3,8 @@
 //! 1. `config.preset` (a preset id of the method, like `sft-lora-beginner`) is laid down first,
 //! 2. the submitted settings go on top of it (JSON Merge Patch: a `null` removes a value),
 //! 3. every setting still missing gets its default from the method's config schema,
+//!    after a setting given at a second place the schema names (`x-mrl-alias`) has moved to
+//!    its own place,
 //! 4. `common.engine` is pinned to the `name@version` whose schema and presets were used, so
 //!    the capability check (P24) picks that same engine version.
 //!
@@ -99,6 +101,68 @@ fn fill(root: &Value, schema: &Value, value: &mut Value, depth: u32) {
             }
         }
     }
+}
+
+/// Settings the method's schema also accepts at a second place: a property with
+/// `"x-mrl-alias": "<JSON Pointer into the config>"`, like `common.max_steps` with
+/// `/engine/max_steps`. The value moves to the property's own place; two different values are
+/// refused. The schema is for the whole config (`common` and `engine` blocks) or the engine
+/// block alone. This is the only engine-specific config rewrite, and the manifest drives it.
+pub fn move_aliases(config: &mut Value, schema: &Value) -> Result<(), ResolveError> {
+    let whole = ["common", "engine"]
+        .iter()
+        .any(|k| schema.pointer(&format!("/properties/{k}")).is_some());
+    let blocks: Vec<(&str, &Value)> = if whole {
+        ["common", "engine"]
+            .into_iter()
+            .filter_map(|k| {
+                Some((
+                    k,
+                    deref(schema, schema.pointer(&format!("/properties/{k}"))?),
+                ))
+            })
+            .collect()
+    } else {
+        vec![("engine", schema)]
+    };
+    for (block, s) in blocks {
+        let Some(props) = s.get("properties").and_then(Value::as_object) else {
+            continue;
+        };
+        for (key, prop) in props {
+            let Some(alias) = prop.get("x-mrl-alias").and_then(Value::as_str) else {
+                continue;
+            };
+            let Some((parent, last)) = alias.rsplit_once('/') else {
+                continue;
+            };
+            let Some(value) = config
+                .pointer_mut(parent)
+                .and_then(Value::as_object_mut)
+                .and_then(|o| o.remove(last))
+            else {
+                continue;
+            };
+            let own = &mut config[block];
+            if !(own.is_null() || own.is_object()) {
+                // The schema check names the malformed block.
+                continue;
+            }
+            if own.get(key).is_some_and(|v| v != &value) {
+                return Err(ResolveError::Invalid(vec![FieldError::new(
+                    format!("/config/{block}/{key}"),
+                    crate::error::ErrorCode::FieldValue,
+                    format!(
+                        "`{block}.{key}` and `{}` disagree.",
+                        alias[1..].replace('/', ".")
+                    ),
+                    format!("Set it only in {block}.{key}."),
+                )]));
+            }
+            own[key] = value;
+        }
+    }
+    Ok(())
 }
 
 /// Defaults < preset < submitted settings. `schema` is the method's config schema: for the
@@ -227,6 +291,7 @@ pub async fn methods(
            JOIN engine_versions ev ON ev.id = ad.engine_version_id
            JOIN training_engines te ON te.id = ev.engine_id
           WHERE te.listed AND te.kind = 'engine' AND ev.status IN ('PROBING', 'ENABLED')
+            AND (te.origin = 'first_party' OR ev.status = 'ENABLED')
             AND ($1::text IS NULL OR ad.algorithm_id = $1)
             AND ($2::text IS NULL OR te.name = $2)
             AND ($3::text IS NULL OR ev.version = $3)
@@ -360,24 +425,30 @@ pub async fn resolve(
             ),
         ));
     }
-    let submitted = crate::modules::teacher::normalize_steps(&first.algorithm_id, submitted)?;
-    let effective = |method: &Method| {
+    let effective = |method: &Method| -> Result<Value, ResolveError> {
+        let mut submitted = submitted.clone();
+        if let Some(schema) = &method.schema {
+            move_aliases(&mut submitted, schema)?;
+        }
         let patch = preset.as_deref().and_then(|p| method.preset(p));
         let mut config = layer(&submitted, patch, method.schema.as_ref());
-        crate::modules::engine_install::normalize_verl(&method.engine, &mut config);
         if let Some(obj) = config.as_object_mut() {
             let common = obj.entry("common").or_insert_with(|| json!({}));
             if let Some(fields) = common.as_object_mut() {
                 fields.insert("engine".into(), json!(method.engine_ref()));
             }
         }
-        config
+        Ok(config)
     };
-    let mut chosen = (effective(&first), first);
+    let mut chosen = (effective(&first)?, first);
     if let Some((capability, job)) = pick.filter(|_| found.len() > 1) {
         let mut spec = job.clone();
         for method in found {
-            spec.resolved = effective(&method);
+            // Another engine's form may refuse the same settings; the first one decides.
+            let Ok(resolved) = effective(&method) else {
+                continue;
+            };
+            spec.resolved = resolved;
             let verdict = capability
                 .pick(&spec)
                 .await
@@ -584,6 +655,40 @@ mod tests {
         let s = json!({"properties": {"lr": {"default": 0.1}, "steps": {"default": 5}}});
         let out = layer(&json!({"engine": {"steps": 9}}), None, Some(&s));
         assert_eq!(out, json!({"engine": {"lr": 0.1, "steps": 9}}));
+    }
+
+    #[test]
+    fn aliases_move_to_the_schema_place_and_conflicts_are_refused() {
+        let whole = json!({"properties": {
+            "common": {"$ref": "#/$defs/Common"},
+            "engine": {"properties": {"learning_rate": {"x-mrl-alias": "/common/learning_rate"}}}},
+            "$defs": {"Common": {"properties": {"max_steps": {"x-mrl-alias": "/engine/max_steps"}}}}});
+        let mut cfg = json!({"common": {"learning_rate": 0.1}, "engine": {"max_steps": 2}});
+        move_aliases(&mut cfg, &whole).unwrap();
+        assert_eq!(
+            cfg,
+            json!({"common": {"max_steps": 2}, "engine": {"learning_rate": 0.1}})
+        );
+        // The same value in both places is one setting.
+        let mut same = json!({"common": {"max_steps": 2}, "engine": {"max_steps": 2}});
+        move_aliases(&mut same, &whole).unwrap();
+        assert_eq!(same, json!({"common": {"max_steps": 2}, "engine": {}}));
+        let mut conflict = json!({"common": {"max_steps": 10}, "engine": {"max_steps": 2}});
+        let Err(ResolveError::Invalid(errors)) = move_aliases(&mut conflict, &whole) else {
+            panic!("a conflict must be refused");
+        };
+        assert_eq!(errors[0].path, "/config/common/max_steps");
+        // An engine-block schema names engine properties; a schema without aliases changes nothing.
+        let block = json!({"properties": {"lr": {"x-mrl-alias": "/common/lr"}}});
+        let mut cfg = json!({"common": {"lr": 1}});
+        move_aliases(&mut cfg, &block).unwrap();
+        assert_eq!(cfg, json!({"common": {}, "engine": {"lr": 1}}));
+        let mut plain = json!({"common": {"max_steps": 3}, "engine": {"max_steps": 2}});
+        move_aliases(&mut plain, &schema()).unwrap();
+        assert_eq!(
+            plain,
+            json!({"common": {"max_steps": 3}, "engine": {"max_steps": 2}})
+        );
     }
 
     #[test]

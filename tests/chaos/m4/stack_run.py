@@ -26,7 +26,7 @@ def request(nodes, model, dataset, reward, method):
         reward_version_id=reward,
         config={
             "common": {
-                "engine": "verl",
+                "engine": "mrl-rl-reference",
                 "parallelism": "ddp",
                 "seed": 47,
                 "update": {"strategy": "full"},
@@ -47,7 +47,7 @@ def records(stack, peer, attempt):
         path = agent.work / "agent-state" / "jobs" / attempt / "attempt.json"
         row = json.loads(path.read_text(encoding="utf-8"))
         spec = row["spec"]
-        assert spec["engine"] == "verl"
+        assert spec["engine"] == "mrl-rl-reference"
         assert spec["placement"]["node_rank"] == rank
         assert spec["placement"]["world_size"] == 2
         assert "ray_token" not in json.dumps(spec).lower()
@@ -299,7 +299,7 @@ def main():
     try:
         stack.extra_env["MRL_ENGINES__PROBE_INTERVAL_SECONDS"] = "2"
         stack.extra_env["MRL_MACHINES__LINK_CHECK_PORT"] = str(sft["link_port"]())
-        stack.up({"verl"})
+        stack.up({"mrl-rl-reference"})
         project, model, _ = Run(stack).seed()
         # The production policy defaults to stable methods. Opt in only this fixture org.
         stack.sql(
@@ -332,7 +332,7 @@ def main():
             child = stack.api(
                 "POST",
                 f"/runs/{run}:branch",
-                {"checkpoint_id": first, "config_patch": {"engine": {"max_steps": 2}}},
+                {"checkpoint_id": first, "config_patch": {"common": {"max_steps": 2}}},
                 key=str(uuid.uuid4()),
             )
             assert child["parent_checkpoint_id"] == first
