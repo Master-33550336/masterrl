@@ -36,6 +36,10 @@ pub struct Target {
     pub port: u16,
     /// The superuser password.
     pub password: Secret,
+    /// The superuser.
+    pub user: String,
+    /// The app database.
+    pub database: String,
 }
 
 impl Target {
@@ -43,7 +47,7 @@ impl Target {
     pub fn options(&self, database: &str) -> PgConnectOptions {
         let o = PgConnectOptions::new()
             .port(self.port)
-            .username(SUPERUSER)
+            .username(&self.user)
             .password(self.password.expose())
             .database(database);
         if Path::new(&self.host).is_absolute() {
@@ -61,9 +65,20 @@ impl Target {
             .arg("-p")
             .arg(self.port.to_string())
             .arg("-U")
-            .arg(SUPERUSER)
-            .env("PGPASSWORD", self.password.expose());
+            .arg(&self.user)
+            .env("PGPASSWORD", self.password.expose())
+            // A server that never answers fails the tool instead of hanging it.
+            .env("PGCONNECT_TIMEOUT", "30");
         cmd
+    }
+
+    /// A database to run `CREATE`/`ALTER DATABASE` from: never the app database itself.
+    pub fn admin_database(&self) -> &'static str {
+        if self.database == "postgres" {
+            "template1"
+        } else {
+            "postgres"
+        }
     }
 }
 
@@ -212,7 +227,7 @@ pub async fn launch(
             ));
         }
         if let Ok(mut conn) = PgConnection::connect_with(&target.options("postgres")).await {
-            super::backup::recover(&mut conn).await?;
+            super::backup::recover(&mut conn, &target.database).await?;
             let exists: Option<i32> =
                 sqlx::query_scalar("SELECT 1 FROM pg_database WHERE datname = $1")
                     .bind(DATABASE)
@@ -279,6 +294,8 @@ mod tests {
             host: "127.0.0.1".into(),
             port: 1,
             password: Secret::new("hunter2"),
+            user: SUPERUSER.into(),
+            database: DATABASE.into(),
         };
         assert!(!format!("{t:?}").contains("hunter2"));
     }

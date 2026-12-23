@@ -433,3 +433,136 @@ async fn pg_upgrade_moves_the_data_to_the_new_major() {
     d.pool().close().await;
     b.stop().await.unwrap();
 }
+
+/// Doc 23 §6: the team service's own PostgreSQL (trust auth on a private socket, app data in
+/// `postgres`, see `modules/team/run.sh`) is backed up before migrations and restored.
+#[cfg(unix)]
+#[tokio::test]
+#[ignore = "needs PostgreSQL programs"]
+async fn a_team_core_backs_up_and_restores_its_own_database() {
+    let Some(bins) = binaries().await else { return };
+    // A short path: Unix socket paths are limited to about 100 bytes.
+    let dir = tempfile::Builder::new().tempdir_in("/tmp").unwrap();
+    let (pgdata, socket) = (dir.path().join("pg"), dir.path().join("s"));
+    std::fs::create_dir(&socket).unwrap();
+    let mut init = cluster::tool(bins.tool("initdb"));
+    init.arg("-D").arg(&pgdata).args([
+        "-U",
+        "masterrl",
+        "--auth-local=trust",
+        "--auth-host=reject",
+        "-E",
+        "UTF8",
+        "--no-locale",
+    ]);
+    cluster::run(init, "initdb").await.unwrap();
+    let mut start = cluster::tool(bins.tool("pg_ctl"));
+    // `-l`: without a log file the server keeps pg_ctl's output pipes open and `run` waits
+    // for them forever.
+    start
+        .arg("-D")
+        .arg(&pgdata)
+        .arg("-l")
+        .arg(dir.path().join("log"))
+        .args(["-w", "-t", "60", "start", "-o"])
+        .arg(format!("-h '' -k '{}'", socket.display()));
+    cluster::run(start, "pg_ctl start").await.unwrap();
+    let _stop = StopOnDrop(bins.tool("pg_ctl"), pgdata.clone());
+    tokio::time::timeout(
+        std::time::Duration::from_secs(240),
+        team_backup_round_trip(bins, &dir, &socket),
+    )
+    .await
+    .expect("the backup round trip finished in time");
+}
+
+/// Stops a test server however the test ends, so no PostgreSQL is left running.
+struct StopOnDrop(PathBuf, PathBuf);
+
+impl Drop for StopOnDrop {
+    fn drop(&mut self) {
+        let _ = std::process::Command::new(&self.0)
+            .arg("-D")
+            .arg(&self.1)
+            .args(["-w", "-t", "30", "stop", "-m", "immediate"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+    }
+}
+
+#[cfg(unix)]
+async fn team_backup_round_trip(bins: PgBinaries, dir: &tempfile::TempDir, socket: &Path) {
+    let url = format!(
+        "postgres://masterrl@localhost/postgres?host={}",
+        socket.display()
+    );
+    let backups = Backups::for_url(bins, &url, dir.path().join("backups"), 3).unwrap();
+    backups.recover_interrupted().await.unwrap();
+    assert!(backups.due(DAILY), "no backup yet");
+    let d = Db::connect_lazy(&DatabaseConfig::default(), url.parse().unwrap())
+        .with_backups(Arc::new(backups));
+    sqlx::raw_sql("CREATE TABLE marker (v int); INSERT INTO marker VALUES (1);")
+        .execute(d.pool())
+        .await
+        .unwrap();
+    let bad = Migrator::with_migrations(vec![
+        Migration::new(
+            99_001,
+            Cow::Borrowed("test"),
+            MigrationType::Simple,
+            "CREATE TABLE half_done (v int)".into_sql_str(),
+            false,
+        ),
+        Migration::new(
+            99_002,
+            Cow::Borrowed("test"),
+            MigrationType::Simple,
+            "SELECT 1 / 0".into_sql_str(),
+            false,
+        ),
+    ]);
+    let err = db::migrate::apply_with(&d, &bad).await.unwrap_err();
+    assert!(
+        matches!(
+            err,
+            crate::db::DbError::MigrationFailed {
+                restored: Some(_),
+                ..
+            }
+        ),
+        "{err}"
+    );
+    let b = d.backups().unwrap();
+    assert_eq!(b.list().unwrap().len(), 1, "backed up first");
+    assert!(!b.due(DAILY));
+    assert_eq!(count(&d, "SELECT count(*) FROM marker").await, 1);
+    let half: bool = sqlx::query_scalar("SELECT to_regclass('half_done') IS NOT NULL")
+        .fetch_one(d.pool())
+        .await
+        .unwrap();
+    assert!(!half, "the restore undid the first new migration");
+    d.pool().close().await;
+}
+
+#[test]
+fn team_backups_refuse_a_password_or_an_odd_database_name() {
+    let bins = PgBinaries::for_tests(PathBuf::from("/nowhere"));
+    for url in [
+        "postgres://u:secret@localhost/postgres?host=/tmp/s",
+        "postgres://u@localhost/Odd-Name?host=/tmp/s",
+    ] {
+        assert!(
+            Backups::for_url(bins.clone(), url, "/tmp/b".into(), 7).is_err(),
+            "{url}"
+        );
+    }
+    assert!(Backups::for_url(
+        bins,
+        "postgres://masterrl@localhost/postgres?host=/tmp/s",
+        "/tmp/b".into(),
+        7
+    )
+    .is_ok());
+}

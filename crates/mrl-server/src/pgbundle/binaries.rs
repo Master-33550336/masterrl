@@ -92,6 +92,12 @@ impl PgBinaries {
     pub fn tool(&self, name: &str) -> PathBuf {
         self.dir.join(exe(name))
     }
+
+    /// Programs that are never run, for tests of what is built around them.
+    #[cfg(test)]
+    pub(crate) fn for_tests(dir: PathBuf) -> Self {
+        Self { dir, major: 17 }
+    }
 }
 
 fn candidates() -> Vec<PathBuf> {

@@ -45,7 +45,8 @@ pub const DATABASE: &str = "masterrl";
 /// The `SecretStore` name of the superuser password.
 pub const PASSWORD_SECRET: &str = "pgbundle.superuser_password";
 
-const DAILY: Duration = Duration::from_secs(24 * 3600);
+/// How often the database is backed up.
+pub const DAILY: Duration = Duration::from_secs(24 * 3600);
 const CRASH_WINDOW: Duration = Duration::from_secs(600);
 const MAX_CRASHES: usize = 5;
 /// How long a held folder lock is retried before the folder counts as in use.
@@ -480,6 +481,8 @@ fn new_target(data_dir: &Path, password: Secret) -> Result<Target, BundleError> 
         host: socket_dir(data_dir)?.to_string_lossy().into_owned(),
         port: 5432,
         password,
+        user: SUPERUSER.into(),
+        database: DATABASE.into(),
     })
 }
 
@@ -489,6 +492,8 @@ fn new_target(_data_dir: &Path, password: Secret) -> Result<Target, BundleError>
         host: "127.0.0.1".to_owned(),
         port: free_port()?,
         password,
+        user: SUPERUSER.into(),
+        database: DATABASE.into(),
     })
 }
 
