@@ -162,6 +162,10 @@ pub struct Plan {
     pub(super) port: u16,
     /// Wi-Fi gets longer rendezvous and process group deadlines.
     pub wifi: bool,
+    /// Slowest measured link between two members (Mbit/s).
+    pub link_mbps: Option<f64>,
+    /// Estimated communication per step (ADR-032), when the run's size is known.
+    pub comm: Option<Comm>,
 }
 
 impl Plan {
@@ -169,6 +173,126 @@ impl Plan {
     pub fn placements(&self) -> &[Placement] {
         &self.placements
     }
+
+    /// The job's `state_reason` when the link will make training slow (MRL-LINK-934).
+    pub fn link_warning(&self) -> Option<Value> {
+        let c = self.comm.as_ref().filter(|c| c.slow())?;
+        let compute = c.compute_seconds.map_or(String::new(), |s| {
+            format!(" and about {} computing", seconds(s))
+        });
+        Some(serde_json::json!({
+            "code": "MRL-LINK-934",
+            "message": format!(
+                "The link between these machines is slow for this model: each training step spends about {} sending data{compute}. Training may be slower than on one machine.",
+                seconds(c.seconds)
+            ),
+            "comm_seconds_per_step": c.seconds,
+            "compute_seconds_per_step": c.compute_seconds,
+        }))
+    }
+}
+
+fn seconds(s: f64) -> String {
+    if s < 10.0 {
+        format!("{s:.1} s")
+    } else {
+        format!("{s:.0} s")
+    }
+}
+
+/// Doc 07 §5.7 communication bound per step: `t_comm ≈ k × P × b_w / BW`, with `k = 3` for
+/// FSDP and `1` for DDP (order of magnitude only).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Comm {
+    /// Estimated seconds sending data per step.
+    pub seconds: f64,
+    /// Estimated seconds computing per step (from the run's estimate), if known.
+    pub compute_seconds: Option<f64>,
+}
+
+/// With no compute estimate, communication this long per step counts as slow (ADR-032).
+pub const SLOW_COMM_SECONDS: f64 = 1.0;
+
+impl Comm {
+    /// `params` parameters of `bytes` each, over `mbps`.
+    pub fn estimate(
+        params: u64,
+        bytes: u64,
+        fsdp: bool,
+        mbps: f64,
+        compute_seconds: Option<f64>,
+    ) -> Option<Self> {
+        if mbps <= 0.0 || params == 0 {
+            return None;
+        }
+        let k = if fsdp { 3.0 } else { 1.0 };
+        Some(Self {
+            seconds: k * params as f64 * bytes as f64 / (mbps * 1e6 / 8.0),
+            compute_seconds: compute_seconds.filter(|s| *s > 0.0),
+        })
+    }
+
+    /// Slow when sending data takes at least as long as computing (it dominates the step),
+    /// or, with no compute estimate, at least [`SLOW_COMM_SECONDS`].
+    pub fn slow(&self) -> bool {
+        self.seconds >= self.compute_seconds.unwrap_or(SLOW_COMM_SECONDS)
+    }
+}
+
+/// Bytes per parameter for a precision (`auto`: 16-bit on GPUs, 32-bit on CPUs).
+fn param_bytes(precision: &str, gpu: bool) -> u64 {
+    match precision {
+        "fp32" => 4,
+        "bf16" | "fp16" => 2,
+        _ if gpu => 2,
+        _ => 4,
+    }
+}
+
+async fn comm_for_run(
+    db: &Db,
+    run: Uuid,
+    precision: &str,
+    gpu: bool,
+    mbps: f64,
+) -> Result<Option<Comm>, sqlx::Error> {
+    type Row = (
+        Option<i64>,
+        Option<String>,
+        Option<String>,
+        Option<f64>,
+        Option<f64>,
+        Option<i64>,
+    );
+    let row: Option<Row> = sqlx::query_as(
+        "SELECT mv.param_count, c.resolved #>> '{common,parallelism}', c.resolved #>> '{common,update,strategy}',
+                e.wall_lo_seconds, e.wall_hi_seconds, e.total_steps
+           FROM runs r JOIN run_configs c ON c.run_id = r.id
+           LEFT JOIN model_versions mv ON mv.id = r.base_model_version_id
+           LEFT JOIN resource_estimates e ON e.id = c.estimate_id
+          WHERE r.id = $1",
+    )
+    .bind(run)
+    .fetch_optional(db.pool())
+    .await?;
+    let Some((Some(params), parallelism, strategy, lo, hi, steps)) = row else {
+        return Ok(None);
+    };
+    // ponytail: adapters (LoRA) send only their own small weights; no estimate for them.
+    if strategy.as_deref().is_some_and(|s| s != "full") {
+        return Ok(None);
+    }
+    let compute = match (lo, hi, steps) {
+        (Some(lo), Some(hi), Some(n)) if n > 0 => Some((lo + hi) / 2.0 / n as f64),
+        _ => None,
+    };
+    Ok(Comm::estimate(
+        u64::try_from(params).unwrap_or(0),
+        param_bytes(precision, gpu),
+        parallelism.as_deref() == Some("fsdp"),
+        mbps,
+        compute,
+    ))
 }
 
 pub(super) fn inventory(inv: &Value, gpu: bool) -> Result<(), Refusal> {
@@ -209,15 +333,29 @@ fn topology(role: &RoleDemand) -> Result<Demand, Refusal> {
     })
 }
 
+/// The pair's usable speed (Mbit/s): the slower direction, or NCCL's measurement if it has one.
+fn link_mbps(result: &Value) -> Option<f64> {
+    result["nccl_mbps"].as_f64().or_else(|| {
+        match (
+            result["a_to_b_mbps"].as_f64(),
+            result["b_to_a_mbps"].as_f64(),
+        ) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
+    })
+}
+
 async fn routes(
     db: &Db,
     org: Option<Uuid>,
     ids: &[Uuid],
     gpu: bool,
-) -> Result<(Vec<Member>, u16, bool), SchedError> {
+) -> Result<(Vec<Member>, u16, bool, Option<f64>), SchedError> {
     let mut members = vec![];
     let mut port = 0;
     let mut wifi = false;
+    let mut slowest: Option<f64> = None;
     let missing = || SchedError::Refused {
         code: codes::NEVER_FITS,
         detail: Refusal::Link.to_string(),
@@ -239,6 +377,9 @@ async fn routes(
             .fetch_optional(db.pool())
             .await?
             .ok_or_else(missing)?;
+            if let Some(m) = link_mbps(&result) {
+                slowest = Some(slowest.map_or(m, |s| s.min(m)));
+            }
             wifi |= side_a["wifi"] == true
                 || side_b["wifi"] == true
                 || result["wifi"].as_array().is_some_and(|v| !v.is_empty());
@@ -290,10 +431,11 @@ async fn routes(
             }
         }
     }
-    Ok((members, port, wifi))
+    Ok((members, port, wifi, slowest))
 }
 
-pub(crate) async fn plan_for_run(
+/// Plan the gang with the run's device measurement and communication estimate (ADR-032).
+pub async fn plan_for_run(
     db: &Db,
     pool: &PoolInfo,
     demand: &Demand,
@@ -311,7 +453,17 @@ pub(crate) async fn plan_for_run(
             return Ok(Err(Refusal::Estimate.into()));
         }
     }
-    plan_at(db, pool, demand, nodes, measurement.as_ref()).await
+    let mut plan = plan_at(db, pool, demand, nodes, measurement.as_ref()).await?;
+    if let (Ok(p), Some(run)) = (&mut plan, run) {
+        if let Some(mbps) = p.link_mbps {
+            let gpu = measurement.is_some();
+            let precision = measurement
+                .as_ref()
+                .map_or("fp32", |m| m.precision.as_str());
+            p.comm = comm_for_run(db, run, precision, gpu, mbps).await?;
+        }
+    }
+    Ok(plan)
 }
 
 /// Resolve only a complete, reachable group. Never return a partial placement.
@@ -362,7 +514,7 @@ async fn plan_at(
             return Ok(Err(e.into()));
         }
     }
-    let (members, port, wifi) =
+    let (members, port, wifi, link_mbps) =
         match routes(db, pool.org_id, &role.node_ids, role.gpu_count == 1).await {
             Ok(route) => route,
             Err(SchedError::Refused { detail, .. }) => return Ok(Err(Fit::Never(detail))),
@@ -406,6 +558,8 @@ async fn plan_at(
         members,
         port,
         wifi,
+        link_mbps,
+        comm: None,
     }))
 }
 
@@ -504,5 +658,56 @@ impl AdmissionPolicy for Preflight {
         // P21 immediately runs plan_for_run with the pinned engine placement.
         // Admission has no engine inventory and must not choose devices.
         Ok(Admission::Admit)
+    }
+}
+
+#[cfg(test)]
+mod comm_tests {
+    use super::*;
+
+    #[test]
+    fn communication_estimate_follows_doc_07() {
+        // Doc 07 §5.7: 7.6 B params in bf16 under FSDP over 100 GbE: about 3.6 s per step.
+        let c = Comm::estimate(7_600_000_000, 2, true, 100_000.0, None).unwrap();
+        assert!((c.seconds - 3.648).abs() < 0.01, "{c:?}");
+        assert!(c.slow(), "over a second with no compute estimate");
+        // 0.5 B params in fp32 DDP over Wi-Fi (200 Mbit/s): 80 s per step against 2 s compute.
+        let wifi = Comm::estimate(500_000_000, 4, false, 200.0, Some(2.0)).unwrap();
+        assert!((wifi.seconds - 80.0).abs() < 1e-6);
+        assert!(wifi.slow());
+        // A small model on a fast cable is fine.
+        let fast = Comm::estimate(10_000_000, 2, false, 10_000.0, Some(1.0)).unwrap();
+        assert!(!fast.slow());
+        assert!(Comm::estimate(0, 2, false, 100.0, None).is_none());
+        assert_eq!(
+            link_mbps(&serde_json::json!({"a_to_b_mbps": 900.0, "b_to_a_mbps": 300.0})),
+            Some(300.0)
+        );
+        assert_eq!(
+            link_mbps(&serde_json::json!({"a_to_b_mbps": 900.0, "nccl_mbps": 700.0})),
+            Some(700.0)
+        );
+    }
+
+    #[test]
+    fn slow_links_warn_in_the_job_reason() {
+        let plan = |comm| Plan {
+            placements: vec![],
+            demand: Demand { roles: vec![] },
+            members: vec![],
+            port: 29500,
+            wifi: true,
+            link_mbps: Some(200.0),
+            comm,
+        };
+        assert!(plan(None).link_warning().is_none());
+        let w = plan(Comm::estimate(500_000_000, 4, false, 200.0, Some(2.0)))
+            .link_warning()
+            .unwrap();
+        assert_eq!(w["code"], "MRL-LINK-934");
+        assert!(w["message"]
+            .as_str()
+            .unwrap()
+            .contains("about 80 s sending data and about 2.0 s computing"));
     }
 }

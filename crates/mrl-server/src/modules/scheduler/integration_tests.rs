@@ -3773,3 +3773,31 @@ async fn p37_gateway_rechecks_saved_launch_and_barrier_before_send_and_replay() 
 
 #[path = "../team/scheduler_tests.rs"]
 mod p43_team;
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL (just test-integration)"]
+async fn pools_get_the_doc_20_lease_defaults() {
+    // Doc 20 item 12: 120 s on agent pools, 600 s on cloud pools; ε = max(5 s, 2 % of D).
+    let db = TestDb::new().await;
+    for (kind, want) in [("agent", 120.0), ("cloud_vm", 600.0)] {
+        let ttl: f64 = sqlx::query_scalar(
+            "INSERT INTO compute_pools (id, name, provider_kind) VALUES ($1, $2, $2)
+             RETURNING extract(epoch from attempt_lease_ttl)::float8",
+        )
+        .bind(Uuid::now_v7())
+        .bind(kind)
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+        assert_eq!(ttl, want, "{kind}");
+    }
+    let cfg = mrl_server::modules::scheduler::SchedulerConfig::default();
+    assert_eq!(
+        cfg.lease_grace(Duration::from_secs(120)),
+        Duration::from_secs(5)
+    );
+    assert_eq!(
+        cfg.lease_grace(Duration::from_secs(600)),
+        Duration::from_secs(12)
+    );
+}

@@ -8994,7 +8994,7 @@ components:
           - integer
           - 'null'
           format: int32
-          description: Attempt lease length, 10–3600 s (default 90).
+          description: Attempt lease length, 10–3600 s (default 120; 600 for cloud_vm pools, Doc 20 item 12).
           minimum: 0
         flags:
           type: array

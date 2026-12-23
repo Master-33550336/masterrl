@@ -803,6 +803,66 @@ async fn concurrent_cpu_gangs_cannot_share_the_same_rendezvous() {
 
 #[tokio::test]
 #[ignore = "needs PostgreSQL"]
+async fn a_slow_link_places_the_gang_with_a_comm_time_warning() {
+    // ADR-032: a 0.5 B full fine-tune in fp32 over a 200 Mbit/s link sends about 80 s per step.
+    let mut lab = Lab::new().await;
+    lab.request["roles"][0]["gpu_count"] = json!(0);
+    lab.request["roles"][0]["gpu"] = json!({});
+    lab.link().await;
+    lab.db
+        .seed(r#"UPDATE link_checks SET result = result || '{"a_to_b_mbps":200.0,"b_to_a_mbps":900.0}'"#)
+        .await;
+    let job = lab.queue().await;
+    let run: Uuid = sqlx::query_scalar("SELECT run_id FROM jobs WHERE id=$1")
+        .bind(job)
+        .fetch_one(lab.db.pool())
+        .await
+        .unwrap();
+    sqlx::query(
+        "WITH m AS (INSERT INTO models (id, org_id, project_id, name, created_by)
+                    VALUES ($2, $3, $4, 'm', 't') RETURNING id)
+         INSERT INTO model_versions (id, org_id, project_id, model_id, seq, source_kind, source_ref,
+                                     param_count, state, created_by)
+         SELECT base_model_version_id, org_id, project_id, (SELECT id FROM m), 1, 'hub', '{}',
+                500000000, 'IMPORTING', 't' FROM runs WHERE id = $1",
+    )
+    .bind(run)
+    .bind(Uuid::now_v7())
+    .bind(lab.org)
+    .bind(lab.project)
+    .execute(lab.db.pool())
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO run_configs(run_id,org_id,submitted,resolved,resolved_sha256,dataset_version_ids,seeds)
+         VALUES($1,$2,'{}','{\"common\":{\"parallelism\":\"ddp\"}}',decode(repeat('00',32),'hex'),'{}','{}')",
+    )
+    .bind(run)
+    .bind(lab.org)
+    .execute(lab.db.pool())
+    .await
+    .unwrap();
+    let nodes = LocalAgentPool::new(lab.db.db().clone())
+        .capacity(lab.pool.id)
+        .await
+        .unwrap();
+    let demand = Demand::from_request(&lab.request).unwrap();
+    let plan = gang::plan_for_run(lab.db.db(), &lab.pool, &demand, &nodes, Some(run))
+        .await
+        .unwrap()
+        .unwrap();
+    let warning = plan.link_warning().expect("a slow link is explained");
+    assert_eq!(warning["code"], "MRL-LINK-934", "{warning}");
+    assert!(
+        (warning["comm_seconds_per_step"].as_f64().unwrap() - 80.0).abs() < 0.1,
+        "{warning}"
+    );
+    // The warning never blocks: the same plan still reserves the gang.
+    assert!(lab.place(job, &plan, true).await.is_some());
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
 async fn a_prepared_rank_still_needs_a_live_grant_and_a_device() {
     let lab = Lab::new().await;
     lab.link().await;
