@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useMutation, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button, Histogram, type JsonObject } from '@mrl/ui';
 import { mrl, type MrlApiClient, type Schemas } from '../../app/session';
-import { Failure, panel } from '../models/registry-ui';
+import { Failure, panel } from '../../app/shared';
 import { submitReward } from './submission';
 import { control } from '../providers/shared';
 import { object, text } from '../training/draft';

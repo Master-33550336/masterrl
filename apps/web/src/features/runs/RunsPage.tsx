@@ -1,6 +1,6 @@
 import { Button, PageHeader } from '@mrl/ui';
 import { mrl } from '../../app/session';
-import { Failure, linkClass, Project, recordHref, usePages } from '../models/registry-ui';
+import { Failure, linkClass, Project, recordHref, usePages } from '../../app/shared';
 import { statusWords } from './live';
 
 export function useRuns(project: string) {

@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { recordHref } from './registry-ui';
+import { recordHref } from '../../app/shared';
 it('keeps resource identifiers within one route segment', () => {
   expect(recordHref('models', '../other')).toBe('#/models/..%2Fother');
 });

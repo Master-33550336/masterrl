@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { z } from 'zod';
-import { Button, LiveMetricsStore, TimeSeriesChart } from '@mrl/ui';
+import { Button, LiveMetricsStore, ReasonError, TimeSeriesChart } from '@mrl/ui';
 import { mrl, type Schemas } from '../../app/session';
 import { CheckpointList } from '../checkpoints/CheckpointList';
-import { Failure, linkClass, recordHref, usePages } from '../models/registry-ui';
+import { Failure, linkClass, recordHref, usePages } from '../../app/shared';
 import { runKey, statusWords, useProgress, useRun, useRunFeed } from './live';
 import type { RunTabProps } from './run-tabs.registry';
 
@@ -21,18 +21,11 @@ function View({ title, error, children }: { title: string; error?: unknown; chil
 export function Overview({ runId }: RunTabProps) {
   const run = useRun(runId);
   const progress = useProgress(runId);
-  const why = run.data?.state_reason as {
-    message?: string;
-    problems?: { message: string; hint?: string }[];
-  } | null;
   return (
     <View title="Overview" error={run.error ?? progress.error}>
-      {why?.message && <p>{why.message}</p>}
-      {why?.problems?.map((issue, i) => (
-        <p key={i}>
-          {issue.message} {issue.hint}
-        </p>
-      ))}
+      {run.data && (
+        <ReasonError reason={run.data.state_reason} failureClass={run.data.failure_class} />
+      )}
       {run.data && (
         <dl>
           <dt>Training method</dt>

@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { Button, PageHeader } from '@mrl/ui';
 import { usePrefs } from '../../app/prefs';
 import { mrl, type Schemas } from '../../app/session';
-import { Failure, Project, formValue, panel } from '../models/registry-ui';
+import { Failure, Project, formValue, panel } from '../../app/shared';
 import { control } from '../providers/shared';
 import { Conversation } from './Conversation';
 import { useServingSubmit } from './submission';

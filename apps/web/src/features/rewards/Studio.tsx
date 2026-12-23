@@ -12,7 +12,7 @@ import {
   panel,
   Field,
   formValue,
-} from '../models/registry-ui';
+} from '../../app/shared';
 import { useRegistrySubmission } from '../models/submission';
 import { submitReward } from './submission';
 import { control } from '../providers/shared';

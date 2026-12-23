@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { Schemas } from '../../app/session';
-import { linkClass, recordHref } from './registry-ui';
+import { linkClass, recordHref } from '../../app/shared';
 const compatibility = z.record(
   z.string(),
   z.record(

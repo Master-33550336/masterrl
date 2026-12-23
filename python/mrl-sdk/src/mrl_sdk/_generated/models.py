@@ -509,6 +509,9 @@ class CapabilityItem(TypedDict):
     engine: str
     """Engine name."""
 
+    family: str
+    """`supervised`, `preference`, `rl`, `distillation` or `pretraining` (from `requires`)."""
+
     maturity: str
     """stable, beta or experimental."""
 
@@ -517,6 +520,9 @@ class CapabilityItem(TypedDict):
 
     problems: list[CapabilityProblem]
     """Why it can't run."""
+
+    requires: CapabilityRequires
+    """What the method needs, from the manifest's `requires`."""
 
     runnable: bool
     """True when nothing stops it (settings are checked when you submit)."""
@@ -552,6 +558,22 @@ class CapabilityReport(TypedDict):
 
     items: list[CapabilityItem]
     """Every method of every live engine version."""
+
+
+class CapabilityRequires(TypedDict):
+    """What a method needs (manifest `requires`)."""
+
+    dataset_schemas: list[str]
+    """Training dataset schemas it accepts, like `rl.prompt.v1`."""
+
+    reference: str
+    """Reference model: `required`, `optional` or `none`."""
+
+    reward: str
+    """Reward: `required`, `optional` or `none`."""
+
+    teacher: str
+    """Teacher model: `required` or `none`."""
 
 
 class Check(TypedDict):
@@ -2890,6 +2912,9 @@ class GuidedPlanRequest(TypedDict):
 
     project_id: str
     """Project that owns the training inputs."""
+
+    reward_version_id: NotRequired[str | None]
+    """A published reward version (`rwdv_…`) for goals that learn from a reward."""
 
 
 class GuidedPlanResponse(TypedDict):
@@ -7051,6 +7076,7 @@ __all__ = [
     "CapabilityItem",
     "CapabilityProblem",
     "CapabilityReport",
+    "CapabilityRequires",
     "Check",
     "CheckResult",
     "CheckpointFileInfo",

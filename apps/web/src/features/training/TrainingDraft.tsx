@@ -1,8 +1,8 @@
 import { createContext, useContext, useState, type ReactNode } from 'react';
 import { hashKey, useMutation, useQuery } from '@tanstack/react-query';
-import { Button, type JsonObject } from '@mrl/ui';
+import { Button, ReasonError, type JsonObject } from '@mrl/ui';
 import { mrl, type Schemas } from '../../app/session';
-import { Failure, recordHref } from '../models/registry-ui';
+import { Failure, recordHref } from '../../app/shared';
 import { submitOnce, useRegistrySubmission } from '../models/submission';
 import { object, readDraft, submission, text, updateStrategy, writeDraft } from './draft';
 
@@ -20,8 +20,21 @@ function useDraftState(project: string) {
         query: { engine_version: engine || undefined },
       }),
   });
+  const model = text(draft.base_model_version_id);
+  // What each method needs and whether it can run with this model (Doc 10 §1.2, §4.5).
+  const capabilities = useQuery({
+    queryKey: ['training capabilities', project, model],
+    queryFn: () =>
+      mrl().GET('/api/v1/capabilities', {
+        query: { project, model_version: model || undefined },
+      }),
+  });
+  const method = capabilities.data?.items.find(
+    (item) =>
+      item.algorithm === algo && (!engine || engine === item.engine + '@' + item.version),
+  );
   const strategy = updateStrategy(config, schema.data);
-  const body = !strategy && !schema.isSuccess ? null : submission(draft, strategy);
+  const body = !strategy && !schema.isSuccess ? null : submission(draft, strategy, method);
   // Keep one observer across steps. Starting another check drops the previous result.
   const validation = useMutation({
     mutationFn: (settings: Schemas['RunSubmission']) =>
@@ -36,7 +49,8 @@ function useDraftState(project: string) {
   const checked =
     validation.isSuccess && key(validation.variables) === key(body) ? validation.data : undefined;
   function onChange(next: JsonObject) {
-    if (key(submission(next)) !== key(submission(draft))) validation.reset();
+    if (key(submission(next, undefined, method)) !== key(submission(draft, undefined, method)))
+      validation.reset();
     setDraft(next);
     try {
       writeDraft(localStorage, project, next);
@@ -44,7 +58,18 @@ function useDraftState(project: string) {
       // Keep editing in this tab if the browser has no storage available.
     }
   }
-  return { project, draft, onChange, schema, strategy, body, validation, checked };
+  return {
+    project,
+    draft,
+    onChange,
+    schema,
+    strategy,
+    body,
+    validation,
+    checked,
+    capabilities,
+    method,
+  };
 }
 
 const DraftContext = createContext<ReturnType<typeof useDraftState> | null>(null);
@@ -96,13 +121,12 @@ export function RunCheck() {
           </p>
           {result.preflight && <p>{result.preflight.message}</p>}
           {result.issues.length > 0 && (
-            <ul className="list-disc pl-5">
-              {result.issues.map((issue, i) => (
-                <li key={i}>
-                  {issue.message} {issue.hint}
-                </li>
-              ))}
-            </ul>
+            <ReasonError
+              reason={{
+                code: (result.issues.find((i) => i.severity === 'error') ?? result.issues[0])?.code,
+                problems: result.issues,
+              }}
+            />
           )}
           {estimate?.wall_seconds && (
             <p>
@@ -112,7 +136,9 @@ export function RunCheck() {
           )}
           {estimate?.per_gpu_memory_gib && (
             <p>
-              Estimated memory per device: {estimate.per_gpu_memory_gib.expected.toFixed(1)} GiB
+              Estimated memory per device: {estimate.per_gpu_memory_gib.lo.toFixed(1)}–
+              {estimate.per_gpu_memory_gib.hi.toFixed(1)} GiB (most likely{' '}
+              {estimate.per_gpu_memory_gib.expected.toFixed(1)} GiB)
             </p>
           )}
         </>

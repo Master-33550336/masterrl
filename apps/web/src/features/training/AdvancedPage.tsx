@@ -1,6 +1,6 @@
 import { lazy, Suspense, useRef, useState } from 'react';
 import { Button, LoadingState, PageHeader, Stepper } from '@mrl/ui';
-import { Project } from '../models/registry-ui';
+import { Project } from '../../app/shared';
 import { usePrefs } from '../../app/prefs';
 import { ordered } from './draft';
 import { TrainingDraft, useTrainingDraft } from './TrainingDraft';
@@ -9,13 +9,13 @@ import { wizardSteps } from './wizard-steps.registry';
 const steps = ordered(wizardSteps).map((step) => ({ ...step, Page: lazy(step.load) }));
 
 function Advanced() {
-  const { draft, onChange } = useTrainingDraft();
+  const { draft, onChange, method } = useTrainingDraft();
   const { mode } = usePrefs();
   const [id, setId] = useState('model');
   const [problem, setProblem] = useState<string>();
   const [done, setDone] = useState<ReadonlySet<string>>(new Set());
   const heading = useRef<HTMLHeadingElement>(null);
-  const visible = steps.filter((step) => step.appliesTo?.(draft) ?? true);
+  const visible = steps.filter((step) => step.appliesTo?.(draft, method) ?? true);
   const step = visible.find((entry) => entry.id === id) ?? visible[0];
   const index = step ? visible.indexOf(step) : -1;
   function go(next: string) {

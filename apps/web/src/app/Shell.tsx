@@ -20,6 +20,7 @@ import { WorkspaceSwitcher } from '../features/workspaces/WorkspaceSwitcher';
 import { modeOptions, visibleFor } from './pages';
 import { setPrefs, usePrefs } from './prefs';
 import { useCurrentScope } from './scopes';
+import { NewProjectButton } from './shared';
 import { CoreStatusBanner, FirstRunRedirect, getSession } from './session';
 
 function RouterLink({ href, children, ...rest }: LinkProps) {
@@ -135,6 +136,7 @@ export function Shell() {
           ]}
         />
       )}
+      <NewProjectButton variant="secondary" size="sm" />
       {query.isPending && <span className="text-sm text-fg-muted">Loading your projects…</span>}
       <Button
         size="sm"

@@ -1,6 +1,6 @@
 import { resolveRef, type JsonSchema, type JsonObject, type JsonValue } from '@mrl/ui';
-import { wizardSteps } from './wizard-steps.registry';
 import type { Schemas } from '../../app/session';
+import type { MethodInfo } from './wizard-steps.registry';
 
 export const object = (value: JsonValue | undefined): JsonObject =>
   value && typeof value === 'object' && !Array.isArray(value) ? value : {};
@@ -43,14 +43,16 @@ export function updateStrategy(config: JsonObject, doc?: Schemas['AlgorithmSchem
   );
 }
 
+/** The run request for a draft. `method` (from `/capabilities`) drops a reward it takes none of. */
 export function submission(
   draft: JsonObject,
   strategy = explicitStrategy(object(object(draft.config).common)),
+  method?: MethodInfo,
 ): Schemas['RunSubmission'] | null {
   const model = text(draft.base_model_version_id);
-  const method = text(draft.algorithm_id);
+  const algorithm = text(draft.algorithm_id);
   const data = draft.dataset_version_ids;
-  if (!model || !method || !Array.isArray(data) || !data.length) return null;
+  if (!model || !algorithm || !Array.isArray(data) || !data.length) return null;
   const result = { ...draft, name: text(draft.name).trim() || 'Training run' };
   const request: JsonObject = result;
   if (strategy) {
@@ -66,8 +68,7 @@ export function submission(
     };
   }
   delete request.guided;
-  if (!wizardSteps.find((step) => step.id === 'signals')?.appliesTo?.(draft))
-    delete request.reward_version_id;
+  if (method?.requires.reward === 'none') delete request.reward_version_id;
   delete request.model;
   delete request.dataset;
   return result as unknown as Schemas['RunSubmission'];
@@ -82,6 +83,8 @@ export function applyGuidedPlan(
   const name = text(draft.name) || text(plan.name);
   const chosen = keepSettings ? { ...plan, ...draft } : { ...draft, ...plan };
   chosen.name = name;
+  // A plan names its reward when it uses one (the server plans with it), so drop a stale one.
+  if (!keepSettings && !('reward_version_id' in plan)) delete chosen.reward_version_id;
   chosen.base_model_version_id =
     text(chosen.base_model_version_id) ||
     text(draft.base_model_version_id) ||

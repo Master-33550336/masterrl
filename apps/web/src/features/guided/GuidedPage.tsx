@@ -3,13 +3,12 @@ import { useQuery } from '@tanstack/react-query';
 import { Button, Dialog, PageHeader } from '@mrl/ui';
 import { catalog, getGoal, getTerm } from '../../../../../guidance/build/index.js';
 import { mrl, type Schemas } from '../../app/session';
-import { Failure, Project, panel } from '../models/registry-ui';
+import { Failure, Project, panel } from '../../app/shared';
 import { applyGuidedPlan, object, text } from '../training/draft';
 import { RunCheck, StartRun, TrainingDraft, useTrainingDraft } from '../training/TrainingDraft';
 import { ModelStep } from '../training/steps';
 import { GuidedData } from './GuidedData';
 import { guidedRecommendationSlots, guidedRewardSlots } from './guided-slots.registry';
-import { recipeDraft } from '../rewards/GuidedLink';
 
 const slots = guidedRecommendationSlots.map((slot) => ({ id: slot.id, Page: lazy(slot.load) }));
 
@@ -50,7 +49,7 @@ function Guide() {
   const parentModel = text(draft.model);
   const waitingForVersion = (needsReward || !!parentModel) && !model;
   const query = useQuery({
-    queryKey: ['guided plans', project, goal?.id, dataset, parentModel, model],
+    queryKey: ['guided plans', project, goal?.id, dataset, parentModel, model, reward],
     enabled: step === 3 && !!goal && !!dataset && !waitingForVersion,
     queryFn: ({ signal }) =>
       mrl().POST('/api/v1/guided/plan', {
@@ -60,23 +59,13 @@ function Guide() {
           goal_id: goal?.id ?? '',
           data: { dataset_version_id: dataset },
           base_model_version_id: model || undefined,
+          reward_version_id: (needsReward && reward) || undefined,
         },
       }),
   });
-  function settings(plan: Schemas['GuidedPlan']) {
-    return needsReward ? recipeDraft(plan, model, dataset, reward) : plan.submission;
-  }
-  const options = (waitingForVersion ? [] : (query.data?.plans ?? [])).map((plan) =>
-    needsReward && !plan.submission && settings(plan)
-      ? {
-          ...plan,
-          verdict: 'unknown' as const,
-          fix: 'The planner checked this machine without a reward. Check again with your selected version before starting.',
-        }
-      : plan,
-  );
+  const options = waitingForVersion ? [] : (query.data?.plans ?? []);
   function choose(plan: Schemas['GuidedPlan'], keepSettings: boolean) {
-    const candidate = settings(plan);
+    const candidate = plan.submission;
     if (waitingForVersion || !candidate) return;
     onChange(applyGuidedPlan(draft, candidate, keepSettings));
     setPendingPlan(undefined);
@@ -201,7 +190,7 @@ function Guide() {
                     Connect a machine
                   </a>
                 )}
-                {settings(plan) && (
+                {plan.submission && (
                   <div>
                     <Button
                       onClick={() => {

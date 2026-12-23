@@ -60,7 +60,7 @@ describe('onboarding', () => {
     await user.click(screen.getByRole('button', { name: 'Start using MasterRL' }));
 
     await waitFor(() => {
-      expect(router.state.location.pathname).toBe('/');
+      expect(router.state.location.pathname).toBe('/guided');
     });
     expect(steps(core)).toEqual([
       { step: 'sign_in' },

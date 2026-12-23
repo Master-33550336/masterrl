@@ -8652,6 +8652,8 @@ components:
       - precision
       - enabled_hardware
       - problems
+      - family
+      - requires
       properties:
         algorithm:
           type: string
@@ -8667,6 +8669,9 @@ components:
         engine:
           type: string
           description: Engine name.
+        family:
+          type: string
+          description: '`supervised`, `preference`, `rl`, `distillation` or `pretraining` (from `requires`).'
         maturity:
           type: string
           description: stable, beta or experimental.
@@ -8680,6 +8685,9 @@ components:
           items:
             $ref: '#/components/schemas/CapabilityProblem'
           description: Why it can't run.
+        requires:
+          $ref: '#/components/schemas/CapabilityRequires'
+          description: What the method needs, from the manifest's `requires`.
         runnable:
           type: boolean
           description: True when nothing stops it (settings are checked when you submit).
@@ -8730,6 +8738,29 @@ components:
           items:
             $ref: '#/components/schemas/CapabilityItem'
           description: Every method of every live engine version.
+    CapabilityRequires:
+      type: object
+      description: What a method needs (manifest `requires`).
+      required:
+      - dataset_schemas
+      - reward
+      - reference
+      - teacher
+      properties:
+        dataset_schemas:
+          type: array
+          items:
+            type: string
+          description: Training dataset schemas it accepts, like `rl.prompt.v1`.
+        reference:
+          type: string
+          description: 'Reference model: `required`, `optional` or `none`.'
+        reward:
+          type: string
+          description: 'Reward: `required`, `optional` or `none`.'
+        teacher:
+          type: string
+          description: 'Teacher model: `required` or `none`.'
     Check:
       type: object
       description: One step of a connection test.
@@ -12498,6 +12529,13 @@ components:
         project_id:
           type: string
           description: Project that owns the training inputs.
+        reward_version_id:
+          type:
+          - string
+          - 'null'
+          description: |-
+            A published reward version (`rwdv_…`) for goals that learn from a reward.
+            Plans are checked, and their submissions built, with it attached.
       additionalProperties: false
     GuidedPlanResponse:
       type: object

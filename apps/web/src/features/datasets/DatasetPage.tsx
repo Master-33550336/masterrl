@@ -12,7 +12,7 @@ import {
   recordHref,
   usePages,
   useRegistryId,
-} from '../models/registry-ui';
+} from '../../app/shared';
 import { UploadPanel } from '../models/UploadPanel';
 function Dataset({ ds }: { ds: string }) {
   const info = useQuery({

@@ -1,6 +1,6 @@
 import { PageHeader, Button } from '@mrl/ui';
 import { Graph } from './Graph';
-import { Field, formValue, recordHref, useRegistryId } from '../models/registry-ui';
+import { Field, formValue, recordHref, useRegistryId } from '../../app/shared';
 export default function LineagePage() {
   const id = useRegistryId();
   return (

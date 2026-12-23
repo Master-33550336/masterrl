@@ -4,7 +4,7 @@ import { LoadingState, PageHeader } from '@mrl/ui';
 import { z } from 'zod';
 import { usePrefs } from '../../app/prefs';
 import { guidedTrySlots } from '../guided/guided-slots.registry';
-import { Failure, linkClass, recordHref } from '../models/registry-ui';
+import { Failure, linkClass, recordHref } from '../../app/shared';
 import { ordered } from '../training/draft';
 import { progressLine, useProgress, useRun, useRunFeed } from './live';
 import { RunActions } from './RunActions';

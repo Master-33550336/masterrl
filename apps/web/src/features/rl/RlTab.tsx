@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Button, Histogram, LiveMetricsStore, TimeSeriesChart } from '@mrl/ui';
 import { mrl, type Schemas } from '../../app/session';
-import { Failure, panel } from '../models/registry-ui';
+import { Failure, panel } from '../../app/shared';
 import { distribution } from '../rewards/preview';
 import { runKey, useRunFeed } from '../runs/live';
 import type { RunTabProps } from '../runs/run-tabs.registry';

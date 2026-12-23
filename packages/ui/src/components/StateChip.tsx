@@ -130,12 +130,16 @@ export type StateOf<M extends StateMachine> = keyof (typeof stateMachines)[M] & 
 
 export interface StateChipProps<M extends StateMachine> {
   machine: M;
-  state: StateOf<M>;
+  /** The API value; one the table doesn't know is shown as is. */
+  state: StateOf<M> | (string & {});
   className?: string;
 }
 
 /** Plain label for a state, e.g. `stateLabel('job', 'RETRY_WAIT')` → "Waiting to retry". */
-export function stateLabel<M extends StateMachine>(machine: M, state: StateOf<M>): string {
+export function stateLabel<M extends StateMachine>(
+  machine: M,
+  state: StateOf<M> | (string & {}),
+): string {
   const table: Machine = stateMachines[machine];
   return table[state]?.[0] ?? state;
 }

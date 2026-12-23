@@ -13,7 +13,7 @@ use crate::seams::RequestContext;
 use axum::body::Bytes;
 use axum::extract::State;
 use axum::{routing::post, Extension, Json, Router};
-use mrl_domain::ids::{DatasetVersionId, ModelVersionId, NodeId};
+use mrl_domain::ids::{DatasetVersionId, ModelVersionId, NodeId, RewardVersionId};
 use mrl_domain::resources::GpuVendor;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
@@ -38,6 +38,9 @@ pub struct GuidedPlanRequest {
     pub data: GuidedPlanData,
     /// Use this ready model instead of the smallest ready model in the project.
     pub base_model_version_id: Option<String>,
+    /// A published reward version (`rwdv_…`) for goals that learn from a reward.
+    /// Plans are checked, and their submissions built, with it attached.
+    pub reward_version_id: Option<String>,
 }
 
 /// Exactly one source of training examples.
@@ -201,6 +204,11 @@ async fn plan(
     let dataset = dataset(&ctx.db, (org, project), body.data).await?;
     let model = model(&ctx.db, (org, project), body.base_model_version_id).await?;
     let machines = preflight::inventory(&ctx.db, org, None).await?;
+    // Checked by the submission rules below like any run's reward.
+    let reward = body
+        .reward_version_id
+        .map(|id| scope::parse_id::<RewardVersionId>(&id, "reward version"))
+        .transpose()?;
     let mut plans = Vec::new();
 
     for recipe_id in goal
@@ -294,7 +302,7 @@ async fn plan(
                         });
                         let engine_settings =
                             recipe_settings(recipe, profile, engine.schema.as_ref());
-                        let body = json!({
+                        let mut body = json!({
                             "name": goal.str("title").unwrap_or("Guided training"),
                             "algorithm_id": method,
                             "base_model_version_id": model,
@@ -302,6 +310,9 @@ async fn plan(
                             "config": {"common": common, "engine": engine_settings},
                             "resources": resources,
                         });
+                        if let Some(reward) = &reward {
+                            body["reward_version_id"] = json!(reward.to_string());
+                        }
                         let submission = serde_json::from_value(body.clone()).map_err(|e| {
                             crate::seams::SeamError::new(
                                 "guided",

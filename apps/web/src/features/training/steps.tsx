@@ -1,8 +1,16 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Button, SchemaForm, YamlEditor, type JsonSchema, type JsonObject } from '@mrl/ui';
-import { mrl } from '../../app/session';
-import { Failure } from '../models/registry-ui';
+import {
+  Button,
+  MaturityBadge,
+  SchemaForm,
+  YamlEditor,
+  type JsonSchema,
+  type JsonObject,
+  type Maturity,
+} from '@mrl/ui';
+import { mrl, type Schemas } from '../../app/session';
+import { Failure } from '../../app/shared';
 import { explicitStrategy, object, text } from './draft';
 import { ProjectPicker } from './Pickers';
 import { RunCheck, StartRun, useTrainingDraft } from './TrainingDraft';
@@ -52,51 +60,134 @@ export function DatasetStep({ draft, onChange }: WizardStepProps) {
   );
 }
 
+const families = [
+  ['supervised', 'Supervised'],
+  ['preference', 'Preference'],
+  ['rl', 'Reinforcement learning'],
+  ['distillation', 'Distillation'],
+  ['pretraining', 'Pre-training'],
+] as const;
+
+const maturities = { stable: 1, beta: 1, experimental: 1 };
+const yesNo = (need: string) => (need === 'none' ? '✘' : need === 'optional' ? 'optional' : '✔');
+
+/** Method cards from `GET /capabilities`, grouped by family (Doc 10 §4.5). */
 export function MethodStep({ draft, onChange }: WizardStepProps) {
-  const { strategy, schema } = useTrainingDraft();
-  const engines = useQuery({
-    queryKey: ['training engines'],
-    queryFn: () => mrl().GET('/api/v1/engines'),
-  });
+  const { strategy, schema, capabilities } = useTrainingDraft();
   const config = object(draft.config);
   const common = object(config.common);
-  const selected = text(common.engine) + '/' + text(draft.algorithm_id);
+  const engine = text(common.engine);
+  const algorithm = text(draft.algorithm_id);
+  const items = capabilities.data?.items ?? [];
+  function pick(item: Schemas['CapabilityItem']) {
+    const ref = item.engine + '@' + item.version;
+    const next: JsonObject = { ...config, common: { ...common, engine: ref } };
+    if (ref !== engine || item.algorithm !== algorithm) {
+      delete next.engine;
+      delete next.preset;
+    }
+    const chosen: JsonObject = { ...draft, algorithm_id: item.algorithm, config: next };
+    if (item.requires.reward === 'none') {
+      delete chosen.reward_version_id;
+      chosen.guided = { ...object(draft.guided), signals: null };
+    }
+    onChange(chosen);
+  }
   return (
     <div className="grid gap-3">
-      <label>
-        Training method{' '}
-        <select
-          value={selected}
-          onChange={(e) => {
-            const [engine = '', method = ''] = e.target.value.split('/');
-            const next: JsonObject = { ...config, common: { ...common, engine } };
-            if (e.target.value !== selected) {
-              delete next.engine;
-              delete next.preset;
-            }
-            onChange({ ...draft, algorithm_id: method, config: next });
-          }}
-        >
-          <option value={selected}>{text(draft.algorithm_id) || 'Choose a method'}</option>
-          {engines.data?.items
-            .filter((engine) => engine.kind === 'engine')
-            .flatMap((engine) =>
-              engine.versions
-                .filter((version) => ['ENABLED', 'PROBING'].includes(version.status))
-                .flatMap((version) =>
-                  version.algorithms.map((method) => {
-                    const value = engine.name + '@' + version.version + '/' + method;
-                    return value === selected ? null : (
-                      <option key={value} value={value}>
-                        {method} · {engine.display_name} {version.version}
-                      </option>
-                    );
-                  }),
-                ),
-            )}
-        </select>
-      </label>
-      <Failure error={engines.error} />
+      <Failure error={capabilities.error} />
+      {capabilities.isPending && <p role="status">Loading training methods…</p>}
+      {capabilities.isSuccess && items.length === 0 && (
+        <p>No training engine is installed. Add one in Engines.</p>
+      )}
+      {families.map(([family, title]) => {
+        const methods = [
+          ...new Set(items.filter((i) => i.family === family).map((i) => i.algorithm)),
+        ];
+        if (methods.length === 0) return null;
+        return (
+          <fieldset key={family} className="grid gap-2">
+            <legend className="font-semibold">{title}</legend>
+            <div className="grid gap-2 md:grid-cols-2">
+              {methods.map((id) => {
+                const offers = items.filter((i) => i.algorithm === id);
+                const chosen = id === algorithm;
+                const item =
+                  offers.find((i) => chosen && i.engine + '@' + i.version === engine) ??
+                  offers.find((i) => i.runnable) ??
+                  offers[0];
+                if (!item) return null;
+                const needs = [
+                  'data: ' + item.requires.dataset_schemas.join(' or '),
+                  'reward ' + yesNo(item.requires.reward),
+                  'reference model ' + yesNo(item.requires.reference),
+                ];
+                return (
+                  <div
+                    key={id}
+                    className={
+                      'grid gap-1 rounded-lg border p-3 ' +
+                      (chosen ? 'border-accent' : 'border-border')
+                    }
+                  >
+                    <label className="flex items-center gap-2 font-medium">
+                      <input
+                        type="radio"
+                        name="method"
+                        checked={chosen}
+                        disabled={!item.runnable && !chosen}
+                        onChange={() => {
+                          pick(item);
+                        }}
+                      />
+                      {item.display_name}
+                      {item.maturity in maturities && (
+                        <MaturityBadge level={item.maturity as Maturity} />
+                      )}
+                    </label>
+                    <small className="text-fg-muted">
+                      {id} · Needs {needs.join(' · ')}
+                    </small>
+                    {offers.length > 1 && chosen && (
+                      <label className="text-sm">
+                        Engine{' '}
+                        <select
+                          value={item.engine + '@' + item.version}
+                          onChange={(e) => {
+                            const other = offers.find(
+                              (i) => i.engine + '@' + i.version === e.target.value,
+                            );
+                            if (other) pick(other);
+                          }}
+                        >
+                          {offers.map((i) => (
+                            <option
+                              key={i.engine + '@' + i.version}
+                              value={i.engine + '@' + i.version}
+                              disabled={!i.runnable}
+                            >
+                              {i.engine} {i.version}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
+                    {!item.runnable && (
+                      <ul className="ml-5 list-disc text-sm">
+                        {item.problems.map((p, i) => (
+                          <li key={i}>
+                            {p.message} {p.hint}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </fieldset>
+        );
+      })}
       <label>
         How to update the model{' '}
         <select

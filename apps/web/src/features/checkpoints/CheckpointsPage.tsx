@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Button, PageHeader } from '@mrl/ui';
-import { Failure, Project } from '../models/registry-ui';
+import { Failure, Project } from '../../app/shared';
 import { useRuns } from '../runs/RunsPage';
 import { CheckpointList } from './CheckpointList';
 

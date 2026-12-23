@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { Button } from '@mrl/ui';
 import { usePrefs } from '../../app/prefs';
 import { mrl, type Schemas } from '../../app/session';
-import { Failure, formValue, panel } from '../models/registry-ui';
+import { Failure, formValue, panel } from '../../app/shared';
 import { submitOnce } from '../models/submission';
 import { control } from '../providers/shared';
 import { comparison, pairwiseTask } from './feedback';

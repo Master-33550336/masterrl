@@ -53,6 +53,22 @@ fn profile() -> Value {
 
 #[tokio::test]
 #[ignore = "needs DATABASE_URL"]
+async fn solo_first_start_opens_a_first_project() {
+    let sb = MockSupabase::start().await;
+    let core = solo(&sb).await;
+    let r = core
+        .call(Method::GET, "/api/v1/me/scopes", &Auth::Launch, None)
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    let tree = r.json();
+    let projects = &tree["orgs"][0]["workspaces"][0]["projects"];
+    assert_eq!(projects.as_array().map(Vec::len), Some(1), "{tree}");
+    assert_eq!(projects[0]["name"], "My first project");
+    assert!(projects[0]["id"].as_str().unwrap().starts_with("prj_"));
+}
+
+#[tokio::test]
+#[ignore = "needs DATABASE_URL"]
 async fn solo_sign_in_links_the_owner_and_issues_a_working_token() {
     let sb = MockSupabase::start().await;
     let core = solo(&sb).await;

@@ -10,7 +10,7 @@ import {
   linkClass,
   panel,
   recordHref,
-} from '../models/registry-ui';
+} from '../../app/shared';
 import { submitOnce, useRegistrySubmission } from '../models/submission';
 import { control } from '../providers/shared';
 

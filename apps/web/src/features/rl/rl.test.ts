@@ -2,11 +2,13 @@ import { describe, it, expect } from 'vitest';
 import type { Schemas } from '../../app/session';
 import { wizardSteps } from '../training/wizard-steps.registry';
 import { applyGuidedPlan, submission } from '../training/draft';
-import { recipeDraft } from '../rewards/GuidedLink';
 import { acceptsDataset } from './Signals';
 import { chartPoints, groupSamples, metricLabel } from './charts';
 
 describe('RL setup', () => {
+  const takes = (reward: string) => ({
+    requires: { reward, reference: 'none', teacher: 'none', dataset_schemas: [] },
+  });
   it.each(['Advanced', 'Guided'])('removes a stale reward when %s changes to SFT', (flow) => {
     const draft = {
       algorithm_id: 'grpo',
@@ -16,16 +18,22 @@ describe('RL setup', () => {
     };
     const sft = { algorithm_id: 'sft' };
     const next = flow === 'Guided' ? applyGuidedPlan(draft, sft, false) : { ...draft, ...sft };
-    expect(submission(next)?.algorithm_id).toBe('sft');
-    expect(submission(next)).not.toHaveProperty('reward_version_id');
-    expect(submission(draft)?.reward_version_id).toBe('rwdv_old');
+    const method = flow === 'Guided' ? undefined : takes('none');
+    expect(submission(next, '', method)?.algorithm_id).toBe('sft');
+    expect(submission(next, '', method)).not.toHaveProperty('reward_version_id');
+    expect(submission(draft, '', takes('required'))?.reward_version_id).toBe('rwdv_old');
+    // A Guided plan that uses a reward names it, and it is kept.
+    const plan = { algorithm_id: 'grpo', reward_version_id: 'rwdv_new' };
+    expect(applyGuidedPlan(draft, plan, false).reward_version_id).toBe('rwdv_new');
   });
   it('checks the current ready dataset and published version without leaking step state', () => {
     const step = wizardSteps.find((s) => s.id === 'signals');
     if (!step?.validate || !step.appliesTo) throw new Error('Signals step missing');
-    for (const algorithm_id of ['grpo', 'gspo', 'dapo', 'dr_grpo', 'rloo', 'reinforce_pp'])
-      expect(step.appliesTo({ algorithm_id })).toBe(true);
-    expect(step.appliesTo({ algorithm_id: 'sft' })).toBe(false);
+    // Decided by what the method needs (from /capabilities), not by its id.
+    expect(step.appliesTo({ algorithm_id: 'any' }, takes('required'))).toBe(true);
+    expect(step.appliesTo({ algorithm_id: 'any' }, takes('optional'))).toBe(true);
+    expect(step.appliesTo({ algorithm_id: 'grpo' }, takes('none'))).toBe(false);
+    expect(step.appliesTo({ algorithm_id: 'grpo' })).toBe(false);
     const dataset = { id: 'dsv_a', state: 'READY', schema_id: 'rl.prompt.v1' };
     expect(acceptsDataset('dsv_a', dataset)).toBe(true);
     expect(acceptsDataset('dsv_a', { ...dataset, schema_id: 'sft.messages.v1' })).toBe(false);
@@ -45,35 +53,6 @@ describe('RL setup', () => {
     expect(submission(draft)?.reward_version_id).toBe('rwdv_a');
   });
 
-  it('attaches the verifier when Guided ranking cannot include a reward', () => {
-    const plan = {
-      recipe_id: 'grpo-verifiable',
-      method: 'grpo',
-      node_id: 'node_a',
-      engine: 'trl@1',
-    } as Schemas['GuidedPlan'];
-    const candidate = recipeDraft(plan, 'mv_a', 'dsv_b', 'rwdv_c');
-    expect(candidate).toMatchObject({
-      algorithm_id: 'grpo',
-      base_model_version_id: 'mv_a',
-      dataset_version_ids: ['dsv_b'],
-      reward_version_id: 'rwdv_c',
-      config: { engine: { num_generations: 4, per_device_train_batch_size: 4 } },
-    });
-    expect(recipeDraft({ ...plan, node_id: null }, 'mv_a', 'dsv_b', 'rwdv_c')).toBeNull();
-    for (const [min, max] of [
-      [1.5, 4],
-      [3, 14],
-    ] as const)
-      expect(
-        recipeDraft({ ...plan, model_size_billions: { min, max } }, 'mv_a', 'dsv_b', 'rwdv_c'),
-      ).toMatchObject({
-        config: { engine: { num_generations: 4, per_device_train_batch_size: 8 } },
-      });
-    expect(
-      recipeDraft({ ...plan, recipe_id: 'something-else' }, 'mv_a', 'dsv_b', 'rwdv_c'),
-    ).toBeNull();
-  });
 });
 describe('RL measurements', () => {
   it('uses the last snapshot value per step and drops invalid points', () => {

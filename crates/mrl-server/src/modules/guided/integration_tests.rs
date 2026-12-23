@@ -5,7 +5,9 @@ use crate::pg::TestDb;
 use crate::supabase::core::{Auth, CoreServer};
 use crate::supabase::{MockSupabase, MockUser};
 use axum::http::Method;
-use mrl_domain::ids::{GpuId, NodeId, OrgId, ProjectId, RunId, UserId, WorkspaceId};
+use mrl_domain::ids::{
+    GpuId, NodeId, OrgId, ProjectId, RewardVersionId, RunId, UserId, WorkspaceId,
+};
 use mrl_domain::rbac::Role;
 use mrl_server::config::Mode;
 use mrl_server::modules::tenancy::{self, Scope};
@@ -370,6 +372,31 @@ async fn ranking_cannot_borrow_another_machines_runtime_or_launch_a_probe() {
                 .any(|plan| plan["submission"]["resources"]["roles"][0]["gpu_count"] == count),
             "{answer}"
         );
+    }
+    // A reward goes through the same submission rules: unknown ones are refused, and a
+    // project's published version is carried into every built submission.
+    let mut with_reward = body(prj);
+    with_reward["reward_version_id"] = json!(RewardVersionId::new());
+    let refused = core
+        .call(Method::POST, "/api/v1/guided/plan", &auth, Some(with_reward.clone()))
+        .await;
+    assert_eq!(refused.status, 404, "{}", refused.text());
+    let (def, version) = (Uuid::now_v7(), RewardVersionId::new());
+    core.db.seed(&format!(
+        "INSERT INTO reward_definitions(id,org_id,project_id,name,created_by) VALUES ('{def}','{o}','{p}','exact','owner');
+         INSERT INTO reward_versions(id,org_id,project_id,reward_id,version_no,state,policy,content_sha256,hash_inputs,sandbox_tier,created_by)
+           VALUES ('{v}','{o}','{p}','{def}',1,'PUBLISHED','{{}}',repeat('a',64),'{{}}','standard','owner');",
+        o = org.as_uuid(), p = prj.as_uuid(), v = version.as_uuid(),
+    )).await;
+    with_reward["reward_version_id"] = json!(version);
+    let planned = core
+        .call(Method::POST, "/api/v1/guided/plan", &auth, Some(with_reward))
+        .await;
+    assert_eq!(planned.status, 200, "{}", planned.text());
+    for plan in planned.json()["plans"].as_array().unwrap() {
+        if !plan["submission"].is_null() {
+            assert_eq!(plan["submission"]["reward_version_id"], json!(version), "{plan}");
+        }
     }
     let probes: i64 =
         sqlx::query_scalar("SELECT count(*) FROM jobs WHERE subject_ref->>'kind' = 'run_probe'")

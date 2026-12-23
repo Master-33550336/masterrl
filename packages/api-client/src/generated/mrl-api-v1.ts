@@ -4109,12 +4109,16 @@ export interface components {
       enabled_hardware: string[];
       /** @description Engine name. */
       engine: string;
+      /** @description `supervised`, `preference`, `rl`, `distillation` or `pretraining` (from `requires`). */
+      family: string;
       /** @description stable, beta or experimental. */
       maturity: string;
       /** @description Precisions it offers. */
       precision: string[];
       /** @description Why it can't run. */
       problems: components['schemas']['CapabilityProblem'][];
+      /** @description What the method needs, from the manifest's `requires`. */
+      requires: components['schemas']['CapabilityRequires'];
       /** @description True when nothing stops it (settings are checked when you submit). */
       runnable: boolean;
       /** @description Update strategies it offers on the available hardware. */
@@ -4139,6 +4143,17 @@ export interface components {
       hardware: string[];
       /** @description Every method of every live engine version. */
       items: components['schemas']['CapabilityItem'][];
+    };
+    /** @description What a method needs (manifest `requires`). */
+    CapabilityRequires: {
+      /** @description Training dataset schemas it accepts, like `rl.prompt.v1`. */
+      dataset_schemas: string[];
+      /** @description Reference model: `required`, `optional` or `none`. */
+      reference: string;
+      /** @description Reward: `required`, `optional` or `none`. */
+      reward: string;
+      /** @description Teacher model: `required` or `none`. */
+      teacher: string;
     };
     /** @description One step of a connection test. */
     Check: {
@@ -6271,6 +6286,11 @@ export interface components {
       goal_id: string;
       /** @description Project that owns the training inputs. */
       project_id: string;
+      /**
+       * @description A published reward version (`rwdv_…`) for goals that learn from a reward.
+       *     Plans are checked, and their submissions built, with it attached.
+       */
+      reward_version_id?: string | null;
     };
     /** @description Ranked plans, best first. Compare the verdict for each machine before starting. */
     GuidedPlanResponse: {

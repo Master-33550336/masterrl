@@ -12,7 +12,7 @@ import {
   recordHref,
   usePages,
   useRegistryId,
-} from '../models/registry-ui';
+} from '../../app/shared';
 import { submitOnce, useRegistrySubmission } from '../models/submission';
 import { MachineSelect, Notice, control, useNotice, useProviders } from '../providers/shared';
 import Annotate, { Answers, LabelButtons } from './Annotate';

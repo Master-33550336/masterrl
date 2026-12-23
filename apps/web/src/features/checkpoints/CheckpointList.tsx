@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button, ConfirmDialog } from '@mrl/ui';
 import { mrl, type Schemas } from '../../app/session';
-import { Failure, linkClass, recordHref, usePages } from '../models/registry-ui';
+import { Failure, linkClass, recordHref, usePages } from '../../app/shared';
 import { useRegistrySubmission } from '../models/submission';
 import { submitTrainingAction } from '../training/actions';
 

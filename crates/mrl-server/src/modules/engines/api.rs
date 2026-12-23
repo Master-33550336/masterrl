@@ -152,6 +152,50 @@ pub struct CapabilityItem {
     pub enabled_hardware: Vec<String>,
     /// Why it can't run.
     pub problems: Vec<CapabilityProblem>,
+    /// `supervised`, `preference`, `rl`, `distillation` or `pretraining` (from `requires`).
+    pub family: String,
+    /// What the method needs, from the manifest's `requires`.
+    pub requires: CapabilityRequires,
+}
+
+/// What a method needs (manifest `requires`).
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct CapabilityRequires {
+    /// Training dataset schemas it accepts, like `rl.prompt.v1`.
+    pub dataset_schemas: Vec<String>,
+    /// Reward: `required`, `optional` or `none`.
+    pub reward: String,
+    /// Reference model: `required`, `optional` or `none`.
+    pub reference: String,
+    /// Teacher model: `required` or `none`.
+    pub teacher: String,
+}
+
+impl CapabilityRequires {
+    fn of(requires: &mrl_domain::capability::manifest::Requires) -> Self {
+        Self {
+            dataset_schemas: requires.dataset_schemas.train.clone(),
+            reward: requires.signals.reward.clone(),
+            reference: requires.signals.reference.clone(),
+            teacher: requires.signals.teacher.clone(),
+        }
+    }
+
+    /// The method family the app groups methods by (Doc 10 §4.5), read from what it needs.
+    fn family(&self) -> &'static str {
+        let schema = |prefix: &str| self.dataset_schemas.iter().any(|s| s.starts_with(prefix));
+        if self.reward != "none" {
+            "rl"
+        } else if self.teacher != "none" || schema("distill.") {
+            "distillation"
+        } else if schema("pref.") || schema("rm.") {
+            "preference"
+        } else if schema("pretrain.") {
+            "pretraining"
+        } else {
+            "supervised"
+        }
+    }
 }
 
 /// `GET /capabilities`.
@@ -212,7 +256,7 @@ pub struct AlgorithmSchemaDoc {
 #[openapi(
     paths(list_engines, get_engine_version, get_capabilities, get_algorithm_schema),
     components(schemas(EngineList, EngineSummary, EngineVersionSummary, EngineVersionDetail,
-        EngineAlgorithm, CapabilityReport, CapabilityItem, CapabilityProblem, AlgorithmSchemaDoc)),
+        EngineAlgorithm, CapabilityReport, CapabilityItem, CapabilityProblem, CapabilityRequires, AlgorithmSchemaDoc)),
     tags((name = "engines", description = "Training engines, their methods and what can run where."))
 )]
 struct Doc;
@@ -576,7 +620,10 @@ async fn get_capabilities(
                 .filter(|u| u.as_str() != "qlora" || qlora)
                 .cloned()
                 .collect();
+            let requires = CapabilityRequires::of(&algo.requires);
             items.push(CapabilityItem {
+                family: requires.family().to_owned(),
+                requires,
                 engine: cand.name.clone(),
                 version: cand.version.clone(),
                 algorithm: algo.id.clone(),
@@ -672,4 +719,30 @@ async fn get_algorithm_schema(
         ui_schema: row.try_get("ui_schema").map_err(internal)?,
         presets: get("presets")?,
     }))
+}
+
+#[cfg(test)]
+mod family_tests {
+    use super::CapabilityRequires;
+
+    fn needs(schemas: &[&str], reward: &str, teacher: &str) -> CapabilityRequires {
+        CapabilityRequires {
+            dataset_schemas: schemas.iter().map(|s| (*s).to_owned()).collect(),
+            reward: reward.into(),
+            reference: "none".into(),
+            teacher: teacher.into(),
+        }
+    }
+
+    #[test]
+    fn families_follow_what_a_method_needs() {
+        let family = |n: CapabilityRequires| n.family();
+        assert_eq!(family(needs(&["rl.prompt.v1"], "required", "none")), "rl");
+        assert_eq!(family(needs(&["rl.prompt.v1"], "optional", "none")), "rl");
+        assert_eq!(family(needs(&["distill.v1"], "none", "required")), "distillation");
+        assert_eq!(family(needs(&["pref.pairwise.v1"], "none", "none")), "preference");
+        assert_eq!(family(needs(&["rm.pairwise.v1"], "none", "none")), "preference");
+        assert_eq!(family(needs(&["pretrain.text.v1"], "none", "none")), "pretraining");
+        assert_eq!(family(needs(&["sft.messages.v1"], "none", "none")), "supervised");
+    }
 }
