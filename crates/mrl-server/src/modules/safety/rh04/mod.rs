@@ -69,7 +69,10 @@ mod tests {
             (30, 0.1, Some(Action::Clear)),
         ] {
             audits.insert(step, rate);
-            assert_eq!(evaluate(&audits, None).map(|(_, _, action)| action), expected);
+            assert_eq!(
+                evaluate(&audits, None).map(|(_, _, action)| action),
+                expected
+            );
         }
     }
 

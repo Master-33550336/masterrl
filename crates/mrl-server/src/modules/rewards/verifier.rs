@@ -997,8 +997,7 @@ mod tests {
     #[test]
     fn calibration_counts_strict_wins_of_the_chosen_answer() {
         let row = |i: u64, total: Option<f64>| -> Row {
-            serde_json::from_value(json!({"i": i, "total": total, "resolution": "SCORED"}))
-                .unwrap()
+            serde_json::from_value(json!({"i": i, "total": total, "resolution": "SCORED"})).unwrap()
         };
         // Pair 0 agrees, pair 1 ties, pair 2 prefers the rejected answer, pair 3 is masked.
         let rows = [
@@ -1012,9 +1011,15 @@ mod tests {
             row(7, Some(0.)),
         ];
         let got = calibration(&rows).unwrap();
-        assert_eq!((got["agreement"].as_f64(), got["pairs"].as_u64()), (Some(0.25), Some(4)));
+        assert_eq!(
+            (got["agreement"].as_f64(), got["pairs"].as_u64()),
+            (Some(0.25), Some(4))
+        );
         assert!(calibration(&rows[..7]).is_err(), "an unpaired answer");
-        assert!(calibration(&rows[2..]).is_err(), "pairs must start at sample 0");
+        assert!(
+            calibration(&rows[2..]).is_err(),
+            "pairs must start at sample 0"
+        );
     }
 
     #[test]

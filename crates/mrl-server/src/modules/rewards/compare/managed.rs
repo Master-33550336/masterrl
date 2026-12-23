@@ -240,7 +240,15 @@ enum Use {
 /// Use before publishing, under the reward version lock. Never infer consent from its author.
 pub async fn check_publish(tx: &mut Tx, v: &VersionRow, who: &str) -> Result<(), JobsError> {
     let judges = &v.hash_inputs["judges"];
-    check(tx, (v.org_id, v.project_id), &v.policy, judges, who, Use::Validate).await
+    check(
+        tx,
+        (v.org_id, v.project_id),
+        &v.policy,
+        judges,
+        who,
+        Use::Validate,
+    )
+    .await
 }
 
 /// Save the admitting actor and exact notice hashes after a job ID is assigned.
@@ -436,7 +444,15 @@ impl SubmissionResolver for Managed {
             let mut tx = self.0.begin().await?;
             // RewardVersions validates missing and out-of-scope pins as field errors.
             if let Some((doc, judges)) = find_policy(&mut tx, id.as_uuid(), owner).await? {
-                check(&mut tx, owner, &doc, &judges, &ctx.principal.id, Use::Validate).await?;
+                check(
+                    &mut tx,
+                    owner,
+                    &doc,
+                    &judges,
+                    &ctx.principal.id,
+                    Use::Validate,
+                )
+                .await?;
             }
         }
         Ok(())
@@ -676,9 +692,16 @@ impl LaunchContributor for ManagedLaunch {
                 {
                     return Err(bad("The settings check lost its reward version."));
                 }
-                check(&mut tx, owner, &stored, &judges, &job.created_by, Use::Validate)
-                    .await
-                    .map_err(|_| bad("Check the reward model or judge notices."))?;
+                check(
+                    &mut tx,
+                    owner,
+                    &stored,
+                    &judges,
+                    &job.created_by,
+                    Use::Validate,
+                )
+                .await
+                .map_err(|_| bad("Check the reward model or judge notices."))?;
                 spec["managed_reward_probe"] = serde_json::json!(true);
                 continue;
             }

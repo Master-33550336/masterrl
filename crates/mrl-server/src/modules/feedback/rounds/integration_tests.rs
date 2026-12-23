@@ -1855,7 +1855,10 @@ async fn p46_judge_needs_calibration_and_its_pinned_model() {
     );
     let policy = json!({"spec":{"components":[{"id":"j","use":"judge/ai_judge@1","weight":1,"params":{"provider_id":provider_id_text(prv),"criteria":[{"description":"Clear","weight":1}]}}]}});
     let pinned = pinned_judge(prv, "judge-1", None);
-    let (model, dataset) = (ModelVersionId::new(), mrl_domain::ids::DatasetVersionId::new());
+    let (model, dataset) = (
+        ModelVersionId::new(),
+        mrl_domain::ids::DatasetVersionId::new(),
+    );
     core.db.seed(&format!(r#"INSERT INTO ai_providers(id,org_id,project_id,name,kind,open_weight,limits,created_by,model) VALUES ('{prv}','{o}','{p}','test','openai_compatible',false,'{{}}','owner','judge-1');
         INSERT INTO reward_definitions(id,org_id,project_id,name,created_by) VALUES ('{def}','{o}','{p}','judge','owner');
         INSERT INTO reward_versions(id,org_id,project_id,reward_id,version_no,state,policy,content_sha256,hash_inputs,sandbox_tier,created_by) VALUES ('{version}','{o}','{p}','{def}',1,'PUBLISHED','{policy}',repeat('a',64),'{pinned}','standard','owner');
@@ -1878,7 +1881,10 @@ async fn p46_judge_needs_calibration_and_its_pinned_model() {
     let consent = core
         .call(
             Method::POST,
-            &format!("/api/v1/providers/{}/notice:acknowledge", provider_id_text(prv)),
+            &format!(
+                "/api/v1/providers/{}/notice:acknowledge",
+                provider_id_text(prv)
+            ),
             &auth,
             Some(json!({"use":"judge_rewards","notice":"distillation","version":1})),
         )
@@ -1914,7 +1920,10 @@ async fn p46_judge_needs_calibration_and_its_pinned_model() {
     let calibrate = core
         .call(
             Method::POST,
-            &format!("/api/v1/reward-versions/{}:calibrate", RewardVersionId::from_uuid(version)),
+            &format!(
+                "/api/v1/reward-versions/{}:calibrate",
+                RewardVersionId::from_uuid(version)
+            ),
             auth,
             Some(json!({"dataset_version_id": dataset.to_string()})),
         )
@@ -1925,20 +1934,27 @@ async fn p46_judge_needs_calibration_and_its_pinned_model() {
         .seed(&format!("UPDATE reward_versions SET calibration='{{\"passed\":true,\"agreement\":0.9}}' WHERE id='{version}'"))
         .await;
     core.db
-        .seed(&format!("UPDATE ai_providers SET model='judge-2' WHERE id='{prv}'"))
+        .seed(&format!(
+            "UPDATE ai_providers SET model='judge-2' WHERE id='{prv}'"
+        ))
         .await;
     let changed = submit("fix-rl-changed").await;
     assert_eq!(changed.status, 409, "{}", changed.text());
     assert_eq!(changed.json()["code"], "MRL-RWD-921");
     core.db
-        .seed(&format!("UPDATE ai_providers SET model='judge-1' WHERE id='{prv}'"))
+        .seed(&format!(
+            "UPDATE ai_providers SET model='judge-1' WHERE id='{prv}'"
+        ))
         .await;
     let accepted = submit("fix-rl-accepted").await;
     assert_eq!(accepted.status, 201, "{}", accepted.text());
     let view = core
         .call(
             Method::GET,
-            &format!("/api/v1/reward-versions/{}", RewardVersionId::from_uuid(version)),
+            &format!(
+                "/api/v1/reward-versions/{}",
+                RewardVersionId::from_uuid(version)
+            ),
             auth,
             None,
         )
@@ -1970,7 +1986,8 @@ async fn p46_audit_covers_rule_rewards_and_reports_duplicates() {
     )
     .await;
     let (o, p, def, version) = (seed.org, seed.project, Uuid::now_v7(), Uuid::now_v7());
-    let policy = json!({"spec":{"components":[{"id":"correct","use":"builtin/math.verify@1","weight":1}]}});
+    let policy =
+        json!({"spec":{"components":[{"id":"correct","use":"builtin/math.verify@1","weight":1}]}});
     let batch = json!({"samples": [
         {"group_id":"g1","completion":"same","reward_total":1.0,"truncated":false},
         {"group_id":"g1","completion":"same","reward_total":1.0,"truncated":false},
@@ -2014,7 +2031,10 @@ async fn p46_audit_covers_rule_rewards_and_reports_duplicates() {
     .expect("the audit never read the rule-reward run's samples");
     assert_eq!(
         names,
-        ["rl/audit/duplicate_completion_rate", "rl/audit/top_reward_rejection_rate"]
+        [
+            "rl/audit/duplicate_completion_rate",
+            "rl/audit/top_reward_rejection_rate"
+        ]
     );
     core.stop().await;
 }
