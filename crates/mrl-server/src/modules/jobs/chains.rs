@@ -474,6 +474,7 @@ impl Chains {
                     crate::modules::artifacts::ArtifactsModule::new(db.clone(), config).store(),
                 )),
                 // <mrl:completion-verifiers P49> P49 verifiers go right below this line.
+                std::sync::Arc::new(crate::modules::weightlab::Lab::new(db.clone(), config)),
                 // <mrl:completion-verifiers P50> P50 verifiers go right below this line.
             ],
             vec![
@@ -506,6 +507,7 @@ impl Chains {
                 // <mrl:submission-resolvers P47> P47 resolvers go right below this line.
                 // <mrl:submission-resolvers P48> P48 resolvers go right below this line.
                 // <mrl:submission-resolvers P49> P49 resolvers go right below this line.
+                std::sync::Arc::new(crate::modules::tools_api::EvalMachines),
                 // <mrl:submission-resolvers P50> P50 resolvers go right below this line.
                 // <mrl:submission-resolvers> Resolvers go right below this line.
                 Arc::new(crate::modules::submission::resolve::Presets::new(

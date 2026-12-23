@@ -157,6 +157,9 @@ mod p47_install;
 #[path = "../../mrl-server/src/modules/serving/engines/llama_cpp/integration_tests.rs"]
 mod p48_gguf;
 // <mrl:testkit P49> P49 `pub mod` lines go right below this line.
+#[cfg(test)]
+#[path = "../../mrl-server/src/modules/weightlab/integration_tests.rs"]
+mod p49_weightlab;
 // <mrl:testkit P50> P50 `pub mod` lines go right below this line.
 
 #[cfg(test)]

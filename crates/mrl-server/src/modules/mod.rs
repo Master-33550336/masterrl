@@ -103,5 +103,9 @@ pub(crate) mod llama_cpp;
 #[path = "serving/engines/llama_cpp/teacher.rs"]
 pub(crate) mod teacher;
 // <mrl:modules P49> P49 `pub mod` lines go right below this line.
+pub mod experimenter;
+pub mod mcp;
+pub mod tools_api;
+pub mod weightlab;
 // <mrl:modules P50> P50 `pub mod` lines go right below this line.
 // </mrl:modules>
