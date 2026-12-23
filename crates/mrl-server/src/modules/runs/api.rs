@@ -95,8 +95,7 @@ pub struct RunSubmission {
     /// Higher runs first, −1000 to 1000 (default 0).
     #[serde(default)]
     pub priority: i32,
-    /// Retry rules: `{auto_tune, budgets: {CLASS: n}}`. Default for training: `auto_tune`
-    /// on, so out-of-memory failures retry with safer settings.
+    /// Retry rules: `{auto_tune, budgets: {CLASS: n}}`; training defaults to `auto_tune: true`.
     #[serde(default)]
     #[schema(value_type = Option<Object>)]
     pub retry: Option<RetryRules>,

@@ -10030,10 +10030,7 @@ export interface components {
       priority?: number;
       /** @description What the job asks the scheduler for; default one trainer with one GPU. */
       resources?: Record<string, never> | null;
-      /**
-       * @description Retry rules: `{auto_tune, budgets: {CLASS: n}}`. Default for training: `auto_tune`
-       *     on, so out-of-memory failures retry with safer settings.
-       */
+      /** @description Retry rules: `{auto_tune, budgets: {CLASS: n}}`; training defaults to `auto_tune: true`. */
       retry?: Record<string, never> | null;
       /** @description The reward version, `rwdv_…`. */
       reward_version_id?: string | null;

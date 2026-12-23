@@ -6220,7 +6220,7 @@ class RunSubmission(TypedDict):
     """What the job asks the scheduler for; default one trainer with one GPU."""
 
     retry: NotRequired[dict[str, Any] | None]
-    """Retry rules: `{auto_tune, budgets: {CLASS: n}}`. Default for training: `auto_tune`"""
+    """Retry rules: `{auto_tune, budgets: {CLASS: n}}`; training defaults to `auto_tune: true`."""
 
     reward_version_id: NotRequired[str | None]
     """The reward version, `rwdv_…`."""

@@ -767,8 +767,8 @@ fn single_trainer(job: &JobRow) -> bool {
 }
 
 /// Doc 24 §6: training that ran out of memory `ooms` times resumes with the §3 safety
-/// settings (preflight's tight-fit changes) applied once per failure, so the batch halves
-/// again each time; only settings the method's schema offers. Returns what changed (first
+/// settings (preflight's tight-fit changes, except the optimizer) applied once per failure,
+/// so the batch halves again each time; only settings the method's schema offers. Returns what changed (first
 /// value before, last value after) and how many rounds changed something.
 pub(crate) async fn oom_settings(
     db: impl sqlx::PgExecutor<'_>,
@@ -797,7 +797,12 @@ pub(crate) async fn oom_settings(
     let mut out: Vec<crate::modules::preflight::ConfigChange> = Vec::new();
     let mut rounds = 0;
     for _ in 0..ooms {
-        let changes = safety_changes(config, schema.as_ref(), nvidia);
+        // A resume loads the saved optimizer state, which only fits the optimizer that wrote
+        // it (8-bit AdamW can't read torch AdamW state): the optimizer stays as it was.
+        let changes: Vec<_> = safety_changes(config, schema.as_ref(), nvidia)
+            .into_iter()
+            .filter(|c| c.path != "/engine/optim")
+            .collect();
         if changes.is_empty() {
             break;
         }
@@ -907,14 +912,13 @@ impl EventConsumer for OomRecovery {
                 .iter()
                 .find(|c| c.path == "/engine/per_device_train_batch_size")
                 .and_then(|c| c.after.as_i64());
-            let offer = checkpoint.zip(batch).filter(|_| fresh);
-            detail["resume_checkpoint_id"] = json!(
-                offer.map(|(id, _)| mrl_domain::ids::CheckpointId::from_uuid(id).to_string())
-            );
-            detail["resume_batch_size"] = json!(offer.map(|(_, b)| b));
-            detail["resume_config_patch"] = if fresh { patch } else { Value::Null };
-            detail["message"] = json!(if !fresh || named.is_empty() {
-                "Training stopped after running out of memory, and no safer setting is left to try. Use a smaller model or QLoRA, or a machine with more memory.".to_owned()
+            let offer = checkpoint.filter(|_| fresh && !changes.is_empty());
+            detail["resume_checkpoint_id"] =
+                json!(offer.map(|id| mrl_domain::ids::CheckpointId::from_uuid(id).to_string()));
+            detail["resume_batch_size"] = json!(batch.filter(|_| offer.is_some()));
+            detail["resume_config_patch"] = if offer.is_some() { patch } else { Value::Null };
+            detail["message"] = json!(if offer.is_none() {
+                "Training stopped after running out of memory, and it can't resume with safer settings. Use a smaller model or QLoRA, or a machine with more memory.".to_owned()
             } else {
                 format!(
                     "Training stopped after running out of memory. You can resume from the last saved checkpoint with safer settings: {}.",
