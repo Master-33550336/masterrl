@@ -305,7 +305,21 @@ fn backups_len(b: &PgBundle) -> usize {
     b.backups().list().unwrap().len()
 }
 
-#[cfg(unix)]
+/// Ends a process at once, as a crash would.
+fn kill_hard(pid: u32) {
+    let pid = pid.to_string();
+    #[cfg(unix)]
+    let killed = std::process::Command::new("kill")
+        .args(["-9", &pid])
+        .status();
+    #[cfg(windows)]
+    let killed = std::process::Command::new("taskkill")
+        .args(["/F", "/PID", &pid])
+        .status();
+    assert!(killed.unwrap().success());
+}
+
+// On Windows this runs a server started through `pg_ctl` (CI runs it elevated).
 #[tokio::test]
 #[ignore = "needs PostgreSQL programs"]
 async fn a_crashed_server_is_restarted() {
@@ -313,11 +327,7 @@ async fn a_crashed_server_is_restarted() {
     let dir = tempfile::tempdir().unwrap();
     let b = PgBundle::start(options(dir.path(), bins, 7)).await.unwrap();
     let pid = b.server_pid().unwrap();
-    let killed = std::process::Command::new("kill")
-        .args(["-9", &pid.to_string()])
-        .status()
-        .unwrap();
-    assert!(killed.success());
+    kill_hard(pid);
     let d = db(&b);
     let started = Instant::now();
     loop {
@@ -432,4 +442,52 @@ async fn pg_upgrade_moves_the_data_to_the_new_major() {
         .is_dir());
     d.pool().close().await;
     b.stop().await.unwrap();
+}
+
+/// The Windows start path (`pg_ctl start`, which drops administrator rights), run on any OS:
+/// the server is reachable, a clean stop and a crash both end the watch.
+#[tokio::test]
+#[ignore = "needs PostgreSQL programs"]
+async fn a_server_started_through_pg_ctl_is_watched() {
+    let Some(bins) = binaries().await else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    create_private_dir(&data).unwrap();
+    let pgdata = data.join("pgdata");
+    let password = Secret::new("pg-ctl-start-test");
+    cluster::initdb(&bins, &pgdata, &password).await.unwrap();
+    let target = new_target(&data, password).unwrap();
+    let log = data.join("postgres.log");
+    let cancel = CancellationToken::new();
+    let start = || cluster::launch_as(&bins, &pgdata, &target, &log, &cancel, true);
+    let ended = |mut s: Server| {
+        let (bins, pgdata) = (bins.clone(), pgdata.clone());
+        async move {
+            tokio::time::timeout(Duration::from_secs(30), s.ended(&bins, &pgdata))
+                .await
+                .expect("the watch did not see the server end")
+        }
+    };
+
+    let server = start().await.unwrap();
+    assert!(matches!(server, Server::PgCtl));
+    let conn = sqlx::PgConnection::connect_with(&target.options(DATABASE))
+        .await
+        .unwrap();
+    conn.close().await.unwrap();
+    cluster::stop(&bins, &pgdata).await.unwrap();
+    ended(server).await;
+
+    let server = start().await.unwrap();
+    let pid: u32 = std::fs::read_to_string(pgdata.join("postmaster.pid"))
+        .unwrap()
+        .lines()
+        .next()
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    kill_hard(pid);
+    ended(server).await;
+    cluster::stop_leftover(&bins, &pgdata).await;
 }

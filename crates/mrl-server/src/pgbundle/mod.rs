@@ -28,14 +28,13 @@ pub use secrets::FileSecretStore;
 use crate::config::PgBundleConfig;
 use crate::db::codes;
 use crate::seams::{Secret, SecretStore};
-use cluster::Target;
+use cluster::{Server, Target};
 use sqlx::postgres::PgConnectOptions;
 use std::collections::VecDeque;
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tokio::process::Child;
 use tokio_util::sync::CancellationToken;
 
 /// The superuser `initdb` creates.
@@ -189,7 +188,7 @@ impl PgBundle {
         cluster::stop_leftover(&o.binaries, &pgdata).await;
         let target = new_target(&o.data_dir, password)?;
         let log = o.data_dir.join("postgres.log");
-        let child = cluster::launch(&o.binaries, &pgdata, &target, &log, cancel).await?;
+        let server = cluster::launch(&o.binaries, &pgdata, &target, &log, cancel).await?;
         let backups = Arc::new(Backups::new(
             o.binaries.clone(),
             target.clone(),
@@ -207,7 +206,7 @@ impl PgBundle {
                 stop: stop.clone(),
                 failed: failed.clone(),
             },
-            child,
+            server,
         ));
         tracing::info!(data_dir = %o.data_dir.display(), "bundled database running");
         Ok(PgBundle {
@@ -273,7 +272,7 @@ struct Supervised {
     failed: CancellationToken,
 }
 
-async fn supervise(s: Supervised, mut child: Child) {
+async fn supervise(s: Supervised, mut server: Server) {
     let mut crashes: VecDeque<Instant> = VecDeque::new();
     let mut tick = tokio::time::interval(Duration::from_secs(3600));
     loop {
@@ -281,19 +280,19 @@ async fn supervise(s: Supervised, mut child: Child) {
             () = s.stop.cancelled() => {
                 if let Err(e) = cluster::stop(&s.bins, &s.pgdata).await {
                     tracing::error!(error = %e, "could not stop the database cleanly");
-                    let _ = child.start_kill();
+                    server.kill().await;
                 }
-                let _ = child.wait().await;
+                server.reap().await;
                 remove_socket_dir(&s.target);
                 tracing::info!("bundled database stopped");
                 return;
             }
-            status = child.wait() => {
+            status = server.ended(&s.bins, &s.pgdata) => {
                 let text = std::fs::read_to_string(&s.log).unwrap_or_default();
-                tracing::error!(code = codes::BUNDLE_FAILED, status = ?status.ok(), log = %cluster::tail(&text, 5),
+                tracing::error!(code = codes::BUNDLE_FAILED, status = ?status, log = %cluster::tail(&text, 5),
                     "the bundled database stopped unexpectedly");
                 match restart(&s, &mut crashes).await {
-                    Some(c) => child = c,
+                    Some(c) => server = c,
                     // A stop that came while restarting is a clean stop, not a give-up.
                     None if s.stop.is_cancelled() => {
                         cluster::stop_leftover(&s.bins, &s.pgdata).await;
@@ -320,7 +319,7 @@ async fn supervise(s: Supervised, mut child: Child) {
 }
 
 /// Restarts with 1, 2, 4… 30 s waits. `None` after too many crashes or when stopping.
-async fn restart(s: &Supervised, crashes: &mut VecDeque<Instant>) -> Option<Child> {
+async fn restart(s: &Supervised, crashes: &mut VecDeque<Instant>) -> Option<Server> {
     let mut delay = Duration::from_secs(1);
     loop {
         let now = Instant::now();

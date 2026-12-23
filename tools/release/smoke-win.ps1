@@ -13,7 +13,10 @@ $dir = Join-Path $env:RUNNER_TEMP "MasterRL-$([IO.Path]::GetRandomFileName())"
 if ((Start-Process $installer.FullName -ArgumentList "/S /D=$dir" -PassThru -Wait).ExitCode -ne 0) {
   throw 'NSIS installation failed.'
 }
-# Hosted Windows runs elevated. PostgreSQL refuses to start with administrator rights.
+# Hosted Windows runs elevated: first as an administrator (the core starts PostgreSQL
+# through pg_ctl, which drops those rights), then as a standard user.
+node "$PSScriptRoot/../../apps/desktop/scripts/first-run.js" "$dir/MasterRL.exe"
+if ($LASTEXITCODE -ne 0) { throw 'First run as an administrator failed.' }
 $command = '"{0}\pwsh.exe" -NoProfile -NonInteractive -File "{1}" -FirstRun "{2}"' -f $PSHOME, $PSCommandPath, $dir
 runas.exe /trustlevel:0x20000 $command
 if ($LASTEXITCODE -ne 0) { throw 'Could not start the desktop smoke test as a standard user.' }
