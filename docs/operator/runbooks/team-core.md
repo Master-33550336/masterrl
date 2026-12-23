@@ -41,7 +41,7 @@ Use `current/postgres/bin/pg_dump` if no `pg_dump` is on `PATH`. Keep both files
 
 ## Upgrade and roll back
 
-Upgrade from the owner's desktop (Team → Install the server). The installer keeps the team address and owner, starts the new release and waits up to 90 seconds for `/readyz`. If it does not become ready, it switches back to the previous release by itself. Migrations only add to the database, so the previous release can run on it.
+Upgrade from the owner's desktop (Team → Install the server). The installer keeps the team address and owner, starts the new release and waits up to 90 seconds for `/readyz`. If it does not become ready, it switches back to the previous release by itself. A rollback does not undo database migrations, so take a backup before you upgrade.
 
 ## Soak
 
