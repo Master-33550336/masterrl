@@ -185,23 +185,86 @@ export async function mockCore() {
           state: 'READY',
           schema_id: path.endsWith('bad') ? 'sft.messages.v1' : 'rl.prompt.v1',
         });
-      case '/guided/plan':
+      case '/guided/plan': {
+        // The planner builds the whole submission when it is given the reward (G-4).
+        const plan = {
+          title: 'Practice with checkable answers',
+          method: 'grpo',
+          machine: 'Test machine',
+          node_id: 'node_test',
+          engine: 'trl@1',
+          recipe_id: 'grpo-verifiable',
+          model_size_billions: { min: 1.5, max: 4 },
+          fix: 'This method needs a reward.',
+          verdict: 'does_not_fit',
+          submission: null,
+        };
+        if (!body.reward_version_id) return send({ plans: [plan] });
         return send({
           plans: [
             {
-              title: 'Practice with checkable answers',
-              method: 'grpo',
-              machine: 'Test machine',
-              node_id: 'node_test',
-              engine: 'trl@1',
-              recipe_id: 'grpo-verifiable',
-              model_size_billions: { min: 1.5, max: 4 },
-              fix: 'This method needs a reward.',
-              verdict: 'does_not_fit',
-              submission: null,
+              ...plan,
+              fix: 'This plan fits on Test machine.',
+              verdict: 'fits',
+              submission: {
+                name: 'Get better at checkable answers',
+                algorithm_id: 'grpo',
+                base_model_version_id: body.base_model_version_id,
+                dataset_version_ids: [body.data.dataset_version_id],
+                reward_version_id: body.reward_version_id,
+                config: {
+                  common: {
+                    engine: 'trl@1',
+                    update_strategy: 'lora',
+                    update: { strategy: 'lora' },
+                  },
+                  engine: {
+                    learning_rate: 0.00001,
+                    max_completion_length: 256,
+                    num_generations: 4,
+                    per_device_train_batch_size: 8,
+                  },
+                },
+                resources: {
+                  roles: [
+                    {
+                      role: 'trainer',
+                      replicas: 1,
+                      cpu_millis: 1000,
+                      mem_bytes: 2147483648,
+                      node_ids: ['node_test'],
+                      gpu_count: 0,
+                    },
+                  ],
+                },
+              },
             },
           ],
         });
+      }
+      case '/capabilities': {
+        const item = (algorithm, display_name, family, reward, schema) => ({
+          engine: 'trl',
+          version: '1',
+          algorithm,
+          display_name,
+          maturity: 'stable',
+          runnable: true,
+          update_strategies: ['full', 'lora'],
+          precision: ['fp32'],
+          enabled_hardware: ['cpu'],
+          problems: [],
+          family,
+          requires: { dataset_schemas: [schema], reward, reference: 'none', teacher: 'none' },
+        });
+        return send({
+          hardware: ['cpu'],
+          items: [
+            item('sft', 'Supervised fine-tuning', 'supervised', 'none', 'sft.messages.v1'),
+            item('grpo', 'GRPO', 'rl', 'required', 'rl.prompt.v1'),
+          ],
+        });
+      }
       case '/engines':
         return list([
           {

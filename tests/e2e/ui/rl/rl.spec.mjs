@@ -128,19 +128,17 @@ test('publish a math policy, choose a Guided GRPO plan, follow scores and resume
   await expect(select(page, 'Model')).toBeVisible();
   expect(core.requests.some((r) => r.path === '/guided/plan')).toBe(false);
   await model(page);
-  await expect(page.getByText(/without a reward/)).toBeVisible();
   const refusal = page.getByText(/Won’t fit|This method needs a reward/);
   await expect(refusal).toHaveCount(0);
   await button(page, 'Use this plan').click();
-  expect(core.requests.find((r) => r.path === '/guided/plan').body.goal_id).toBe(
-    'checkable-answers',
-  );
-  await expect(page.getByText('Needs a check · Test machine')).toBeVisible();
+  expect(core.requests.find((r) => r.path === '/guided/plan').body).toMatchObject({
+    goal_id: 'checkable-answers',
+    reward_version_id: 'rwdv_1',
+  });
+  await expect(page.getByText('✓ Fits · Test machine')).toBeVisible();
   await validate(page);
   await expect(page.getByText('These settings can start.')).toBeVisible();
   await expect(refusal).toHaveCount(0);
-  await expect(page.getByText(/without a reward/)).toHaveCount(0);
-  await expect(page.getByText('Needs a check · Test machine')).toHaveCount(0);
   await button(page, 'Review and start').click();
   await start(page, core);
   expect(core.runs[0].config.engine).toMatchObject({
@@ -169,7 +167,6 @@ test('Studio keeps the selected profile batch size and verifier in Guided', asyn
       .update(jsonl + '\n')
       .digest('hex'),
   );
-  await expect(page.getByText(/without a reward/)).toBeVisible();
   await expect(page.getByText(/This method needs a reward/)).toHaveCount(0);
   await button(page, 'Apply GRPO plan').click();
   await validate(page);
@@ -198,7 +195,7 @@ test('Advanced GRPO checks the schema, accepts published rewards and shows valid
   await model(page);
   await accessible(page);
   await next.click();
-  await select(page, 'Training method').selectOption('trl@1/grpo');
+  await page.getByRole('radio', { name: /GRPO/ }).check();
   await select(page, 'How to update the model').selectOption('lora');
   await accessible(page);
   await next.click();

@@ -148,17 +148,17 @@ test('Advanced refusal, training, live loss, pause, resume, promotion and restar
   await page.getByLabel('Model version').selectOption(inputs.model);
   await accessible(page);
   await next.click();
-  const methods = page.getByLabel('Training method');
-  await expect.poll(() => methods.locator('option').count()).toBeGreaterThan(1);
-  const sft = await methods
-    .locator('option')
-    .evaluateAll(
-      (opts) =>
-        opts.find((option) => option.value.includes('trl@') && option.value.endsWith('/sft'))
-          ?.value,
-    );
-  expect(sft).toBeTruthy();
-  await methods.selectOption(sft);
+  // Methods are cards from /capabilities, grouped by family (Doc 10 §4.5).
+  await page.getByRole('group', { name: 'Supervised' }).waitFor();
+  await page.getByRole('radio', { name: /Supervised fine-tuning/ }).check();
+  const engine = page.getByLabel('Engine', { exact: true });
+  if (await engine.count()) {
+    const trl = await engine
+      .locator('option')
+      .evaluateAll((opts) => opts.find((option) => option.value.startsWith('trl@'))?.value);
+    expect(trl).toBeTruthy();
+    await engine.selectOption(trl);
+  }
   await page.getByLabel('How to update the model').selectOption('lora');
   await accessible(page);
   await next.click();

@@ -87,6 +87,8 @@ export function useTrainingDraft() {
 export function RunCheck() {
   const { body, schema, validation, checked: result } = useTrainingDraft();
   const estimate = result?.estimate;
+  const errors = result?.issues.filter((i) => i.severity === 'error') ?? [];
+  const notes = result?.issues.filter((i) => i.severity !== 'error') ?? [];
   return (
     <div className="grid gap-3">
       <div>
@@ -119,13 +121,18 @@ export function RunCheck() {
             {result.ok ? 'These settings can start.' : 'Fix these settings before starting.'}
           </p>
           {result.preflight && <p>{result.preflight.message}</p>}
-          {result.issues.length > 0 && (
-            <ReasonError
-              reason={{
-                code: (result.issues.find((i) => i.severity === 'error') ?? result.issues[0])?.code,
-                problems: result.issues,
-              }}
-            />
+          {errors.length > 0 && (
+            <ReasonError reason={{ code: errors[0]?.code, problems: errors }} />
+          )}
+          {notes.length > 0 && (
+            <ul className="list-disc pl-5">
+              {notes.map((issue, i) => (
+                <li key={i}>
+                  {issue.message} {issue.hint}{' '}
+                  <code className="text-xs text-fg-muted">{issue.code}</code>
+                </li>
+              ))}
+            </ul>
           )}
           {estimate?.wall_seconds && (
             <p>

@@ -51,7 +51,9 @@ test('import and transform with a running Solo core and CPU worker', async ({ pa
   await page.getByRole('button', { name: 'Upload or resume' }).click();
   await expect(page.getByText('Files uploaded.')).toBeVisible({ timeout: 30_000 });
   await page.getByRole('button', { name: 'Start import' }).click();
-  await expect(page.getByText('READY · EXPERIMENTAL')).toBeVisible({ timeout: 180000 });
+  await expect(page.getByRole('status').filter({ hasText: /Ready\s*Experimental/ })).toBeVisible({
+    timeout: 180000,
+  });
   const mv = page.url().split('/').pop();
   await page.goto('/#/datasets');
   await page.getByText('Create dataset', { exact: true }).first().click();
@@ -79,7 +81,9 @@ test('import and transform with a running Solo core and CPU worker', async ({ pa
   expect(firstWrites).toBe(1);
   countWrites = false;
   await page.getByRole('button', { name: 'Prepare version' }).click();
-  await expect(page.getByText(/READY · .* records/)).toBeVisible({ timeout: 120000 });
+  await expect(page.getByRole('status').filter({ hasText: /Ready\s+.* records/ })).toBeVisible({
+    timeout: 120000,
+  });
   const parentUrl = page.url();
   const parent = parentUrl.split('/').pop();
   await page.getByRole('button', { name: 'Validation', exact: true }).click();
@@ -103,7 +107,9 @@ test('import and transform with a running Solo core and CPU worker', async ({ pa
   await expect(commit).toBeEnabled({ timeout: 120000 });
   await commit.click();
   await expect(page.getByRole('heading', { name: 'Dataset version 2' })).toBeVisible();
-  await expect(page.getByText(/READY · .* records/)).toBeVisible({ timeout: 120000 });
+  await expect(page.getByRole('status').filter({ hasText: /Ready\s+.* records/ })).toBeVisible({
+    timeout: 120000,
+  });
   await page.getByRole('link', { name: 'View lineage' }).click();
   await page.getByRole('button', { name: 'Show as table' }).click();
   await expect(page.getByRole('cell', { name: parent, exact: true }).first()).toBeVisible();
@@ -118,7 +124,9 @@ test('import and transform with a running Solo core and CPU worker', async ({ pa
   await page.getByRole('button', { name: 'Upload or resume' }).click();
   await expect(page.getByText('Files uploaded.')).toBeVisible();
   await page.getByRole('button', { name: 'Prepare version' }).click();
-  await expect(page.getByText(/INVALID · .* records/)).toBeVisible({ timeout: 120000 });
+  await expect(
+    page.getByRole('status').filter({ hasText: /Has problems\s+.* records/ }),
+  ).toBeVisible({ timeout: 120000 });
   await page.getByRole('button', { name: 'Validation', exact: true }).click();
   await expect(page.getByText(/Validation failed/)).toBeVisible();
 });
