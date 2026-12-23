@@ -178,7 +178,11 @@ impl Server {
                     .arg("-D")
                     .arg(pgdata)
                     .args(["-m", "immediate", "-w", "-t", "30"]);
-                if let Err(e) = run(cmd, "pg_ctl stop -m immediate").await {
+                let Err(e) = run(cmd, "pg_ctl stop -m immediate").await else {
+                    return;
+                };
+                // Only a live server's pid: a dead one's may now belong to another process.
+                if running(bins, pgdata).await {
                     tracing::warn!(error = %e, "killing the database server");
                     let pid = std::fs::read_to_string(pgdata.join("postmaster.pid"))
                         .ok()
