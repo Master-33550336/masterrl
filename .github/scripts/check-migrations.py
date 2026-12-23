@@ -83,8 +83,10 @@ def main(base_ref: str) -> int:
     ).splitlines():
         status, path = line.split("\t", 1)
         changes.append((status[0], path))
-    workflows = {p.name: p.read_text() for p in Path(".github/workflows").glob("*.yml")}
-    found = problems(base, changes, lambda p: Path(p).read_text(), workflows)
+    workflows = {
+        p.name: p.read_text(encoding="utf-8") for p in Path(".github/workflows").glob("*.yml")
+    }
+    found = problems(base, changes, lambda p: Path(p).read_text(encoding="utf-8"), workflows)
     for p in found:
         print(f"::error::{p}")
     print(f"{len(changes)} migration change(s) checked, {len(found)} problem(s).")
