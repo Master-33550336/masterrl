@@ -143,6 +143,34 @@ def test_preview_scores_seeded_samples_of_a_dataset(tmp: Path) -> None:
     assert report["sandbox"]["user_code"] is False
 
 
+def test_calibration_scores_each_gold_pair_chosen_then_rejected(tmp: Path) -> None:
+    data = tmp / "gold.jsonl"
+    data.write_text(
+        "\n".join(
+            json.dumps(
+                {
+                    "prompt": f"{i}+0?",
+                    "chosen": f"<answer>{i}</answer>",
+                    "rejected": f"<answer>{i + 1}</answer>",
+                    "reference": str(i),
+                }
+            )
+            for i in range(5)
+        ),
+        encoding="utf-8",
+    )
+    preview = {"n": 5, "seed": 3, "completion_field": "chosen", "rejected_field": "rejected"}
+    report, _, out = run(tmp, {"mode": "preview", "reward": reward(), "preview": preview},
+                         {"dataset": data})
+    rows = [json.loads(line) for line in (out / ROWS).read_text(encoding="utf-8").splitlines()]
+    assert [r["i"] for r in rows] == list(range(10))
+    assert [r["total"] for r in rows] == [1.0, 0.0] * 5, "chosen first, then rejected"
+    assert all(rows[2 * k]["group_id"] == rows[2 * k + 1]["group_id"] for k in range(5))
+    assert "golden_samples" not in report, "gold pairs are never frozen as samples"
+    bad = {"mode": "compare", "reward": reward(), "other": reward("rwdv_b"), "preview": preview}
+    assert REWARD_PREVIEW.validate(bad, {"dataset": data})
+
+
 def test_compare_and_regression_score_with_both_versions(tmp: Path) -> None:
     data = tmp / "data.jsonl"
     data.write_text(

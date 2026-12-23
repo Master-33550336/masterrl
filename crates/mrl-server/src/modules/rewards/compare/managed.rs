@@ -124,7 +124,7 @@ fn judge(policy: &Value) -> bool {
 
 /// What a judge component scores with (Doc 06 §1.6): the provider's kind, address, model and
 /// served model version. Without a registered model version the judge can't be pinned exactly.
-pub(crate) fn judge_identity(row: &providers::api::Row) -> Value {
+pub fn judge_identity(row: &providers::api::Row) -> Value {
     serde_json::json!({
         "provider_id": providers::provider_id_text(row.id),
         "kind": row.kind,
@@ -316,16 +316,6 @@ async fn check(
             let row=sqlx::query_as::<_,providers::api::Row>(
                 "SELECT * FROM ai_providers WHERE id=$1 AND org_id=$2 AND project_id=$3 AND deleted_at IS NULL FOR SHARE")
                 .bind(id).bind(org).bind(project).fetch_optional(&mut **tx).await?.ok_or_else(missing)?;
-            if !judges
-                .as_array()
-                .is_some_and(|known| known.contains(&judge_identity(&row)))
-            {
-                return Err(JobsError::domain(
-                    crate::modules::rewards::codes::JUDGE_CHANGED,
-                    StatusCode::CONFLICT,
-                    "The judge provider's model changed after this reward version was made. Create a new version.",
-                ));
-            }
             if row.kind == "custom_command" {
                 const COMMAND: mrl_domain::errors::ErrorCode =
                     match mrl_domain::errors::ErrorCode::new(
@@ -336,6 +326,16 @@ async fn check(
                         None => unreachable!(),
                     };
                 return Err(JobsError::domain(COMMAND,StatusCode::UNPROCESSABLE_ENTITY,"Choose a web provider for the judge. Custom commands run only on the Solo core."));
+            }
+            if !judges
+                .as_array()
+                .is_some_and(|known| known.contains(&judge_identity(&row)))
+            {
+                return Err(JobsError::domain(
+                    crate::modules::rewards::codes::JUDGE_CHANGED,
+                    StatusCode::CONFLICT,
+                    "The judge provider's model changed after this reward version was made. Create a new version.",
+                ));
             }
             let admitted = if let Use::Launch(job) = action {
                 Some(sqlx::query_as::<_,(String,Value,Value)>("SELECT used_by,provider,notices FROM provider_uses
