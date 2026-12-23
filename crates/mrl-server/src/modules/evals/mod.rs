@@ -115,7 +115,7 @@ pub mod codes {
     pub const RESULTS_UNREADABLE: ErrorCode = code(ErrorFamily::Data, 320);
     /// Per-sample results of a sealed suite need the right to approve promotions.
     pub const SEALED: ErrorCode = code(ErrorFamily::Perm, 320);
-    /// Judge metrics need BYO model providers (P39).
+    /// AI-judge eval metrics are not in 1.0 (judges score rewards only).
     pub const JUDGE_UNAVAILABLE: ErrorCode = code(ErrorFamily::Val, 321);
     /// The benchmark request (source, mapping, scoring) has a problem.
     pub const BENCHMARK_INVALID: ErrorCode = code(ErrorFamily::Val, 322);

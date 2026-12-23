@@ -150,7 +150,7 @@ pub enum Output {
 #[schema(as = BenchmarkScoring)]
 pub struct Scoring {
     /// 1–8 metrics: built-ins, `script` (the scoring script) or `reward`
-    /// (`params.reward_version_id`). `judge` is refused until model providers exist.
+    /// (`params.reward_version_id`). `judge` is refused: AI-judge evals are not in 1.0.
     pub metrics: Vec<Metric>,
     /// The metric that decides comparisons (the first one when absent).
     #[serde(default, skip_serializing_if = "Option::is_none")]
