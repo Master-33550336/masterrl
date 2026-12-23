@@ -1,39 +1,18 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
-import { z } from 'zod';
 import { Button } from '@mrl/ui';
 import { usePrefs } from '../../app/prefs';
-import { mrl } from '../../app/session';
+import { mrl, type Schemas } from '../../app/session';
 import { Failure, panel } from '../models/registry-ui';
 import { control } from '../providers/shared';
 import type { Version } from './WeightLab';
+import { explain } from './explain';
 
-const tensor = z.object({
-  name: z.string(),
-  norm: z.number(),
-  mean: z.number(),
-  std: z.number(),
-  sparsity: z.number(),
-  count: z.number(),
-  sampled: z.boolean(),
-  samples: z.number(),
-  bins: z.array(z.number()).max(12),
-  min: z.number(),
-  max: z.number(),
-  change: z.number().optional(),
-  adapter_rank: z.number().optional(),
-});
-const inspection = z.object({
-  state: z.string(),
-  stats: z
-    .object({ parameters: z.number(), sampled: z.boolean(), tensors: z.array(tensor) })
-    .optional(),
-});
-type Tensor = z.infer<typeof tensor>;
+type Tensor = Schemas['TensorStats'];
 const fmt = (v: number) => v.toLocaleString(undefined, { maximumSignificantDigits: 4 });
 function Changes({ rows }: { rows: Tensor[] }) {
   const top = rows
-    .filter((t) => t.change !== undefined)
+    .filter((t) => typeof t.change === 'number')
     .sort((a, b) => (b.change ?? 0) - (a.change ?? 0));
   const max = top[0]?.change;
   if (!max)
@@ -59,6 +38,7 @@ function Changes({ rows }: { rows: Tensor[] }) {
   return (
     <section className={panel}>
       <h2 className="font-semibold">Biggest changes</h2>
+      <p>{explain(rows)}</p>
       <p>
         These tensors moved furthest from the base. Larger changes alone do not mean better answers.
       </p>
@@ -210,7 +190,7 @@ function Table({ rows }: { rows: Tensor[] }) {
                 <td className="p-2">{fmt(t.mean)}</td>
                 <td className="p-2">{fmt(t.std)}</td>
                 <td className="p-2">{fmt(100 * t.sparsity)}%</td>
-                <td className="p-2">{t.change === undefined ? '—' : fmt(t.change)}</td>
+                <td className="p-2">{typeof t.change === 'number' ? fmt(t.change) : '—'}</td>
               </tr>
             ))}
           </tbody>
@@ -237,13 +217,11 @@ function Table({ rows }: { rows: Tensor[] }) {
 export default function Inspector({ prj, version }: { prj: string; version: Version }) {
   const check = useQuery({
     queryKey: ['weights', prj, version.id],
-    queryFn: async () =>
-      inspection.parse(
-        await mrl().GET('/api/v1/projects/{prj}/weight-lab', {
-          path: { prj },
-          query: { version: version.id },
-        }),
-      ),
+    queryFn: () =>
+      mrl().GET('/api/v1/projects/{prj}/weight-lab', {
+        path: { prj },
+        query: { version: version.id },
+      }),
     refetchInterval: (q) =>
       ['NEW', 'FAILED', 'CANCELLED', 'COMPLETED', 'REJECTED'].includes(q.state.data?.state ?? 'NEW')
         ? false
@@ -273,7 +251,7 @@ export default function Inspector({ prj, version }: { prj: string; version: Vers
       ) : (
         check.data && (
           <section className={panel}>
-            {['NEW', 'FAILED', 'CANCELLED', 'REJECTED'].includes(check.data.state) ? (
+            {['NEW', 'FAILED', 'CANCELLED', 'REJECTED'].includes(check.data.state ?? 'NEW') ? (
               <>
                 <p>Read the safetensors files once and save the statistics for this version.</p>
                 <Button

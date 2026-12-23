@@ -18,12 +18,15 @@ use axum::{
     routing::{get, post},
     Extension, Json, Router,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::sync::Arc;
 use utoipa::OpenApi;
 use uuid::Uuid;
 pub(crate) use weights::{control, inspect, ready, versions};
+use weights::{
+    TensorStats, WeightInspection, WeightStarted, WeightStats, WeightVersion, WeightVersions,
+};
 
 pub(crate) type Result<T> = std::result::Result<T, JobsError>;
 pub(crate) fn invalid(msg: impl Into<String>) -> JobsError {
@@ -129,19 +132,43 @@ struct WeightQuery {
     version: Option<String>,
 }
 
+/// The version list, or with `version` that version's inspection (`WeightInspection` fields).
+#[derive(Default, Serialize, utoipa::ToSchema)]
+struct WeightLabView {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    versions: Option<Vec<WeightVersion>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    state: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    job_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stats: Option<WeightStats>,
+}
+
 #[utoipa::path(get,path="/projects/{prj}/weight-lab",operation_id="weight_lab_view",tag="weightlab",
- params(("prj"=String,Path),WeightQuery),responses((status=200,body=Object)))]
+ params(("prj"=String,Path),WeightQuery),responses((status=200,body=WeightLabView)))]
 async fn view(
     State(state): State<AppState>,
     Extension(lab): Extension<Lab>,
     ctx: RequestContext,
     Path(prj): Path<String>,
     Query(q): Query<WeightQuery>,
-) -> Result<Json<Value>> {
+) -> Result<Json<WeightLabView>> {
     let c = Call::new(state, lab, ctx, prj, "models.read").await?;
     Ok(Json(match q.version {
-        Some(v) => inspect(&c, &v).await?,
-        None => versions(&c).await?,
+        Some(v) => {
+            let i = inspect(&c, &v).await?;
+            WeightLabView {
+                state: Some(i.state),
+                job_id: i.job_id,
+                stats: i.stats,
+                ..Default::default()
+            }
+        }
+        None => WeightLabView {
+            versions: Some(versions(&c).await?.versions),
+            ..Default::default()
+        },
     }))
 }
 
@@ -150,19 +177,20 @@ async fn view(
 struct WeightRequest {
     id: String,
     model_version_id: String,
-    #[schema(value_type=Option<Object>)]
+    /// Weight Control settings: `method`, `ratio`, `other`, `layers`. Leave out to inspect.
+    #[schema(value_type = Option<std::collections::BTreeMap<String, Value>>)]
     control: Option<Value>,
 }
 
 #[utoipa::path(post,path="/projects/{prj}/weight-lab",operation_id="weight_lab_start",tag="weightlab",
- params(("prj"=String,Path)),request_body=WeightRequest,responses((status=200,body=Object)))]
+ params(("prj"=String,Path)),request_body=WeightRequest,responses((status=200,body=WeightStarted)))]
 async fn start(
     State(state): State<AppState>,
     Extension(lab): Extension<Lab>,
     ctx: RequestContext,
     Path(prj): Path<String>,
     Json(body): Json<WeightRequest>,
-) -> Result<Json<Value>> {
+) -> Result<Json<WeightStarted>> {
     let c = Call::new(state, lab, ctx, prj, "runs.submit").await?;
     c.human()?;
     c.allow("models.read").await?;
@@ -183,7 +211,10 @@ async fn start(
 
 #[derive(OpenApi)]
 #[openapi(paths(view,start,experimenter::list,experimenter::change,tools_api::catalog,tools_api::invoke,mcp::rpc),
- components(schemas(WeightRequest,experimenter::ExperimentCommand,tools_api::ExperimentCall)),
+ components(schemas(WeightRequest,experimenter::ExperimentCommand,tools_api::ExperimentCall,WeightLabView,WeightVersion,
+   WeightVersions,WeightInspection,WeightStats,TensorStats,WeightStarted,experimenter::ExperimentSessions,experimenter::ExperimentSession,
+   experimenter::JournalEntry,experimenter::Plan,tools_api::ToolCatalog,tools_api::ToolSpec,
+   mcp::McpResponse,mcp::McpError)),
  tags((name="weightlab",description="Weight inspection, controls and experiment sessions.")))]
 struct Doc;
 impl ServerModule for Lab {
@@ -220,7 +251,21 @@ impl ServerModule for Lab {
     }
     fn background_tasks_with_state(&self, state: &AppState) -> Vec<Task> {
         let (lab, guard, state) = (self.clone(), self.clone(), state.clone());
+        let (auto, auto_state) = (self.clone(), state.clone());
         vec![
+            Task::new(
+                "experiment_runner",
+                crate::config::Role::Background,
+                move |cancel| async move {
+                    let mut interval = tokio::time::interval(std::time::Duration::from_secs(10));
+                    loop {
+                        tokio::select! {_=cancel.cancelled()=>return Ok(()),_=interval.tick()=>{}}
+                        if let Err(e) = experimenter::run_automatic(&auto, &auto_state).await {
+                            tracing::warn!("Automatic experiments: {e}");
+                        }
+                    }
+                },
+            ),
             Task::new(
                 "weightlab",
                 crate::config::Role::Background,

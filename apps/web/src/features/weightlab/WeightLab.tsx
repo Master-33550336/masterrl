@@ -1,22 +1,14 @@
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { PageHeader, Button } from '@mrl/ui';
-import { mrl } from '../../app/session';
+import { mrl, type Schemas } from '../../app/session';
 import { Project, Failure, useRegistryId, linkClass } from '../models/registry-ui';
 import { control } from '../providers/shared';
 import Inspector from './Inspector';
 import Controls from './Controls';
 import Experimenter from '../experimenter/Experimenter';
 
-export type Version = {
-  id: string;
-  name: string;
-  seq: number;
-  kind: string | null;
-  base: string | null;
-  stage: string;
-  state: string;
-};
+export type Version = Schemas['WeightVersion'];
 export const label = (v: Version) => v.name + ' · v' + String(v.seq);
 
 function Workspace({ prj, initial }: { prj: string; initial: string }) {
@@ -24,10 +16,7 @@ function Workspace({ prj, initial }: { prj: string; initial: string }) {
   const [selected, setSelected] = useState(initial);
   const versions = useQuery({
     queryKey: ['weight-lab', prj],
-    queryFn: async () =>
-      (await mrl().GET('/api/v1/projects/{prj}/weight-lab', { path: { prj } })) as unknown as {
-        versions: Version[];
-      },
+    queryFn: () => mrl().GET('/api/v1/projects/{prj}/weight-lab', { path: { prj } }),
     refetchInterval: 5000,
   });
   const list = versions.data?.versions ?? [];

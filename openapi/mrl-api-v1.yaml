@@ -4274,7 +4274,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
+                $ref: '#/components/schemas/ExperimentSessions'
     post:
       tags:
       - weightlab
@@ -4293,10 +4293,14 @@ paths:
         required: true
       responses:
         '200':
+          description: 'The action''s result: the session id, a tool result or the report'
           content:
             application/json:
               schema:
                 type: object
+                additionalProperties: {}
+                propertyNames:
+                  type: string
   /api/v1/projects/{prj}/experiments:
     get:
       tags:
@@ -4501,13 +4505,16 @@ paths:
           application/json:
             schema:
               type: object
+              additionalProperties: {}
+              propertyNames:
+                type: string
         required: true
       responses:
         '200':
           content:
             application/json:
               schema:
-                type: object
+                $ref: '#/components/schemas/McpResponse'
         '202':
           description: Notification received.
   /api/v1/projects/{prj}/models:
@@ -5261,7 +5268,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
+                $ref: '#/components/schemas/ToolCatalog'
     post:
       tags:
       - weightlab
@@ -5280,10 +5287,14 @@ paths:
         required: true
       responses:
         '200':
+          description: The tool's result, shaped by its output_schema in the catalog
           content:
             application/json:
               schema:
                 type: object
+                additionalProperties: {}
+                propertyNames:
+                  type: string
   /api/v1/projects/{prj}/weight-lab:
     get:
       tags:
@@ -5305,7 +5316,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
+                $ref: '#/components/schemas/WeightLabView'
     post:
       tags:
       - weightlab
@@ -5327,7 +5338,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
+                $ref: '#/components/schemas/WeightStarted'
   /api/v1/promotions/{prm}:
     get:
       tags:
@@ -7282,6 +7293,24 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SyncStatus'
+  /api/v1/team/check:
+    post:
+      tags:
+      - team
+      operationId: team_check
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TeamCheckRequest'
+        required: true
+      responses:
+        '200':
+          description: Connection test result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TeamCheck'
   /api/v1/team/desktop:
     post:
       tags:
@@ -11302,6 +11331,9 @@ components:
       properties:
         arguments:
           type: object
+          additionalProperties: {}
+          propertyNames:
+            type: string
         id:
           type: string
         name:
@@ -11322,12 +11354,18 @@ components:
           - string
           - 'null'
         plan:
-          type:
-          - object
-          - 'null'
+          oneOf:
+          - $ref: '#/components/schemas/ExperimentPlan'
+          - type: 'null'
         session:
           type: string
       additionalProperties: false
+    ExperimentMode:
+      type: string
+      enum:
+      - auto_review
+      - full_permission
+      - ask_every_time
     ExperimentPatch:
       type: object
       description: '`PATCH /experiments/{exp}` body; absent fields stay as they are.'
@@ -11350,6 +11388,128 @@ components:
             type: string
           description: New labels (replace the old ones).
       additionalProperties: false
+    ExperimentPlan:
+      type: object
+      description: A session's goal, search space and hard limits (Doc 27 §4.2–4.3). Fixed once opened.
+      required:
+      - goal
+      - variables
+      - success
+      - guards
+      - max_runs
+      - max_gpu_hours
+      - wall_seconds
+      - machines
+      - providers
+      - max_spend
+      properties:
+        auto:
+          type: boolean
+          description: 'Doc 27 §4.2: the AI runs the plan on its own (see `runner`).'
+        benchmark:
+          type:
+          - string
+          - 'null'
+        datasets:
+          type: array
+          items:
+            type: string
+        goal:
+          type: string
+        guards:
+          type: array
+          items:
+            type: string
+        machines:
+          type: array
+          items:
+            type: string
+        max_gpu_hours:
+          type: number
+          format: double
+        max_runs:
+          type: integer
+          format: int32
+        max_spend:
+          type: number
+          format: double
+        mode:
+          $ref: '#/components/schemas/ExperimentMode'
+        providers:
+          type: array
+          items:
+            type: string
+        rewards:
+          type: array
+          items:
+            type: string
+          description: Reward versions RL trials may use, like `datasets`.
+        success:
+          type: string
+        template:
+          type:
+          - object
+          - 'null'
+          description: A Weight Control (`model_version_id`, `control`) or a run submission (`config`).
+          additionalProperties: {}
+          propertyNames:
+            type: string
+        variables:
+          type: object
+          description: Each searched setting's `[min, max]`.
+          additionalProperties:
+            type: array
+            items:
+              type: number
+              format: double
+          propertyNames:
+            type: string
+        wall_seconds:
+          type: integer
+          format: int32
+      additionalProperties: false
+    ExperimentSession:
+      type: object
+      required:
+      - id
+      - plan
+      - runs
+      - gpu_seconds
+      - spend
+      - deadline
+      - stopped
+      - journal
+      properties:
+        deadline:
+          type: string
+        gpu_seconds:
+          type: integer
+          format: int64
+        id:
+          type: string
+        journal:
+          type: array
+          items:
+            $ref: '#/components/schemas/JournalEntry'
+        plan:
+          $ref: '#/components/schemas/ExperimentPlan'
+        runs:
+          type: integer
+          format: int32
+        spend:
+          type: number
+          format: double
+        stopped:
+          type: boolean
+    ExperimentSessions:
+      type: object
+      required:
+      - sessions
+      properties:
+        sessions:
+          type: array
+          items:
+            $ref: '#/components/schemas/ExperimentSession'
     ExportModel:
       type: object
       description: '`POST /model-versions/{mv}:export` body.'
@@ -12776,6 +12936,52 @@ components:
           format: int32
           description: New priority, −1000 to 1000. Higher runs first.
       additionalProperties: false
+    JournalEntry:
+      type: object
+      description: 'One journal step: a tool request, its approval state and its outcome.'
+      required:
+      - id
+      - tool
+      - arguments
+      - reason
+      - state
+      - at
+      - requested_by
+      properties:
+        approved_at:
+          type:
+          - string
+          - 'null'
+        arguments:
+          type: object
+          additionalProperties: {}
+          propertyNames:
+            type: string
+        at:
+          type: string
+        decided_by:
+          type:
+          - string
+          - 'null'
+        id:
+          type: string
+        reason:
+          type: string
+        requested_by:
+          type: string
+        result:
+          type:
+          - object
+          - 'null'
+          description: The tool's result, or `{error, status, message}` when it failed.
+          additionalProperties: {}
+          propertyNames:
+            type: string
+        state:
+          type: string
+          description: '`pending`, `declined`, `reserved`, `done` or `failed`.'
+        tool:
+          type: string
     Lifecycle:
       type: string
       description: Node lifecycle (Doc 04 PBC-04-5).
@@ -13833,6 +14039,42 @@ components:
           description: SSH port.
           minimum: 0
       additionalProperties: false
+    McpError:
+      type: object
+      description: A JSON-RPC 2.0 error.
+      required:
+      - code
+      - message
+      properties:
+        code:
+          type: integer
+          format: int32
+        message:
+          type: string
+    McpResponse:
+      type: object
+      description: 'A JSON-RPC 2.0 response: `result` or `error`.'
+      required:
+      - jsonrpc
+      - id
+      properties:
+        error:
+          oneOf:
+          - $ref: '#/components/schemas/McpError'
+          - type: 'null'
+        id:
+          type: string
+          description: The request's id, a string or a number.
+        jsonrpc:
+          type: string
+          description: '`2.0`.'
+        result:
+          type:
+          - object
+          - 'null'
+          additionalProperties: {}
+          propertyNames:
+            type: string
     Me:
       type: object
       description: The caller.
@@ -19825,11 +20067,28 @@ components:
             type: string
             enum:
             - invite
+          email:
+            type:
+            - string
+            - 'null'
+            description: Only the person signed in with this email can use the invite.
           hours:
             type: integer
             format: int32
             minimum: 0
           role:
+            type: string
+      - type: object
+        description: Withdraw an unused invite.
+        required:
+        - invite
+        - action
+        properties:
+          action:
+            type: string
+            enum:
+            - withdraw
+          invite:
             type: string
       - type: object
         required:
@@ -19877,6 +20136,36 @@ components:
             format: int64
           transport:
             type: string
+    TeamCheck:
+      type: object
+      description: 'Doc 23 §5: a connection test with a plain-language fix. Sends no sign-in.'
+      required:
+      - ok
+      - step
+      - message
+      properties:
+        message:
+          type: string
+          description: What happened and what to do.
+        ok:
+          type: boolean
+          description: The address answered as a ready MasterRL server.
+        step:
+          type: string
+          description: address, reach, certificate, server or ready.
+    TeamCheckRequest:
+      type: object
+      required:
+      - address
+      properties:
+        address:
+          type: string
+        transport:
+          type:
+          - string
+          - 'null'
+          description: 'lan, ssh, tailscale or cloudflare_tunnel: picks the fix to suggest.'
+      additionalProperties: false
     TeamConnect:
       type: object
       required:
@@ -19901,6 +20190,9 @@ components:
           type:
           - string
           - 'null'
+        trust:
+          type: boolean
+          description: 'The owner confirmed this address in the app: trust it from now on.'
       additionalProperties: false
     TeamExperiment:
       type: object
@@ -19968,7 +20260,31 @@ components:
           type: string
         transport:
           type: string
+        trust:
+          type: boolean
+          description: The owner confirmed this address in the app.
       additionalProperties: false
+    TeamInvite:
+      type: object
+      description: An invite nobody has used yet. Only owners see these.
+      required:
+      - id
+      - expires
+      properties:
+        email:
+          type:
+          - string
+          - 'null'
+        expires:
+          type: integer
+          format: int64
+          description: Unix seconds.
+        id:
+          type: string
+        role:
+          type:
+          - string
+          - 'null'
     TeamJoin:
       type: object
       required:
@@ -20074,6 +20390,10 @@ components:
       - queue
       - usage
       properties:
+        invites:
+          type: array
+          items:
+            $ref: '#/components/schemas/TeamInvite'
         machines:
           type: array
           items:
@@ -20245,6 +20565,75 @@ components:
           type: string
         reason:
           type: string
+    TensorStats:
+      type: object
+      description: One tensor's statistics (sampled for large tensors).
+      required:
+      - name
+      - count
+      - samples
+      - sampled
+      - norm
+      - mean
+      - std
+      - sparsity
+      - bins
+      - min
+      - max
+      properties:
+        adapter_rank:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          minimum: 0
+        bins:
+          type: array
+          items:
+            type: integer
+            format: int64
+            minimum: 0
+          description: 12 histogram counts, low to high.
+        change:
+          type:
+          - number
+          - 'null'
+          format: double
+          description: Distance from the base version, when there is one.
+        count:
+          type: number
+          format: double
+        max:
+          type: number
+          format: double
+        mean:
+          type: number
+          format: double
+        min:
+          type: number
+          format: double
+        name:
+          type: string
+        norm:
+          type: number
+          format: double
+        sampled:
+          type: boolean
+        samples:
+          type: number
+          format: double
+        shape:
+          type: array
+          items:
+            type: integer
+            format: int64
+            minimum: 0
+        sparsity:
+          type: number
+          format: double
+        std:
+          type: number
+          format: double
     TimelineEntry:
       type: object
       description: 'One timeline entry: an outbox event of the run''s job or one of its attempts.'
@@ -20340,6 +20729,47 @@ components:
           items:
             type: string
           description: Scopes.
+    ToolCatalog:
+      type: object
+      required:
+      - schema_version
+      - tools
+      properties:
+        schema_version:
+          type: string
+          description: '`tool-api/v1`.'
+        tools:
+          type: array
+          items:
+            $ref: '#/components/schemas/ToolSpec'
+    ToolSpec:
+      type: object
+      description: One tool of the P09 `tool-api/v1` catalog.
+      required:
+      - name
+      - description
+      - risk
+      - input_schema
+      properties:
+        description:
+          type: string
+        input_schema:
+          type: object
+          additionalProperties: {}
+          propertyNames:
+            type: string
+        name:
+          type: string
+        output_schema:
+          type:
+          - object
+          - 'null'
+          additionalProperties: {}
+          propertyNames:
+            type: string
+        risk:
+          type: string
+          description: '`read_only`, `plan`, `compute` or `important`.'
     TransferCheck:
       type: object
       description: A verified upload and download, including the multipart path.
@@ -20555,6 +20985,46 @@ components:
       - tight
       - does_not_fit
       - unknown
+    WeightInspection:
+      type: object
+      description: The cached inspection of one version.
+      required:
+      - state
+      properties:
+        job_id:
+          type:
+          - string
+          - 'null'
+          description: '`job_…`.'
+        state:
+          type: string
+          description: '`NEW` when never inspected, else the inspection job''s state.'
+        stats:
+          oneOf:
+          - $ref: '#/components/schemas/WeightStats'
+          - type: 'null'
+    WeightLabView:
+      type: object
+      description: The version list, or with `version` that version's inspection (`WeightInspection` fields).
+      properties:
+        job_id:
+          type:
+          - string
+          - 'null'
+        state:
+          type:
+          - string
+          - 'null'
+        stats:
+          oneOf:
+          - $ref: '#/components/schemas/WeightStats'
+          - type: 'null'
+        versions:
+          type:
+          - array
+          - 'null'
+          items:
+            $ref: '#/components/schemas/WeightVersion'
     WeightRequest:
       type: object
       required:
@@ -20565,11 +21035,95 @@ components:
           type:
           - object
           - 'null'
+          description: 'Weight Control settings: `method`, `ratio`, `other`, `layers`. Leave out to inspect.'
+          additionalProperties: {}
+          propertyNames:
+            type: string
         id:
           type: string
         model_version_id:
           type: string
       additionalProperties: false
+    WeightStarted:
+      type: object
+      description: The job or new version a Weight Lab request started.
+      properties:
+        job_id:
+          type:
+          - string
+          - 'null'
+          description: The inspection job, `job_…`.
+        model_version_id:
+          type:
+          - string
+          - 'null'
+          description: The new `EXPERIMENTAL` version, `mv_…`.
+    WeightStats:
+      type: object
+      required:
+      - parameters
+      - sampled
+      - tensors
+      properties:
+        parameters:
+          type: integer
+          format: int64
+          minimum: 0
+        sampled:
+          type: boolean
+        tensors:
+          type: array
+          items:
+            $ref: '#/components/schemas/TensorStats'
+    WeightVersion:
+      type: object
+      description: A model version as Weight Lab lists it.
+      required:
+      - id
+      - name
+      - seq
+      - state
+      - stage
+      properties:
+        base:
+          type:
+          - string
+          - 'null'
+          description: The version it was made from, `mv_…`.
+        control:
+          type:
+          - object
+          - 'null'
+          description: The Weight Control settings that made it, if any.
+          additionalProperties: {}
+          propertyNames:
+            type: string
+        id:
+          type: string
+          description: '`mv_…`.'
+        kind:
+          type:
+          - string
+          - 'null'
+          description: '`full_weights` or `adapter`.'
+        name:
+          type: string
+        seq:
+          type: integer
+          format: int32
+        stage:
+          type: string
+        state:
+          type: string
+    WeightVersions:
+      type: object
+      required:
+      - versions
+      properties:
+        versions:
+          type: array
+          items:
+            $ref: '#/components/schemas/WeightVersion'
     Workspace:
       type: object
       description: A workspace.

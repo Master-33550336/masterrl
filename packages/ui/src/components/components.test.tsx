@@ -55,7 +55,7 @@ describe('StateChip', () => {
       'CORRUPT',
       'TOMBSTONED',
     ]);
-    expect(Object.keys(stateMachines)).toHaveLength(12);
+    expect(Object.keys(stateMachines)).toHaveLength(13);
   });
 });
 

@@ -12,11 +12,33 @@ use axum::{
     response::{IntoResponse, Response},
     Extension, Json,
 };
+use serde::Serialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
+/// A JSON-RPC 2.0 error.
+#[derive(Serialize, utoipa::ToSchema)]
+pub(crate) struct McpError {
+    code: i32,
+    message: String,
+}
+/// A JSON-RPC 2.0 response: `result` or `error`.
+#[derive(Serialize, utoipa::ToSchema)]
+pub(crate) struct McpResponse {
+    /// `2.0`.
+    jsonrpc: &'static str,
+    /// The request's id, a string or a number.
+    #[schema(value_type = String)]
+    id: Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<BTreeMap<String, Value>>)]
+    result: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<McpError>,
+}
+
 #[utoipa::path(post,path="/projects/{prj}/mcp/{session}",operation_id="weight_lab_mcp",tag="weightlab",
- params(("prj"=String,Path),("session"=String,Path)),request_body=Object,responses((status=200,body=Object),(status=202,description="Notification received.")))]
+ params(("prj"=String,Path),("session"=String,Path)),request_body=BTreeMap<String, Value>,responses((status=200,body=McpResponse),(status=202,description="Notification received.")))]
 pub(crate) async fn rpc(
     State(state): State<AppState>,
     Extension(lab): Extension<Lab>,
@@ -30,8 +52,16 @@ pub(crate) async fn rpc(
     }
     let id = &raw["id"];
     let error = |code: i32, message: &str| {
-        Json(json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}}))
-            .into_response()
+        Json(McpResponse {
+            jsonrpc: "2.0",
+            id: id.clone(),
+            result: None,
+            error: Some(McpError {
+                code,
+                message: message.into(),
+            }),
+        })
+        .into_response()
     };
     if raw["jsonrpc"] != "2.0" || !raw["method"].is_string() {
         return Ok(error(-32600, "Invalid JSON-RPC request."));
@@ -85,5 +115,11 @@ pub(crate) async fn rpc(
         }
         _ => return Ok(error(-32601, "Unknown method.")),
     };
-    Ok(Json(json!({"jsonrpc":"2.0","id":id,"result":result})).into_response())
+    Ok(Json(McpResponse {
+        jsonrpc: "2.0",
+        id: id.clone(),
+        result: Some(result),
+        error: None,
+    })
+    .into_response())
 }

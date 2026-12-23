@@ -9,6 +9,7 @@ use crate::modules::{
     },
 };
 use mrl_domain::ids::{JobId, ModelVersionId};
+use serde::Serialize;
 
 fn mv(id: Uuid) -> String {
     ModelVersionId::from_uuid(id).to_string()
@@ -21,7 +22,80 @@ pub(crate) async fn ready(c: &Call, id: &str) -> Result<VersionRow> {
         .ok_or_else(|| JobsError::not_found("ready model version"))
 }
 
-pub(crate) async fn versions(c: &Call) -> Result<Value> {
+/// A model version as Weight Lab lists it.
+#[derive(Serialize, Deserialize, utoipa::ToSchema)]
+pub(crate) struct WeightVersion {
+    /// `mv_…`.
+    id: String,
+    name: String,
+    seq: i32,
+    state: String,
+    /// The version it was made from, `mv_…`.
+    base: Option<String>,
+    /// `full_weights` or `adapter`.
+    kind: Option<String>,
+    stage: String,
+    /// The Weight Control settings that made it, if any.
+    #[schema(value_type = Option<BTreeMap<String, Value>>)]
+    control: Value,
+}
+#[derive(Serialize, Deserialize, utoipa::ToSchema)]
+pub(crate) struct WeightVersions {
+    pub versions: Vec<WeightVersion>,
+}
+
+/// One tensor's statistics (sampled for large tensors).
+#[derive(Serialize, Deserialize, utoipa::ToSchema)]
+pub(crate) struct TensorStats {
+    name: String,
+    #[serde(default)]
+    shape: Vec<u64>,
+    count: f64,
+    samples: f64,
+    sampled: bool,
+    norm: f64,
+    mean: f64,
+    std: f64,
+    sparsity: f64,
+    /// 12 histogram counts, low to high.
+    bins: Vec<u64>,
+    min: f64,
+    max: f64,
+    /// Distance from the base version, when there is one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    change: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    adapter_rank: Option<u64>,
+}
+#[derive(Serialize, Deserialize, utoipa::ToSchema)]
+pub(crate) struct WeightStats {
+    parameters: u64,
+    sampled: bool,
+    tensors: Vec<TensorStats>,
+}
+/// The cached inspection of one version.
+#[derive(Serialize, Deserialize, utoipa::ToSchema)]
+pub(crate) struct WeightInspection {
+    /// `NEW` when never inspected, else the inspection job's state.
+    pub state: String,
+    /// `job_…`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub job_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stats: Option<WeightStats>,
+}
+/// The job or new version a Weight Lab request started.
+#[derive(Default, Serialize, Deserialize, utoipa::ToSchema)]
+pub(crate) struct WeightStarted {
+    /// The inspection job, `job_…`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub job_id: Option<String>,
+    /// The new `EXPERIMENTAL` version, `mv_…`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model_version_id: Option<String>,
+}
+
+pub(crate) async fn versions(c: &Call) -> Result<WeightVersions> {
     type VersionSummary = (
         Uuid,
         String,
@@ -38,10 +112,22 @@ pub(crate) async fn versions(c: &Call) -> Result<Value> {
          WHERE v.org_id=$1 AND v.project_id=$2 AND m.org_id=$1 AND m.project_id=$2
          ORDER BY v.created_at DESC LIMIT 500")
         .bind(c.org).bind(c.project).fetch_all(c.db().pool()).await?;
-    let rows:Vec<_>=rows.into_iter().map(|(id,name,seq,state,base,stage,kind,control)|json!({
-        "id":mv(id),"name":name,"seq":seq,"state":state,"base":base.map(mv),"kind":kind,"stage":stage,"control":control
-    })).collect();
-    Ok(json!({"versions":rows}))
+    let versions = rows
+        .into_iter()
+        .map(
+            |(id, name, seq, state, base, stage, kind, control)| WeightVersion {
+                id: mv(id),
+                name,
+                seq,
+                state,
+                base: base.map(mv),
+                kind,
+                stage,
+                control,
+            },
+        )
+        .collect();
+    Ok(WeightVersions { versions })
 }
 
 async fn files(c: &Call, v: &VersionRow, label: &str) -> Result<Vec<InputFile>> {
@@ -70,7 +156,7 @@ async fn cached(c: &Call, version: Uuid) -> Result<Option<(Uuid, String)>> {
     .await?)
 }
 
-pub(crate) async fn queue_stats(c: &Call, id: &str) -> Result<Value> {
+pub(crate) async fn queue_stats(c: &Call, id: &str) -> Result<WeightStarted> {
     let v = ready(c, id).await?;
     let mut inputs = files(c, &v, "model").await?;
     if let Some(base) = v
@@ -123,7 +209,10 @@ pub(crate) async fn queue_stats(c: &Call, id: &str) -> Result<Value> {
         job.id
     };
     tx.commit().await?;
-    Ok(json!({"job_id":JobId::from_uuid(job)}))
+    Ok(WeightStarted {
+        job_id: Some(JobId::from_uuid(job).to_string()),
+        ..Default::default()
+    })
 }
 
 async fn stats(c: &Call, job: Uuid) -> Result<Value> {
@@ -135,20 +224,29 @@ async fn stats(c: &Call, job: Uuid) -> Result<Value> {
 fn unreadable() -> JobsError {
     invalid("The statistics file is missing or damaged. Inspect a ready safetensors version.")
 }
-pub(crate) async fn inspect(c: &Call, id: &str) -> Result<Value> {
+pub(crate) async fn inspect(c: &Call, id: &str) -> Result<WeightInspection> {
     let v = ready(c, id).await?;
     let Some((job, state)) = cached(c, v.id).await? else {
-        return Ok(json!({"state":"NEW"}));
+        return Ok(WeightInspection {
+            state: "NEW".into(),
+            job_id: None,
+            stats: None,
+        });
     };
-    let mut result = json!({"job_id":JobId::from_uuid(job),"state":state});
-    if state == "COMPLETED" {
+    let stats = if state == "COMPLETED" {
         let doc = stats(c, job).await?;
         if !valid_stats(&doc) {
             return Err(unreadable());
         }
-        result["stats"] = doc;
-    }
-    Ok(result)
+        Some(serde_json::from_value(doc).map_err(|_| unreadable())?)
+    } else {
+        None
+    };
+    Ok(WeightInspection {
+        state,
+        job_id: Some(JobId::from_uuid(job).to_string()),
+        stats,
+    })
 }
 
 #[derive(Deserialize)]
@@ -189,7 +287,7 @@ pub(crate) async fn control(
     version: &str,
     params: Value,
     node: Option<Uuid>,
-) -> Result<Value> {
+) -> Result<WeightStarted> {
     c.allow("models.import").await?;
     let op: Control = decode(params.clone())?;
     let method = op.method.as_str();
@@ -243,7 +341,10 @@ pub(crate) async fn control(
         if !same {
             return Err(invalid("Use a new request id for different controls."));
         }
-        return Ok(json!({"model_version_id":mv(output)}));
+        return Ok(WeightStarted {
+            model_version_id: Some(mv(output)),
+            ..Default::default()
+        });
     }
     let model: store::ModelRow = sqlx::query_as(
         "SELECT * FROM models WHERE id=$1 AND org_id=$2 AND project_id=$3 FOR UPDATE",
@@ -292,7 +393,10 @@ pub(crate) async fn control(
         .await?;
     c.audit(&mut tx, "weightlab.control", output.id).await?;
     tx.commit().await?;
-    Ok(json!({"model_version_id":mv(output.id)}))
+    Ok(WeightStarted {
+        model_version_id: Some(mv(output.id)),
+        ..Default::default()
+    })
 }
 
 // The built-in verifier commits the output artifact before COMPLETED. Restarting
@@ -425,6 +529,7 @@ fn valid_stats(doc: &Value) -> bool {
 fn inspection_rejects_malformed_optional_fields() {
     let doc = json!({"parameters":1,"sampled":false,"tensors":[{"name":"weight","bins":vec![0;12],"sampled":false,"mean":1,"std":0,"norm":1,"sparsity":0,"samples":1,"count":1,"min":1,"max":1,"change":0.1,"adapter_rank":1}]});
     assert!(valid_stats(&doc));
+    assert!(serde_json::from_value::<WeightStats>(doc.clone()).is_ok());
     for field in ["change", "adapter_rank"] {
         let mut bad = doc.clone();
         bad["tensors"][0][field] = json!("bad");
