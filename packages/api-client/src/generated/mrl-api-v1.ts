@@ -1182,22 +1182,6 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  '/api/v1/gguf/{mv}/exports': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    post: operations['gguf_export_model'];
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
   '/api/v1/guided/plan': {
     parameters: {
       query?: never;
@@ -3954,7 +3938,7 @@ export interface components {
       higher_is_better?: boolean | null;
       /**
        * @description 1–8 metrics: built-ins, `script` (the scoring script) or `reward`
-       *     (`params.reward_version_id`). `judge` is refused until model providers exist.
+       *     (`params.reward_version_id`). `judge` is refused: AI-judge evals are not in 1.0.
        */
       metrics: components['schemas']['EvalMetricSpec'][];
       /** @description The metric that decides comparisons (the first one when absent). */
@@ -5575,7 +5559,11 @@ export interface components {
     };
     /** @description `POST /model-versions/{mv}:export` body. */
     ExportModel: {
-      /** @description `hf-safetensors` (the default; others answer MRL-MODEL-261 in this release). */
+      /**
+       * @description `hf-safetensors` (the default), or `gguf-f16`, `gguf-q8_0`, `gguf-q4_0` for an
+       *     inference-only GGUF artifact (a READY full Llama version, target left out). Others
+       *     answer MRL-MODEL-261.
+       */
       format?: string | null;
       /** @description Where it goes. */
       target?: components['schemas']['ExportTarget'];
@@ -6142,11 +6130,6 @@ export interface components {
       /** @description JSON Pointer to the field, like `/config/peft/r`. */
       path: string;
     };
-    GgufExport: {
-      format: components['schemas']['GgufFormat'];
-    };
-    /** @enum {string} */
-    GgufFormat: 'f16' | 'q8_0' | 'q4_0';
     /** @description A GPU and its latest reading. */
     GpuView: {
       /** @description Architecture, like `sm_80`. */
@@ -8590,6 +8573,7 @@ export interface components {
       /** Format: int32 */
       max_tokens?: number | null;
       messages: components['schemas']['PlaygroundMessage'][];
+      /** @description `dep_…`. */
       session_id: string;
       /** Format: double */
       temperature?: number | null;
@@ -8620,6 +8604,7 @@ export interface components {
     };
     PlaygroundSession: {
       engine: string;
+      /** @description `dep_…`. */
       id: string;
       /** Format: int32 */
       idle_minutes: number;
@@ -8639,6 +8624,7 @@ export interface components {
     };
     PlaygroundStart: {
       engine: string;
+      /** @description A fresh `dep_…` id chosen by the client (makes the start retry-safe). */
       id: string;
       /** Format: int32 */
       idle_minutes?: number | null;
@@ -8646,6 +8632,7 @@ export interface components {
       subject: string;
     };
     PlaygroundStarted: {
+      /** @description `dep_…`. */
       id: string;
     };
     PlaygroundToken: {
@@ -13602,42 +13589,6 @@ export interface operations {
         };
       };
       /** @description The task is closed (MRL-STATE-392). */
-      409: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['Problem'];
-        };
-      };
-    };
-  };
-  gguf_export_model: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        /** @description Full model version. */
-        mv: string;
-      };
-      cookie?: never;
-    };
-    requestBody: {
-      content: {
-        'application/json': components['schemas']['GgufExport'];
-      };
-    };
-    responses: {
-      /** @description Inference-only export job. */
-      202: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['Job'];
-        };
-      };
-      /** @description The source cannot be converted. */
       409: {
         headers: {
           [name: string]: unknown;

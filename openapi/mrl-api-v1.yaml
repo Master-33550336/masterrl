@@ -2368,37 +2368,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Problem'
-  /api/v1/gguf/{mv}/exports:
-    post:
-      tags:
-      - models
-      operationId: gguf_export_model
-      parameters:
-      - name: mv
-        in: path
-        description: Full model version.
-        required: true
-        schema:
-          type: string
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/GgufExport'
-        required: true
-      responses:
-        '202':
-          description: Inference-only export job.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Job'
-        '409':
-          description: The source cannot be converted.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Problem'
   /api/v1/guided/plan:
     post:
       tags:
@@ -8358,7 +8327,7 @@ components:
             $ref: '#/components/schemas/EvalMetricSpec'
           description: |-
             1–8 metrics: built-ins, `script` (the scoring script) or `reward`
-            (`params.reward_version_id`). `judge` is refused until model providers exist.
+            (`params.reward_version_id`). `judge` is refused: AI-judge evals are not in 1.0.
         primary_metric:
           type:
           - string
@@ -11358,7 +11327,10 @@ components:
           type:
           - string
           - 'null'
-          description: '`hf-safetensors` (the default; others answer MRL-MODEL-261 in this release).'
+          description: |-
+            `hf-safetensors` (the default), or `gguf-f16`, `gguf-q8_0`, `gguf-q4_0` for an
+            inference-only GGUF artifact (a READY full Llama version, target left out). Others
+            answer MRL-MODEL-261.
         target:
           $ref: '#/components/schemas/ExportTarget'
           description: Where it goes.
@@ -12255,20 +12227,6 @@ components:
         path:
           type: string
           description: JSON Pointer to the field, like `/config/peft/r`.
-    GgufExport:
-      type: object
-      required:
-      - format
-      properties:
-        format:
-          $ref: '#/components/schemas/GgufFormat'
-      additionalProperties: false
-    GgufFormat:
-      type: string
-      enum:
-      - f16
-      - q8_0
-      - q4_0
     GpuView:
       type: object
       description: A GPU and its latest reading.
@@ -16613,6 +16571,7 @@ components:
             $ref: '#/components/schemas/PlaygroundMessage'
         session_id:
           type: string
+          description: '`dep_…`.'
         temperature:
           type:
           - number
@@ -16704,6 +16663,7 @@ components:
           type: string
         id:
           type: string
+          description: '`dep_…`.'
         idle_minutes:
           type: integer
           format: int32
@@ -16750,6 +16710,7 @@ components:
           type: string
         id:
           type: string
+          description: A fresh `dep_…` id chosen by the client (makes the start retry-safe).
         idle_minutes:
           type:
           - integer
@@ -16767,6 +16728,7 @@ components:
       properties:
         id:
           type: string
+          description: '`dep_…`.'
     PlaygroundToken:
       type: object
       required:
