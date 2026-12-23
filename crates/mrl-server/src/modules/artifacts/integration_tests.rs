@@ -2383,10 +2383,18 @@ async fn canary_secret_never_leaks(kind: Kind) {
     let mut tx = e.db.db().begin().await.unwrap();
     let err = e
         .resolver
-        .grant(&e.seams, &e.ctx_a(), &mut tx, "org-a", other, run, "file")
+        .grant(&e.seams, &e.ctx_a(), &mut tx, "org-a", other, run, "env")
         .await
         .unwrap_err();
     assert_eq!(err.code(), "MRL-PERM-190");
+    // Runs get secrets as environment variables only: a `file` grant is refused when it is
+    // made, on every grant path, instead of failing the run at launch (arch-fix F-3).
+    let err = e
+        .resolver
+        .grant(&e.seams, &e.ctx_a(), &mut tx, "org-a", id, run, "file")
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), "MRL-VAL-004");
     drop(tx);
     // A team server's environment holds its own credentials (like AWS_SECRET_ACCESS_KEY):
     // tenants can't point a secret at it, and an `env` row is never resolved there.

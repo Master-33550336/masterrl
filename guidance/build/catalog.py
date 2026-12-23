@@ -1797,6 +1797,20 @@ CATALOG: dict[str, Any] = {'schema_version': 1,
                                       'then run the job again.',
                                       'Check that the app runs as an Apple Silicon program, not '
                                       'under Rosetta.']}},
+            {'code': 'MRL-ENV-940',
+             'title': 'Training ran out of memory and resumes with safer settings.',
+             'why': 'The training step needed more memory than the machine had free. The app '
+                    'resumes from the last saved checkpoint with settings that use less memory, up '
+                    'to two times.',
+             'what_to_do': {'steps': ["You don't need to do anything. The alert lists the settings "
+                                      'that changed.']}},
+            {'code': 'MRL-ENV-941',
+             'title': 'Training ran out of memory and needs your choice.',
+             'why': 'Training ran out of memory again after the automatic tries, or automatic '
+                    'setting changes are off for this run.',
+             'what_to_do': {'steps': ['Resume from the last saved checkpoint with smaller batches.',
+                                      'Or choose a smaller model, QLoRA, or a machine with more '
+                                      'memory.']}},
             {'code': 'MRL-IDEM-001',
              'title': 'This request is already running.',
              'why': 'A request with the same request key started earlier and has not finished.',

@@ -19,12 +19,16 @@ use std::time::Duration;
 use uuid::Uuid;
 
 pub(crate) async fn running(db: &TestDb) -> p22_telemetry::Seeded {
-    let s = p22_telemetry::seed_run(
+    running_with(
         db,
-        Uuid::nil(),
         json!({"engine": {"per_device_train_batch_size": 4, "learning_rate": 0.001}}),
     )
-    .await;
+    .await
+}
+
+/// [`running`] with run config `config`.
+pub(crate) async fn running_with(db: &TestDb, config: serde_json::Value) -> p22_telemetry::Seeded {
+    let s = p22_telemetry::seed_run(db, Uuid::nil(), config).await;
     let pool = Uuid::now_v7();
     db.seed(&format!(
         "INSERT INTO compute_pools (id, name) VALUES ('{pool}', 'guard test');
@@ -337,7 +341,7 @@ async fn divergence_in_batched_history(action: &str, finished: bool) {
                 .fetch_one(db.pool())
                 .await
                 .unwrap();
-        assert_eq!(details["action"], "review_resume");
+        assert_eq!(details["action"], "review_resume", "{details}");
         assert_eq!(
             details["resume_checkpoint_id"],
             mrl_domain::ids::CheckpointId::from_uuid(earlier).to_string()
@@ -691,4 +695,174 @@ async fn p37_resume_replays_only_identical_safety_settings_and_keeps_history() {
         .unwrap();
     assert_eq!(original["memory_headroom"], 0.1);
     assert_eq!(db.count("safety_action_events").await, 1);
+}
+
+/// Doc 24 §6 (arch-fix F-2): an out-of-memory failure of training retries by default, each
+/// retry launches with one more round of the §3 safety settings, the user is told which,
+/// and once the automatic tries are spent the alert offers a resume with the next round.
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn fix_sec_oom_resumes_with_safety_settings_then_asks() {
+    use mrl_domain::{
+        failure::{FailureClass, FailureCode},
+        state::JobAttemptEvent,
+    };
+    use mrl_server::modules::{
+        engines,
+        events::{Event, EventConsumer},
+        guardian::{GuardianLaunch, OomRecovery},
+        jobs::transitions::{AttemptChange, JobTransitions},
+        scheduler::pipeline::{LaunchContributor, LaunchPlan, Placement},
+    };
+
+    let db = TestDb::new().await;
+    let s = running_with(&db, json!({"engine": {"per_device_train_batch_size": 8}})).await;
+    let bundles = engines::embedded_bundles().unwrap();
+    let trl = bundles.iter().find(|b| b.name == "trl").unwrap();
+    engines::store::register(db.db(), &[trl], false)
+        .await
+        .unwrap();
+    db.seed(&format!(
+        "UPDATE runs SET engine_version_id = (SELECT ev.id FROM engine_versions ev
+            JOIN training_engines te ON te.id = ev.engine_id WHERE te.name = 'trl')
+          WHERE id = '{run}';
+         UPDATE jobs SET retry_policy = '{{\"auto_tune\": true}}' WHERE id = '{job}';",
+        run = s.run,
+        job = s.job,
+    ))
+    .await;
+    let audit = Arc::new(PgAuditSink::new(db.db().clone()));
+    let oom = FailureCode::class_only(FailureClass::Oom);
+    let mut tx = db.db().begin().await.unwrap();
+    let attempt = JobTransitions::lock_attempt(&mut tx, s.org, s.attempt)
+        .await
+        .unwrap()
+        .unwrap();
+    JobTransitions::apply_attempt(
+        &mut tx,
+        &attempt,
+        JobAttemptEvent::ExitError,
+        AttemptChange {
+            failure: Some(oom),
+            ..AttemptChange::default()
+        },
+    )
+    .await
+    .unwrap();
+    let job = JobTransitions::lock(&mut tx, s.org, s.job)
+        .await
+        .unwrap()
+        .unwrap();
+    let job = JobTransitions::fail_or_retry(&mut tx, &job, oom, "out of memory")
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(
+        (job.state.as_str(), &job.retries_used["OOM"]),
+        ("RETRY_WAIT", &json!(1))
+    );
+
+    // The user is told the retry uses safer settings, and which.
+    let event: Event = sqlx::query_as(
+        "SELECT id, event_id, org_id, aggregate_kind, aggregate_id, aggregate_seq, type,
+                schema_version, payload, trace_context, created_at, xid::text::bigint AS xid
+         FROM outbox_events WHERE type = 'attempt.errored' AND aggregate_id = $1",
+    )
+    .bind(s.attempt)
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    let consumer = OomRecovery(db.db().clone(), audit.clone());
+    let handle = |event: Event| {
+        let consumer = &consumer;
+        let db = &db;
+        async move {
+            let mut tx = db.db().begin().await.unwrap();
+            consumer.handle(&mut tx, &event).await.unwrap();
+            tx.commit().await.unwrap();
+        }
+    };
+    handle(event.clone()).await;
+    let details: serde_json::Value =
+        sqlx::query_scalar("SELECT details FROM alerts WHERE code = 'MRL-ENV-940'")
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+    assert_eq!(details["action"], "oom_retry");
+    let message = details["message"].as_str().unwrap();
+    assert!(
+        message.contains("per_device_train_batch_size 8 → 4")
+            && message.contains("gradient_checkpointing false → true"),
+        "{message}"
+    );
+
+    // Each retry launches with one more round of the settings; a first try with none.
+    let contributor = GuardianLaunch(db.db().clone(), audit.clone(), 37);
+    let placement = Placement {
+        node_id: s.node,
+        roles: vec![("trainer".into(), vec![])],
+        cpu_millis: 1000,
+        mem_bytes: 1 << 30,
+    };
+    for (ooms, batch, accumulation, checkpointing) in [
+        (0, 8, json!(null), json!(null)),
+        (1, 4, json!(2), json!(true)),
+        (2, 2, json!(4), json!(true)),
+    ] {
+        let mut job = job.clone();
+        job.retries_used = json!({ "OOM": ooms });
+        let mut plan = LaunchPlan::default();
+        plan.launch.job_spec_json =
+            json!({"engine": {"per_device_train_batch_size": 8}}).to_string();
+        contributor
+            .contribute(&job, &attempt, &placement, &mut plan)
+            .await
+            .unwrap();
+        let spec: serde_json::Value = serde_json::from_str(&plan.launch.job_spec_json).unwrap();
+        assert_eq!(
+            (
+                &spec["engine"]["per_device_train_batch_size"],
+                &spec["engine"]["gradient_accumulation_steps"],
+                &spec["engine"]["gradient_checkpointing"],
+            ),
+            (&json!(batch), &accumulation, &checkpointing),
+            "after {ooms} out-of-memory failures"
+        );
+    }
+
+    // After the two automatic tries the job fails; the alert offers the next round.
+    // A committed TRL adapter save with its full training state.
+    let ckpt = checkpoint(&db, &s, 20).await;
+    db.seed(&format!(
+        "UPDATE checkpoints SET layout = 'hf-trainer-v1', kind = 'adapter_only',
+                hf_resume_files = ARRAY['adapter_model.safetensors', 'adapter_config.json']
+          WHERE id = '{ckpt}';
+         INSERT INTO checkpoint_files (checkpoint_id, org_id, path, role, object_key, sha256, size_bytes)
+         SELECT '{ckpt}', '{org}', f.path, f.role, 'k/' || f.path, decode(repeat('00', 32), 'hex'), 1
+           FROM (VALUES ('optimizer.pt', 'optimizer'), ('scheduler.pt', 'scheduler'),
+                        ('rng_state.pth', 'rng'), ('trainer_state.json', 'trainer_state'),
+                        ('adapter_model.safetensors', 'adapter'), ('adapter_config.json', 'adapter'))
+                AS f(path, role);
+         UPDATE jobs SET state = 'FAILED', failure_class = 'OOM', finished_at = now(),
+                retries_used = '{{\"OOM\": 2}}' WHERE id = '{job}'",
+        org = s.org,
+        job = s.job,
+    ))
+    .await;
+    handle(event).await;
+    let details: serde_json::Value =
+        sqlx::query_scalar("SELECT details FROM alerts WHERE code = 'MRL-ENV-941'")
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+    assert_eq!(details["action"], "review_resume", "{details}");
+    assert_eq!(details["resume_batch_size"], 1);
+    assert_eq!(
+        details["resume_checkpoint_id"],
+        mrl_domain::ids::CheckpointId::from_uuid(ckpt).to_string()
+    );
+    assert_eq!(
+        details["resume_config_patch"]["engine"]["gradient_accumulation_steps"],
+        8
+    );
 }

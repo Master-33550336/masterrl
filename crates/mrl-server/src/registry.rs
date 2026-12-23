@@ -52,6 +52,10 @@ pub fn consumers_with_audit(db: &Db, audit: Arc<dyn AuditSink>) -> Vec<Arc<dyn E
         // <mrl:consumers P35> P35 consumers go right below this line.
         // <mrl:consumers P36> P36 consumers go right below this line.
         // <mrl:consumers P37> P37 consumers go right below this line.
+        Arc::new(crate::modules::guardian::OomRecovery(
+            db.clone(),
+            audit.clone(),
+        )),
         std::sync::Arc::new(crate::modules::guardian::StalledWorker(db.clone(), audit)),
         // <mrl:consumers P38> P38 consumers go right below this line.
         // <mrl:consumers P39> P39 consumers go right below this line.

@@ -18,7 +18,8 @@ use uuid::Uuid;
 
 /// A TRAIN job's results are verified when:
 /// 1. the attempt committed a final checkpoint, or exited with its committed resume checkpoint at the step budget;
-/// 2. every metric the run config names in `metrics.required` was reported with it;
+/// 2. every metric the run config names in `metrics.required`, and every `required: true`
+///    metric of the pinned engine's method manifest, was reported (Doc 05 §6);
 /// 3. its step equals the planned steps (`common.max_steps`, when set), unless the engine
 ///    recorded an early stop (`early_stop ≥ 1` in the checkpoint's metrics).
 ///
@@ -86,6 +87,31 @@ fn judge_report(
     Verification::Verified
 }
 
+/// Adds `names` to `resolved.metrics.required` (kept unique; a non-object config gets one).
+fn require_metrics(resolved: &mut Value, names: Vec<String>) {
+    if names.is_empty() {
+        return;
+    }
+    if !resolved.is_object() {
+        *resolved = Value::Object(Default::default());
+    }
+    let metrics = &mut resolved["metrics"];
+    if !metrics.is_object() {
+        *metrics = Value::Object(Default::default());
+    }
+    let required = &mut metrics["required"];
+    if !required.is_array() {
+        *required = Value::Array(Vec::new());
+    }
+    if let Value::Array(list) = required {
+        for name in names {
+            if !list.iter().any(|v| v.as_str() == Some(&name)) {
+                list.push(Value::String(name));
+            }
+        }
+    }
+}
+
 fn planned_steps(resolved: &Value) -> Option<i64> {
     resolved
         .pointer("/common/max_steps")
@@ -121,11 +147,25 @@ async fn final_evidence(
     .bind(job.epoch)
     .fetch_optional(&mut *conn)
     .await?;
-    let resolved = sqlx::query_scalar("SELECT resolved FROM run_configs WHERE run_id = $1")
+    let mut resolved = sqlx::query_scalar("SELECT resolved FROM run_configs WHERE run_id = $1")
         .bind(run)
         .fetch_optional(&mut *conn)
         .await?
         .unwrap_or(Value::Null);
+    // Doc 05 §6 / Doc 11 §11 item 3: the pinned engine's `required: true` metrics must
+    // appear too. ponytail: a conditional (`when`) metric is skipped, not evaluated here.
+    let manifest: Vec<String> = sqlx::query_scalar(
+        "SELECT m->>'name' FROM runs r
+           JOIN algorithm_definitions a
+             ON a.engine_version_id = r.engine_version_id AND a.algorithm_id = r.algorithm_id
+           CROSS JOIN LATERAL jsonb_array_elements(a.emitted_metrics) m
+          WHERE r.id = $1 AND m->>'required' = 'true' AND NOT m ? 'when' AND m ? 'name'
+          ORDER BY 1",
+    )
+    .bind(run)
+    .fetch_all(&mut *conn)
+    .await?;
+    require_metrics(&mut resolved, manifest);
     let mut checkpoint = sqlx::query_as::<_, CheckpointRow>(concat!(
         "SELECT ",
         ckpt_cols!(),
@@ -455,6 +495,28 @@ mod tests {
 
     fn is_failed(v: &Verification, needle: &str) -> bool {
         matches!(v, Verification::Failed(r) if r.code == "VERIFICATION_FAILED" && r.message.contains(needle))
+    }
+
+    #[test]
+    fn manifest_required_metrics_join_the_configs() {
+        let mut cfg = json!({"metrics": {"required": ["train/loss"]}});
+        require_metrics(
+            &mut cfg,
+            vec!["train/loss".into(), "train/learning_rate".into()],
+        );
+        assert_eq!(
+            cfg["metrics"]["required"],
+            json!(["train/loss", "train/learning_rate"])
+        );
+        let mut none = Value::Null;
+        require_metrics(&mut none, vec!["train/loss".into()]);
+        assert!(is_failed(
+            &judge(Some(&ckpt(10, json!({}))), &none),
+            "train/loss"
+        ));
+        let mut untouched = Value::Null;
+        require_metrics(&mut untouched, Vec::new());
+        assert_eq!(untouched, Value::Null);
     }
 
     #[test]

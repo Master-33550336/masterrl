@@ -19334,7 +19334,9 @@ components:
           type:
           - object
           - 'null'
-          description: 'Retry rules: `{auto_tune, budgets: {CLASS: n}}`.'
+          description: |-
+            Retry rules: `{auto_tune, budgets: {CLASS: n}}`. Default for training: `auto_tune`
+            on, so out-of-memory failures retry with safer settings.
         reward_version_id:
           type:
           - string
