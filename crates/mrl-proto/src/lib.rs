@@ -53,6 +53,11 @@ pub const DOCTOR_PROBE_PREFIX: &str = "doctor:";
 /// Environment Doctor action replies, separate from engine and inventory probes.
 pub const ENVIRONMENT_PROBE_PREFIX: &str = "doctor-env:";
 
+/// The agent task that probes and runs an installed adapter: `adapter-<source sha256>`.
+pub fn adapter_task(hash: &str) -> String {
+    format!("adapter-{hash}")
+}
+
 /// `MRL_CREDENTIAL_<NAME>` for a credential name.
 pub fn credential_env(name: &str) -> String {
     let up: String = name

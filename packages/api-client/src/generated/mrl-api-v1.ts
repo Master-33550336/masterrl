@@ -748,23 +748,7 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  '/api/v1/engine-installs': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get: operations['list_engine_installs'];
-    put?: never;
-    post?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  '/api/v1/engine-installs/{id}/approve': {
+  '/api/v1/engine-versions/{ev}:approve': {
     parameters: {
       query?: never;
       header?: never;
@@ -773,14 +757,14 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    post: operations['approve_engine_install'];
+    post: operations['approve_engine_version'];
     delete?: never;
     options?: never;
     head?: never;
     patch?: never;
     trace?: never;
   };
-  '/api/v1/engine-installs/{id}/disable': {
+  '/api/v1/engine-versions/{ev}:disable': {
     parameters: {
       query?: never;
       header?: never;
@@ -789,7 +773,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    post: operations['disable_engine_install'];
+    post: operations['disable_engine_version'];
     delete?: never;
     options?: never;
     head?: never;
@@ -5021,8 +5005,10 @@ export interface components {
       verified_hw: string[];
     };
     EngineInstallReceipt: {
+      /** @description `<engine>@<version>`: the `{ev}` of `/engine-versions/{ev}:approve` and `:disable`. */
       id: string;
       name: string;
+      /** @description The engine version's status: PENDING_APPROVAL, PROBING, ENABLED, DISABLED or REVOKED. */
       status: string;
       version: string;
     };
@@ -12402,38 +12388,19 @@ export interface operations {
       };
     };
   };
-  list_engine_installs: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      /** @description Installations for this authority. */
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['EngineInstallReceipt'][];
-        };
-      };
-    };
-  };
-  approve_engine_install: {
+  approve_engine_version: {
     parameters: {
       query?: never;
       header?: never;
       path: {
-        id: string;
+        /** @description `<engine>@<version>` of an installed adapter. */
+        ev: string;
       };
       cookie?: never;
     };
     requestBody?: never;
     responses: {
-      /** @description Machine checks requested. */
+      /** @description Machine checks requested (PROBING), or a checked version enabled again. */
       200: {
         headers: {
           [name: string]: unknown;
@@ -12442,26 +12409,54 @@ export interface operations {
           'application/json': components['schemas']['EngineInstallReceipt'];
         };
       };
+      /** @description No installed version with this name. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Problem'];
+        };
+      };
+      /** @description The version was revoked, or it never passed its check after being disabled. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Problem'];
+        };
+      };
     };
   };
-  disable_engine_install: {
+  disable_engine_version: {
     parameters: {
       query?: never;
       header?: never;
       path: {
-        id: string;
+        /** @description `<engine>@<version>` of an installed adapter. */
+        ev: string;
       };
       cookie?: never;
     };
     requestBody?: never;
     responses: {
-      /** @description New launches blocked. */
+      /** @description New launches blocked: DISABLED, or REVOKED for a version never approved. */
       200: {
         headers: {
           [name: string]: unknown;
         };
         content: {
           'application/json': components['schemas']['EngineInstallReceipt'];
+        };
+      };
+      /** @description No installed version with this name. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Problem'];
         };
       };
     };
@@ -12499,7 +12494,7 @@ export interface operations {
       };
     };
     responses: {
-      /** @description Installation status. */
+      /** @description The registered version, PENDING_APPROVAL until approved. */
       200: {
         headers: {
           [name: string]: unknown;

@@ -305,6 +305,7 @@ impl CapabilityValidator {
                     manifest: &c.manifest,
                     schemas: &c.schemas,
                     enabled: &c.enabled,
+                    nodes: c.nodes.as_ref(),
                 },
                 &req,
             );

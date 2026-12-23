@@ -109,6 +109,7 @@ fn golden_rejection_catalog() {
             manifest: b.engine.as_ref().expect("a training engine"),
             schemas: &b.schemas,
             enabled: &enabled,
+            nodes: None,
         };
         let got = check(engine, &request(&case.request));
         if std::env::var_os("MRL_BLESS").is_some() {
@@ -243,6 +244,7 @@ fn a_vendor_match_alone_does_not_make_a_runtime_eligible() {
     let engine = Engine {
         manifest,
         enabled: &enabled,
+        nodes: None,
         schemas: &b.schemas,
     };
     let mut req = accepted_sft();
@@ -280,6 +282,7 @@ fn constraints_try_other_vendors_and_the_listing_checks_the_gpu_minimum() {
     let engine = Engine {
         manifest: &manifest,
         enabled: &enabled,
+        nodes: None,
         schemas: &b.schemas,
     };
     let mut req = accepted_sft();
@@ -313,6 +316,7 @@ fn constraints_try_other_vendors_and_the_listing_checks_the_gpu_minimum() {
         Engine {
             manifest: &manifest,
             enabled: &enabled,
+            nodes: None,
             schemas: &b.schemas,
         },
         &req
@@ -375,6 +379,7 @@ fn qlora_discovery_and_submission_require_the_declared_format_and_runtime() {
             manifest: &m,
             schemas: &b.schemas,
             enabled: &enabled,
+            nodes: None,
         };
         let machine = match class {
             Apple => Machine {
@@ -421,6 +426,7 @@ fn inputs_model_policy_streaming_and_selected_topology_are_checked() {
     let engine = Engine {
         manifest: &manifest,
         enabled: &enabled,
+        nodes: None,
         schemas: &b.schemas,
     };
     let mut req = accepted_sft();
@@ -526,6 +532,7 @@ fn a_whole_config_schema_checks_the_config_and_an_engine_schema_the_block() {
     let engine = Engine {
         manifest: b.engine.as_ref().unwrap(),
         enabled: &enabled,
+        nodes: None,
         schemas: &b.schemas,
     };
     let field = |req: &Request| -> Vec<Option<String>> {
@@ -546,6 +553,7 @@ fn a_whole_config_schema_checks_the_config_and_an_engine_schema_the_block() {
     let engine = Engine {
         manifest: g.engine.as_ref().unwrap(),
         enabled: &enabled,
+        nodes: None,
         schemas: &g.schemas,
     };
     req.config = Some(json!({"engine": {"learning_rate": 0.1}}));
@@ -579,6 +587,7 @@ fn auto_precision_lets_the_engine_choose() {
         let engine = Engine {
             manifest: &manifest,
             enabled: &enabled,
+            nodes: None,
             schemas: &b.schemas,
         };
         let mut req = accepted_sft();
@@ -607,6 +616,7 @@ fn role_pins_are_independent_and_only_compatible_gpus_are_eligible() {
         manifest: &manifest,
         schemas: &b.schemas,
         enabled: &enabled,
+        nodes: None,
     };
     let trainer = linux(vec![
         device(Nvidia, "7.5"),
@@ -644,6 +654,7 @@ fn trl_reward_policy_requires_scalar_platform_scores_at_submission() {
         manifest: &manifest,
         schemas: &bundle.schemas,
         enabled: &enabled,
+        nodes: None,
     };
     let rejected = |req: &Request| {
         check(engine, req).iter().any(|problem| {
@@ -717,6 +728,7 @@ fn inline_rollout_requires_the_exact_provider_and_keeps_only_the_pinned_trainer(
                     manifest,
                     schemas: &b.schemas,
                     enabled: &enabled,
+                    nodes: None,
                 },
                 req,
             )

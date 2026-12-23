@@ -160,6 +160,7 @@ mod tests {
                     manifest: &manifest,
                     schemas: &bundle.schemas,
                     enabled: &cpu,
+                    nodes: None,
                 },
                 &req,
             );

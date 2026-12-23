@@ -64,7 +64,7 @@ pub async fn register(db: &Db, bundles: &[&Bundle], dev_engines: bool) -> Result
         .execute(&mut *tx)
         .await?;
     for b in bundles.iter().filter(|b| dev_engines || !b.dev_only) {
-        register_one(&mut tx, b).await?;
+        register_one(&mut tx, b, true).await?;
     }
 
     sqlx::query("UPDATE training_engines SET listed = $1 WHERE dev_only AND listed <> $1")
@@ -75,36 +75,55 @@ pub async fn register(db: &Db, bundles: &[&Bundle], dev_engines: bool) -> Result
     Ok(())
 }
 
-async fn register_one(tx: &mut Tx, b: &Bundle) -> Result<(), EnginesError> {
+/// Registers one bundle's version (the caller holds the registration lock) and returns its
+/// `engine_versions.id`. First-party versions start at PROBING; a third-party (installed)
+/// version starts at PENDING_APPROVAL and waits for an operator.
+pub(crate) async fn register_one(
+    tx: &mut Tx,
+    b: &Bundle,
+    first_party: bool,
+) -> Result<Uuid, EnginesError> {
     let kind = match b.kind {
         BundleKind::Engine => "engine",
         BundleKind::Builtin => "builtin",
     };
+    let origin = if first_party {
+        "first_party"
+    } else {
+        "third_party"
+    };
     sqlx::query(
         "INSERT INTO training_engines (id, name, kind, origin, dev_only)
-         VALUES ($1, $2, $3, 'first_party', $4) ON CONFLICT (name) DO NOTHING",
+         VALUES ($1, $2, $3, $4, $5) ON CONFLICT (name) DO NOTHING",
     )
     .bind(Uuid::now_v7())
     .bind(&b.name)
     .bind(kind)
+    .bind(origin)
     .bind(b.dev_only)
     .execute(&mut **tx)
     .await?;
-    let engine: Uuid = sqlx::query_scalar("SELECT id FROM training_engines WHERE name = $1")
-        .bind(&b.name)
-        .fetch_one(&mut **tx)
-        .await?;
+    let engine: Uuid =
+        sqlx::query_scalar("SELECT id FROM training_engines WHERE name = $1 AND origin = $2")
+            .bind(&b.name)
+            .bind(origin)
+            .fetch_optional(&mut **tx)
+            .await?
+            .ok_or_else(|| EnginesError::Changed {
+                name: b.name.clone(),
+                version: b.version.clone(),
+            })?;
     let sha = manifest_sha256(&b.raw);
     let schemas = json!(b.schemas);
-    let stored: Option<(String, Value)> = sqlx::query_as(
-        "SELECT manifest_sha256, schemas FROM engine_versions WHERE engine_id = $1 AND version = $2",
+    let stored: Option<(Uuid, String, Value)> = sqlx::query_as(
+        "SELECT id, manifest_sha256, schemas FROM engine_versions WHERE engine_id = $1 AND version = $2",
     )
     .bind(engine)
     .bind(&b.version)
     .fetch_optional(&mut **tx)
     .await?;
     match stored {
-        Some((s, stored_schemas)) if s == sha && stored_schemas == schemas => return Ok(()),
+        Some((id, s, stored_schemas)) if s == sha && stored_schemas == schemas => return Ok(id),
         Some(_) => {
             return Err(EnginesError::Changed {
                 name: b.name.clone(),
@@ -114,7 +133,7 @@ async fn register_one(tx: &mut Tx, b: &Bundle) -> Result<(), EnginesError> {
         None => {}
     }
     let id = Uuid::now_v7();
-    let status = EngineVersion::state_name(EngineVersion::initial_state(true));
+    let status = EngineVersion::state_name(EngineVersion::initial_state(first_party));
     let worker = b
         .raw
         .pointer("/spec/adapter/workerProtocol")
@@ -207,7 +226,27 @@ async fn register_one(tx: &mut Tx, b: &Bundle) -> Result<(), EnginesError> {
         json!({ "engine": b.name, "version": b.version, "status": status }),
     )?;
     OutboxWriter::write(tx, &e).await?;
-    Ok(())
+    Ok(id)
+}
+
+/// SQL (over `algorithm_definitions ad`): MasterRL CI recorded a passed run of the method.
+macro_rules! ci_verified_sql {
+    () => {
+        "EXISTS (SELECT 1 FROM capability_evidence ce
+            WHERE ce.engine_version_id = ad.engine_version_id AND ce.algorithm_id = ad.algorithm_id
+              AND ce.source = 'ci' AND ce.result = 'PASSED') AS ci_verified"
+    };
+}
+pub(crate) use ci_verified_sql;
+
+/// The maturity the product shows (Doc 05 §0.1): `stable` only when MasterRL CI verified the
+/// method; until then a manifest's `stable` shows as `beta`.
+pub fn shown_maturity(manifest: &str, ci_verified: bool) -> String {
+    if manifest == "stable" && !ci_verified {
+        "beta".to_owned()
+    } else {
+        manifest.to_owned()
+    }
 }
 
 /// One stored engine version a job could run on.
@@ -227,6 +266,11 @@ pub struct Candidate {
     pub schemas: BTreeMap<String, Value>,
     /// Hardware classes with a passed probe.
     pub enabled: BTreeSet<HardwareClass>,
+    /// Methods MasterRL CI verified (`capability_evidence` source `ci`, PASSED).
+    pub ci_verified: BTreeSet<String>,
+    /// An installed (third-party) version runs only on machines where its signed runtime
+    /// passed the check (`engine_install_probes`); `None` for first-party versions.
+    pub nodes: Option<BTreeSet<NodeId>>,
 }
 
 /// Hardware classes marked ENABLED in `probe_results`.
@@ -255,9 +299,17 @@ pub(super) async fn candidates_for_version(
 ) -> Result<Vec<Candidate>, EnginesError> {
     // Live: listed engines whose version is PROBING or ENABLED.
     let rows = sqlx::query(
-        "SELECT ev.id, te.name, ev.version, ev.manifest, ev.schemas, ev.probe_results
+        "SELECT ev.id, te.name, ev.version, ev.manifest, ev.schemas, ev.probe_results,
+           ARRAY(SELECT ad.algorithm_id FROM algorithm_definitions ad WHERE ad.engine_version_id = ev.id
+             AND EXISTS (SELECT 1 FROM capability_evidence ce WHERE ce.engine_version_id = ev.id
+               AND ce.algorithm_id = ad.algorithm_id AND ce.source = 'ci' AND ce.result = 'PASSED'))
+             AS ci_verified,
+           CASE WHEN te.origin = 'third_party' THEN ARRAY(SELECT p.node_id FROM engine_install_probes p
+             WHERE p.install_id = ev.id AND p.state = 'PASSED') END AS nodes
          FROM engine_versions ev JOIN training_engines te ON te.id = ev.engine_id
          WHERE te.listed AND ev.status IN ('PROBING', 'ENABLED') AND te.kind = 'engine'
+           -- An installed adapter runs only after its signed runtime passed on a machine.
+           AND (te.origin = 'first_party' OR ev.status = 'ENABLED')
            AND ($1::text IS NULL OR EXISTS (SELECT 1 FROM algorithm_definitions ad
                  WHERE ad.engine_version_id = ev.id AND ad.algorithm_id = $1))
            AND ($2::uuid IS NULL OR ev.id = $2)
@@ -290,6 +342,13 @@ pub(super) async fn candidates_for_version(
             raw_manifest: raw,
             schemas: serde_json::from_value(schemas).unwrap_or_default(),
             enabled: enabled_classes(&probes),
+            ci_verified: r
+                .try_get::<Vec<String>, _>("ci_verified")?
+                .into_iter()
+                .collect(),
+            nodes: r
+                .try_get::<Option<Vec<Uuid>>, _>("nodes")?
+                .map(|n| n.into_iter().map(NodeId::from_uuid).collect()),
         });
     }
     Ok(out)
@@ -426,24 +485,54 @@ pub async fn record_probe(
     .bind(class.as_str())
     .execute(&mut **tx)
     .await?;
-    if let Ok(to) = EngineVersion::can_transition(status, EngineVersionEvent::Enable) {
-        if status == EngineVersionState::Probing {
-            sqlx::query("UPDATE engine_versions SET status = $2, state_version = $3 WHERE id = $1")
-                .bind(id)
-                .bind(to.as_str())
-                .bind(seq + 1)
-                .execute(&mut **tx)
-                .await?;
-            let e = event(
-                id,
-                seq + 1,
-                EngineVersion::event_type(EngineVersionEvent::Enable),
-                json!({ "from": status.as_str(), "to": to.as_str(), "hardware_class": class.as_str() }),
-            )?;
-            OutboxWriter::write(tx, &e).await?;
-        }
+    if status == EngineVersionState::Probing {
+        transition(
+            tx,
+            id,
+            (status, seq),
+            EngineVersionEvent::Enable,
+            json!({ "hardware_class": class.as_str() }),
+        )
+        .await?;
     }
     Ok(())
+}
+
+/// Moves version `id`, locked by [`lock_version`] at `(status, seq)`, by `event` through the
+/// domain machine: the status and its counter change together (compare-and-set on the
+/// counter) and the `engine_version.*` event goes to the outbox in the same transaction.
+/// Returns the new status, or `None` when the machine does not allow the event.
+pub async fn transition(
+    tx: &mut Tx,
+    id: Uuid,
+    (status, seq): (EngineVersionState, i64),
+    event_kind: EngineVersionEvent,
+    detail: Value,
+) -> Result<Option<EngineVersionState>, EnginesError> {
+    let Ok(to) = EngineVersion::can_transition(status, event_kind) else {
+        return Ok(None);
+    };
+    let changed = sqlx::query(
+        "UPDATE engine_versions SET status = $2, state_version = $3 WHERE id = $1 AND state_version = $4",
+    )
+    .bind(id)
+    .bind(to.as_str())
+    .bind(seq + 1)
+    .bind(seq)
+    .execute(&mut **tx)
+    .await?;
+    if changed.rows_affected() != 1 {
+        return Err(EnginesError::Event(
+            "the engine version changed meanwhile; try again".into(),
+        ));
+    }
+    let mut payload = json!({ "from": status.as_str(), "to": to.as_str() });
+    if let (Some(p), Some(d)) = (payload.as_object_mut(), detail.as_object()) {
+        p.extend(d.clone());
+    }
+    let e = event(id, seq + 1, EngineVersion::event_type(event_kind), payload)?;
+    OutboxWriter::write(tx, &e).await?;
+    Ok(Some(to))
 }
 
 #[cfg(test)]
@@ -459,5 +548,13 @@ mod tests {
         let probes = json!({"cpu": {"status": "ENABLED"}, "nvidia": {"status": "FAILED"}, "tpu": {"status": "ENABLED"}});
         assert_eq!(enabled_classes(&probes), [HardwareClass::Cpu].into());
         assert_eq!(manifest_sha256(&json!({})).len(), 64);
+    }
+
+    #[test]
+    fn stable_needs_masterrl_ci_evidence() {
+        assert_eq!(shown_maturity("stable", false), "beta");
+        assert_eq!(shown_maturity("stable", true), "stable");
+        assert_eq!(shown_maturity("beta", false), "beta");
+        assert_eq!(shown_maturity("experimental", true), "experimental");
     }
 }

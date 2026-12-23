@@ -66,10 +66,10 @@ OPERATIONS: dict[str, Operation] = {
         ("Idempotency-Key",),
         True,
     ),
-    "approve_engine_install": Operation(
+    "approve_engine_version": Operation(
         "POST",
-        "/api/v1/engine-installs/{id}/approve",
-        ("id",),
+        "/api/v1/engine-versions/{ev}:approve",
+        ("ev",),
         (),
         (),
         False,
@@ -506,10 +506,10 @@ OPERATIONS: dict[str, Operation] = {
         (),
         True,
     ),
-    "disable_engine_install": Operation(
+    "disable_engine_version": Operation(
         "POST",
-        "/api/v1/engine-installs/{id}/disable",
-        ("id",),
+        "/api/v1/engine-versions/{ev}:disable",
+        ("ev",),
         (),
         (),
         False,
@@ -1146,14 +1146,6 @@ OPERATIONS: dict[str, Operation] = {
             "limit",
             "cursor",
         ),
-        (),
-        False,
-    ),
-    "list_engine_installs": Operation(
-        "GET",
-        "/api/v1/engine-installs",
-        (),
-        (),
         (),
         False,
     ),
