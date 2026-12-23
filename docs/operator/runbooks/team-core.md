@@ -7,11 +7,11 @@ The team core is the headless MasterRL server that a team shares. The owner inst
 
 Everything lives in `~/.local/share/masterrl-team/`:
 
-| Path | What it is |
-|---|---|
-| `current` | Link to the running release. `previous` exists only while an upgrade is being checked. |
-| `pg/` | The team database. It has no TCP listener; only this account can open `socket/`. |
-| `objects/` | Artifacts, checkpoints and uploads. |
+| Path           | What it is                                                                                  |
+| -------------- | ------------------------------------------------------------------------------------------- |
+| `current`      | Link to the running release. `previous` exists only while an upgrade is being checked.      |
+| `pg/`          | The team database. It has no TCP listener; only this account can open `socket/`.            |
+| `objects/`     | Artifacts, checkpoints and uploads.                                                         |
 | `postgres.log` | Database log. The server logs go to the service log (`journalctl --user -u masterrl-team`). |
 
 ## Check that it is healthy
