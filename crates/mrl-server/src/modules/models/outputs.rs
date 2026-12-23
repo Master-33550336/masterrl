@@ -470,15 +470,6 @@ impl CompletionWrite for Settlement {
     }
 }
 
-/// Outbox type of each import step: the Doc 09 §5.4 catalog names.
-fn event_type(event: ModelVersionEvent) -> &'static str {
-    match event {
-        ModelVersionEvent::FinishImport => "model.version_ready",
-        ModelVersionEvent::FailImport => "model.version_invalid",
-        ModelVersionEvent::Archive => "model.version_archived",
-    }
-}
-
 /// Applies `event` to the IMPORTING version `id` (locked by the caller) the Doc 09 §4 way:
 /// the `mrl-domain` table decides the new state, the row changes only while still
 /// IMPORTING (bumping `state_version`), and the event is written to the outbox in `tx`.
@@ -526,9 +517,16 @@ async fn transition(
         p.insert("from".into(), json!(from.as_str()));
         p.insert("to".into(), json!(to.as_str()));
     }
-    let e = NewEvent::new(event_type(event), ModelVersion::AGGREGATE, id, seq, payload)
-        .map_err(|e| sqlx::Error::Protocol(format!("event payload: {e}")))?
-        .org(org);
+    // The frozen v1.1 names are the domain machine names (`model_version.imported`, …).
+    let e = NewEvent::new(
+        ModelVersion::event_type(event),
+        ModelVersion::AGGREGATE,
+        id,
+        seq,
+        payload,
+    )
+    .map_err(|e| sqlx::Error::Protocol(format!("event payload: {e}")))?
+    .org(org);
     OutboxWriter::write(tx, &e).await.map(|_| ())
 }
 

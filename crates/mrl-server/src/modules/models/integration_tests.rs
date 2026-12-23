@@ -1107,7 +1107,7 @@ async fn imports_run_as_builtin_jobs_and_their_outputs_make_the_version_ready() 
     };
     let ready_events = events(mv).await;
     assert_eq!(ready_events.len(), 1, "{ready_events:?}");
-    assert_eq!(ready_events[0].0, "model.version_ready");
+    assert_eq!(ready_events[0].0, "model_version.imported");
     assert_eq!((ready_events[0].1, ready_events[0].3), (1, 1));
     assert_eq!(
         ready_events[0].2["model_version_id"],
@@ -1115,7 +1115,7 @@ async fn imports_run_as_builtin_jobs_and_their_outputs_make_the_version_ready() 
     );
     let invalid_events = events(uuid_of(&v, "id")).await;
     assert_eq!(invalid_events.len(), 1, "{invalid_events:?}");
-    assert_eq!(invalid_events[0].0, "model.version_invalid");
+    assert_eq!(invalid_events[0].0, "model_version.import_failed");
     assert_eq!(invalid_events[0].2["to"], "INVALID");
     assert_eq!(
         invalid_events[0].2["reason"]["message"],
