@@ -2486,6 +2486,7 @@ async fn every_route_answers_by_role_in_team_mode() {
         row(Method::POST, "/api/v1/team/join".into(), Action::AuthSession, Some(json!({"address":"https://core.example"}))),
         row(Method::POST, "/api/v1/team/workspace".into(), Action::AdminManage, Some(json!({"address":"https://core.example","path":"/api/v1/me/scopes","method":"GET"}))),
         row(Method::POST, "/api/v1/team/desktop".into(), Action::AdminManage, Some(json!({"address":"https://core.example"}))),
+        row(Method::POST, "/api/v1/team/check".into(), Action::AdminManage, Some(json!({"address":"https://core.example"}))),
         row(Method::POST, "/api/v1/team/install".into(), Action::AdminManage, Some(json!({"address":"https://core.example","node":"machine","transport":"lan","name":"Lab"}))),
         row(Method::GET, format!("/api/v1/team/{org}/overview"), Action::TenancyRead, None),
         row(Method::GET, format!("/api/v1/team/{org}/history"), Action::TenancyRead, None),
@@ -2709,7 +2710,10 @@ async fn every_route_answers_by_role_in_team_mode() {
             // <mrl:roles-expected P43> P43 expected-status arms go right below this line.
             (
                 "POST",
-                "/api/v1/team/install" | "/api/v1/team/desktop" | "/api/v1/team/workspace",
+                "/api/v1/team/install"
+                | "/api/v1/team/desktop"
+                | "/api/v1/team/check"
+                | "/api/v1/team/workspace",
             ) => &[409],
             ("PUT", p) if p.starts_with("/api/v1/team/workspace/uploads/") => &[409],
             ("POST", p) if p.starts_with("/api/v1/team/") => &[200],

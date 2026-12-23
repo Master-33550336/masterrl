@@ -477,8 +477,10 @@ async fn a_team_core_backs_up_and_restores_its_own_database() {
 }
 
 /// Stops a test server however the test ends, so no PostgreSQL is left running.
+#[cfg(unix)]
 struct StopOnDrop(PathBuf, PathBuf);
 
+#[cfg(unix)]
 impl Drop for StopOnDrop {
     fn drop(&mut self) {
         let _ = std::process::Command::new(&self.0)

@@ -676,7 +676,13 @@ async fn automatic_session_steps_without_a_click() {
     let manual = uid();
     open_session(&core, &root, &manual, plan.clone()).await;
     plan["auto"] = json!(true);
-    open_session(&core, &root, &uid(), plan).await;
+    open_session(&core, &root, &uid(), plan.clone()).await;
+    // A refused step (here: the provider is gone) ends the session with the reason.
+    let refused = uid();
+    plan["providers"] = json!([mrl_server::modules::providers::provider_id_text(
+        Uuid::now_v7()
+    )]);
+    open_session(&core, &root, &refused, plan).await;
     let mut controls = 0;
     for _ in 0..40 {
         controls = core.db.count("weight_controls").await;
@@ -693,6 +699,25 @@ async fn automatic_session_steps_without_a_click() {
             .await
             .unwrap();
     assert_eq!(manual_steps, 0);
+    let mut ended = None;
+    for _ in 0..40 {
+        ended = sqlx::query_as::<_, (bool, String, String)>(
+            "SELECT s.stopped,j.state,j.reason FROM experiment_sessions s
+             JOIN experiment_journal j ON j.session_id=s.id AND j.tool='finish' WHERE s.id=$1::uuid",
+        )
+        .bind(&refused)
+        .fetch_optional(core.db.pool())
+        .await
+        .unwrap();
+        if ended.is_some() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    }
+    let (stopped, state, reason) = ended.expect("the refused session ended");
+    assert!(stopped);
+    assert_eq!(state, "failed");
+    assert!(!reason.is_empty());
     core.stop().await;
 }
 
