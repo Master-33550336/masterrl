@@ -36,7 +36,16 @@ pub(crate) async fn tick(lab: &Lab, state: &AppState) -> Result<()> {
         tracing::warn!(session = %session, "automatic experiment step: {e}");
         if !retryable(&e) {
             let result = json!({"code":e.code(),"message":e.to_string()});
-            finish(lab.0.db(), org, session, "failed", &e.to_string(), result).await?;
+            finish(
+                lab.0.db(),
+                org,
+                session,
+                true,
+                "failed",
+                &e.to_string(),
+                result,
+            )
+            .await?;
         }
     }
     Ok(())
@@ -56,21 +65,32 @@ fn retryable(e: &JobsError) -> bool {
         )
 }
 
-/// Ends a session the runner cannot take further; the journal says why.
+/// Ends a session the runner cannot take further (`stop`), or hands it back to the person
+/// with automatic mode off; the journal says why.
 async fn finish(
     db: &crate::db::Db,
     org: Uuid,
     session: Uuid,
+    stop: bool,
     state: &str,
     reason: &str,
     result: Value,
 ) -> Result<()> {
     let mut tx = db.begin().await?;
-    sqlx::query("UPDATE experiment_sessions SET stopped=true WHERE id=$1")
+    if stop {
+        sqlx::query("UPDATE experiment_sessions SET stopped=true WHERE id=$1")
+            .bind(session)
+            .execute(&mut *tx)
+            .await?;
+        close_pending(&mut tx, org, session, "experimenter").await?;
+    } else {
+        sqlx::query(
+            "UPDATE experiment_sessions SET plan=jsonb_set(plan,'{auto}','false') WHERE id=$1",
+        )
         .bind(session)
         .execute(&mut *tx)
         .await?;
-    close_pending(&mut tx, org, session, "experimenter").await?;
+    }
     let id = Uuid::now_v7();
     sqlx::query("INSERT INTO experiment_journal(session_id,id,ticket,actor,tool,arguments,reason,state,result) VALUES ($1,$2,$2,'experimenter','finish','{}',$3,$4,$5)")
         .bind(session).bind(id).bind(reason).bind(state).bind(result).execute(&mut *tx).await?;
@@ -107,20 +127,7 @@ async fn one(lab: &Lab, state: &AppState, session: Uuid, project: Uuid, owner: U
         "runs.submit",
     )
     .await?;
-    match act(&c, session).await? {
-        true => Ok(()),
-        false => {
-            finish(
-                c.db(),
-                c.org,
-                session,
-                "done",
-                "Nothing more to run on its own. Review the results, or start a new session.",
-                json!({}),
-            )
-            .await
-        }
-    }
+    act(&c, session).await
 }
 
 /// Runs, controls and evaluations of the session that are not finished yet.
@@ -155,18 +162,33 @@ struct Done {
 /// What to do next. Pure, so each phase is tested without a database.
 #[derive(Debug, PartialEq)]
 enum Next {
-    /// Nothing to do yet: a run's output is not registered.
-    Wait,
-    /// Nothing left to do on its own.
+    /// Nothing left to do on its own: the session ends.
     Done,
+    /// The person takes over (automatic mode off), for this reason.
+    HandBack(&'static str),
     Step,
     Advance,
     Evaluate(String),
     Report,
 }
 
-/// `output`: the full-size training run's READY output model version, once registered.
-fn next(plan: &Plan, session: Uuid, journal: &[Done], output: Option<&str>) -> Next {
+pub(super) const PROMOTE: &str = "The full-size run finished. Promote its final checkpoint to a model version, evaluate it and the base model, then choose Report.";
+pub(super) const FULL_RUN_FAILED: &str =
+    "The full-size run did not finish. Review it, then run it again or start a new session.";
+
+/// The full-size training run, once it is no longer running.
+#[derive(Debug, PartialEq)]
+enum FullRun {
+    /// Finished; no READY model version from its checkpoint yet.
+    NoOutput,
+    /// Failed, was cancelled or was refused.
+    Failed,
+    /// The READY model version promoted from its checkpoint.
+    Output(String),
+}
+
+/// `full`: the full-size training run's outcome (training sessions with a benchmark).
+fn next(plan: &Plan, session: Uuid, journal: &[Done], full: &FullRun) -> Next {
     let template = plan.template.as_ref();
     let control = template.is_some_and(|t| t["control"].is_object());
     let advance = salted(session, ADVANCE ^ 3);
@@ -206,9 +228,12 @@ fn next(plan: &Plan, session: Uuid, journal: &[Done], output: Option<&str>) -> N
     if !compare || (!control && !advanced) {
         return Next::Done;
     }
-    if !control && output.is_none() {
-        return Next::Wait;
-    }
+    let output = match full {
+        _ if control => None,
+        FullRun::Output(v) => Some(v.as_str()),
+        FullRun::NoOutput => return Next::HandBack(PROMOTE),
+        FullRun::Failed => return Next::HandBack(FULL_RUN_FAILED),
+    };
     let evaluated = |model: &str| {
         journal
             .iter()
@@ -240,8 +265,24 @@ fn next(plan: &Plan, session: Uuid, journal: &[Done], output: Option<&str>) -> N
     }
 }
 
-/// The READY model version registered from the full-size run's checkpoint, if any.
-async fn output(c: &Call, session: Uuid) -> Result<Option<String>> {
+/// The full-size run's outcome: its READY promoted model version, or whether it failed.
+/// Promotion stays the person's decision (`POST /checkpoints/{id}:promote`).
+async fn full_run(c: &Call, session: Uuid) -> Result<FullRun> {
+    let advance = salted(session, ADVANCE ^ 3);
+    let failed: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM experiment_journal j WHERE j.session_id=$1 AND j.id=$2 AND j.state='failed')
+         OR EXISTS(SELECT 1 FROM experiment_journal j
+            JOIN runs r ON r.submit_key='experiment-'||j.ticket::text AND r.created_by=COALESCE(j.decided_by,j.actor)
+            JOIN jobs b ON b.run_id=r.id
+            WHERE j.session_id=$1 AND j.id=$2 AND b.state IN ('CANCELLED','FAILED','REJECTED'))",
+    )
+    .bind(session)
+    .bind(advance)
+    .fetch_one(c.db().pool())
+    .await?;
+    if failed {
+        return Ok(FullRun::Failed);
+    }
     let id: Option<Uuid> = sqlx::query_scalar(
         "SELECT v.id FROM experiment_journal j JOIN model_versions v
             ON v.source_kind='checkpoint' AND v.source_ref->>'run_id'=COALESCE(j.result->>'run_id',j.result->>'id')
@@ -250,23 +291,26 @@ async fn output(c: &Call, session: Uuid) -> Result<Option<String>> {
          ORDER BY v.created_at DESC LIMIT 1",
     )
     .bind(session)
-    .bind(salted(session, ADVANCE ^ 3))
+    .bind(advance)
     .bind(c.org)
     .bind(c.project)
     .fetch_optional(c.db().pool())
     .await?;
-    Ok(id.map(|v| ModelVersionId::from_uuid(v).to_string()))
+    Ok(match id {
+        Some(v) => FullRun::Output(ModelVersionId::from_uuid(v).to_string()),
+        None => FullRun::NoOutput,
+    })
 }
 
-/// One action; `false` when the session has nothing left to do on its own.
-async fn act(c: &Call, session: Uuid) -> Result<bool> {
+/// One action, or the end of automatic mode.
+async fn act(c: &Call, session: Uuid) -> Result<()> {
     let raw: Value = sqlx::query_scalar("SELECT plan FROM experiment_sessions WHERE id=$1")
         .bind(session)
         .fetch_one(c.db().pool())
         .await?;
     let plan: Plan = decode(raw)?;
     if busy(c, session).await? {
-        return Ok(true);
+        return Ok(());
     }
     let journal: Vec<Done> = sqlx::query_as(
         "SELECT id,tool,state,arguments,result FROM experiment_journal WHERE session_id=$1 ORDER BY created_at",
@@ -278,20 +322,23 @@ async fn act(c: &Call, session: Uuid) -> Result<bool> {
         .template
         .as_ref()
         .is_some_and(|t| t["config"].is_object());
-    let output = if training && plan.benchmark.is_some() {
-        output(c, session).await?
+    let full = if training && plan.benchmark.is_some() {
+        full_run(c, session).await?
     } else {
-        None
+        FullRun::NoOutput
     };
-    match next(&plan, session, &journal, output.as_deref()) {
-        Next::Wait => Ok(true),
-        Next::Done => Ok(false),
+    let done = "Nothing more to run on its own. Review the results, or start a new session.";
+    match next(&plan, session, &journal, &full) {
+        Next::Done => finish(c.db(), c.org, session, true, "done", done, json!({})).await,
+        Next::HandBack(reason) => {
+            finish(c.db(), c.org, session, false, "done", reason, json!({})).await
+        }
         Next::Step => agent::step(c, session, Uuid::now_v7(), &plan, false)
             .await
-            .map(|_| true),
+            .map(drop),
         Next::Advance => agent::step(c, session, salted(session, ADVANCE), &plan, true)
             .await
-            .map(|_| true),
+            .map(drop),
         Next::Evaluate(model) => {
             let model_id: ModelVersionId = scope::parse_id(&model, "model version")?;
             let id = salted(session, EVAL ^ model_id.as_uuid().as_u128());
@@ -305,11 +352,11 @@ async fn act(c: &Call, session: Uuid) -> Result<bool> {
                 },
             )
             .await
-            .map(|_| true)
+            .map(drop)
         }
         Next::Report => agent::report(c, session, salted(session, REPORT), &plan, false)
             .await
-            .map(|_| true),
+            .map(drop),
     }
 }
 
@@ -342,7 +389,7 @@ mod tests {
             1,
         );
         let mut journal = vec![];
-        assert_eq!(next(&p, s, &journal, None), Next::Step);
+        assert_eq!(next(&p, s, &journal, &FullRun::NoOutput), Next::Step);
         // Five runs: the baseline evaluation plus two pilots and their evaluations.
         for model in ["mv_a", "mv_b"] {
             journal.push(entry(
@@ -353,7 +400,7 @@ mod tests {
             ));
         }
         assert_eq!(
-            next(&p, s, &journal, None),
+            next(&p, s, &journal, &FullRun::NoOutput),
             Next::Evaluate("mv_base".into())
         );
         for model in ["mv_base", "mv_a"] {
@@ -364,14 +411,17 @@ mod tests {
                 json!({}),
             ));
         }
-        assert_eq!(next(&p, s, &journal, None), Next::Evaluate("mv_b".into()));
+        assert_eq!(
+            next(&p, s, &journal, &FullRun::NoOutput),
+            Next::Evaluate("mv_b".into())
+        );
         journal.push(entry(
             Uuid::now_v7(),
             "start_eval",
             json!({"model_version_id":"mv_b"}),
             json!({}),
         ));
-        assert_eq!(next(&p, s, &journal, None), Next::Report);
+        assert_eq!(next(&p, s, &journal, &FullRun::NoOutput), Next::Report);
     }
 
     #[test]
@@ -381,14 +431,14 @@ mod tests {
         let mut journal: Vec<Done> = (0..4)
             .map(|_| entry(Uuid::now_v7(), "start_run", json!({}), json!({})))
             .collect();
-        assert_eq!(next(&p, s, &journal, None), Next::Advance);
+        assert_eq!(next(&p, s, &journal, &FullRun::NoOutput), Next::Advance);
         journal.push(entry(
             salted(s, ADVANCE ^ 3),
             "start_run",
             json!({}),
             json!({}),
         ));
-        assert_eq!(next(&p, s, &journal, None), Next::Done);
+        assert_eq!(next(&p, s, &journal, &FullRun::NoOutput), Next::Done);
     }
 
     #[test]
@@ -403,7 +453,7 @@ mod tests {
         let mut journal: Vec<Done> = (0..2)
             .map(|_| entry(Uuid::now_v7(), "start_run", json!({}), json!({})))
             .collect();
-        assert_eq!(next(&p, s, &journal, None), Next::Advance);
+        assert_eq!(next(&p, s, &journal, &FullRun::NoOutput), Next::Advance);
         journal.push(entry(
             salted(s, ADVANCE ^ 3),
             "start_run",
@@ -411,11 +461,15 @@ mod tests {
             json!({}),
         ));
         assert_eq!(
-            next(&p, s, &journal, None),
-            Next::Wait,
-            "output not registered"
+            next(&p, s, &journal, &FullRun::NoOutput),
+            Next::HandBack(PROMOTE),
+            "no promoted output: the person takes over"
         );
-        let out = Some("mv_full");
+        assert_eq!(
+            next(&p, s, &journal, &FullRun::Failed),
+            Next::HandBack(FULL_RUN_FAILED)
+        );
+        let out = &FullRun::Output("mv_full".into());
         assert_eq!(next(&p, s, &journal, out), Next::Evaluate("mv_base".into()));
         journal.push(entry(
             Uuid::now_v7(),
@@ -453,6 +507,6 @@ mod tests {
                 ..entry(Uuid::now_v7(), "suggest", json!({}), json!({}))
             })
             .collect();
-        assert_eq!(next(&p, s, &journal, None), Next::Done);
+        assert_eq!(next(&p, s, &journal, &FullRun::NoOutput), Next::Done);
     }
 }
