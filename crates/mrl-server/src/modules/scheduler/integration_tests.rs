@@ -2366,41 +2366,115 @@ async fn exhausted_policy_versions_end_the_attempt_before_launch() {
     assert_eq!(w.reservations(job).await[0].0, "RELEASED");
 }
 
-/// A job no machine can run stays QUEUED with a plain reason; GET /queue shows its position.
+/// A job no machine can ever run fails at once (GS-1); one that waits for a busy machine stays
+/// QUEUED with a plain reason, and GET /queue shows its position.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs PostgreSQL (just test-integration)"]
-async fn unsatisfiable_jobs_wait_with_a_reason_and_the_queue_shows_them() {
+async fn unsatisfiable_jobs_fail_busy_ones_wait_and_the_queue_shows_them() {
     let w = World::start(false).await;
     let _m = w.agent(1).await;
     let busy = w.queue(1).await;
     w.running(busy).await;
     let waits = w.queue(1).await;
     let never = w.queue(9).await;
-    w.until("both reasons", || async {
-        w.job(waits).await.state_reason.is_some() && w.job(never).await.state_reason.is_some()
+    let failed = w.wait_state(never, "FAILED").await;
+    assert_eq!(failed.failure_class.as_deref(), Some("USER_CONFIG"));
+    let r = failed.state_reason.unwrap();
+    assert_eq!(r["code"], "MRL-CAP-210", "{r}");
+    let msg = r["message"].as_str().unwrap();
+    assert!(
+        msg.contains("9 GPU(s)") && msg.contains("1 GPU(s) in all"),
+        "{r}"
+    );
+    assert!(w.reservations(never).await.is_empty());
+    assert_eq!(w.events(never).await.last().unwrap(), "job.failed");
+    w.until("a reason", || async {
+        w.job(waits).await.state_reason.is_some()
     })
     .await;
     let r = w.job(waits).await.state_reason.unwrap();
     assert_eq!(r["code"], "MRL-QUOTA-210", "{r}");
-    let r = w.job(never).await.state_reason.unwrap();
-    assert_eq!(r["code"], "MRL-CAP-210", "{r}");
-    assert!(r["message"].as_str().unwrap().contains("9 GPU(s)"), "{r}");
 
     let q = w
         .get(&format!("/api/v1/queue?pool={}", PoolId::from_uuid(w.pool)))
         .await;
     assert_eq!(q.status, 200, "{}", q.text());
     let q = q.json();
-    assert_eq!(q["total"], 2);
+    assert_eq!(q["total"], 1);
     assert_eq!(q["jobs"][0]["job_id"], JobId::from_uuid(waits).to_string());
     assert_eq!(q["jobs"][0]["position"], 1);
-    assert_eq!(q["jobs"][1]["reason_code"], "MRL-CAP-210");
     let missing = w
         .get(&format!("/api/v1/queue?pool={}", PoolId::new()))
         .await;
     assert_eq!(missing.status, 404);
     let bad = w.get("/api/v1/queue?pool=nope").await;
     assert_eq!(bad.status, 422);
+    w.invariants().await;
+}
+
+/// GS-1: a job waits, never fails, while a machine that could hold it is offline, a GPU it
+/// needs is missing for now, or no machine is registered yet; too many CPU cores fails.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL (just test-integration)"]
+async fn a_job_that_could_fit_later_waits_and_one_that_never_can_fails() {
+    async fn queued(w: &World, job: Uuid) -> Value {
+        w.until("a reason", || async {
+            w.job(job).await.state_reason.is_some()
+        })
+        .await;
+        let j = w.job(job).await;
+        assert_eq!(j.state, "QUEUED", "{:?}", j.state_reason);
+        j.state_reason.unwrap()
+    }
+    let w = World::start(false).await;
+    let early = w.queue(1).await;
+    assert!(queued(&w, early).await["message"]
+        .as_str()
+        .unwrap()
+        .contains("no machines yet"));
+    let mut m = w.agent(1).await;
+    w.running(early).await;
+
+    // The only GPU is missing for now (dropped off the bus): the job waits for it.
+    sqlx::query("UPDATE gpu_devices SET present = false WHERE node_id = $1")
+        .bind(m.node)
+        .execute(w.db.pool())
+        .await
+        .unwrap();
+    let missing = w.queue(1).await;
+    assert_eq!(queued(&w, missing).await["code"], "MRL-CAP-210");
+    sqlx::query("UPDATE gpu_devices SET present = true WHERE node_id = $1")
+        .bind(m.node)
+        .execute(w.db.pool())
+        .await
+        .unwrap();
+
+    // The machine is offline: a job it could hold waits for it.
+    m.disconnect().await;
+    w.until("the machine is offline", || async {
+        sqlx::query_scalar::<_, String>("SELECT status FROM compute_nodes WHERE id = $1")
+            .bind(m.node)
+            .fetch_one(w.db.pool())
+            .await
+            .unwrap()
+            != "ONLINE"
+    })
+    .await;
+    let offline = w.queue(1).await;
+    assert_eq!(queued(&w, offline).await["code"], "MRL-QUOTA-210");
+
+    // More CPU than the machine has in all: fails, offline or not.
+    let cores = w
+        .queue_with(
+            json!({"roles": [{"role": "trainer", "replicas": 1, "gpu_count": 0,
+                "cpu_millis": 100_000_000, "mem_bytes": 1 << 20}]}),
+            None,
+        )
+        .await;
+    let failed = w.wait_state(cores, "FAILED").await;
+    let r = failed.state_reason.unwrap();
+    assert!(r["message"].as_str().unwrap().contains("in all"), "{r}");
+    assert_eq!(w.job(offline).await.state, "QUEUED");
     w.invariants().await;
 }
 
@@ -2572,7 +2646,11 @@ async fn queue_backfills_a_mixed_cpu_gpu_job() {
         None,
     ).await;
     w.running(mixed).await;
-    assert_eq!(w.job(first).await.state, "QUEUED");
+    // 2 GPUs on a 1-GPU machine can never fit: it ends instead of waiting (GS-1).
+    assert_eq!(
+        w.wait_state(first, "FAILED").await.failure_class.as_deref(),
+        Some("USER_CONFIG")
+    );
     let launches = m.script.launches();
     let dir = tempfile::tempdir().unwrap();
     let spec =

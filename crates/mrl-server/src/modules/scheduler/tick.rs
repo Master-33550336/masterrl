@@ -832,6 +832,61 @@ async fn set_reason(
     Ok(())
 }
 
+/// True while what `pool` can hold may still grow: a machine waits for approval, or (for a
+/// GPU job) a GPU is missing or not healthy right now (hot, quarantined). A job too big for
+/// the pool waits then instead of failing.
+async fn may_grow(core: &Core, pool: Uuid, gpus: bool) -> Result<bool, SchedError> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM compute_nodes WHERE pool_id = $1 AND status = 'ENROLLING')
+             OR ($2 AND EXISTS (SELECT 1 FROM gpu_devices g JOIN compute_nodes n ON n.id = g.node_id
+                  WHERE n.pool_id = $1 AND n.status NOT IN ('DECOMMISSIONED','ENROLLING')
+                    AND g.parent_device_id IS NULL AND NOT (g.present AND g.health = 'OK')))",
+    )
+    .bind(pool)
+    .bind(gpus)
+    .fetch_one(core.db.pool())
+    .await?)
+}
+
+/// Ends a QUEUED job no machine can ever hold: FAILED (`USER_CONFIG`, MRL-CAP-210) with the
+/// reason. The job machine has no QUEUED → FAILED step, so the job passes through ALLOCATING
+/// in the same transaction with nothing held (ADR draft "sched": never-fit jobs fail).
+async fn fail_never_fits(core: &Core, job: &JobRow, message: &str) -> Result<(), SchedError> {
+    let mut tx = core.db.begin().await?;
+    let Some(row) = JobTransitions::lock(&mut tx, job.org_id, job.id).await? else {
+        return Ok(());
+    };
+    if row.job_state()? != JobState::Queued || row.state_version != job.state_version {
+        return Ok(());
+    }
+    let placed = JobTransitions::apply(
+        &mut tx,
+        &row,
+        JobEvent::Place,
+        Owner::Scheduler,
+        JobChange::default(),
+    )
+    .await?;
+    let failed = JobTransitions::apply(
+        &mut tx,
+        &placed,
+        JobEvent::Fail,
+        Owner::Jobs,
+        JobChange {
+            reason: Some(json!({ "code": codes::NEVER_FITS.to_string(), "message": message })),
+            failure: Some(mrl_domain::failure::FailureCode::class_only(
+                FailureClass::UserConfig,
+            )),
+        },
+    )
+    .await?;
+    core.audit_job(&mut tx, &failed, "scheduler.never_fits")
+        .await?;
+    tx.commit().await?;
+    tracing::info!(job = %JobId::from_uuid(job.id), "job can never fit; failed");
+    Ok(())
+}
+
 /// Machines earlier attempts of `job` failed on with a class that asks for another machine.
 async fn avoid(core: &Core, job: Uuid) -> Result<Vec<Uuid>, SchedError> {
     avoid_nodes(&core.db, job).await
@@ -985,6 +1040,10 @@ async fn place_one(
             why = Some((rank, code, msg));
         }
     };
+    // GS-1: the reason while every pool open to the job can never hold it; `could_wait` once
+    // any pool might (held back, busy, or some other refusal).
+    let mut never: Option<String> = None;
+    let mut could_wait = false;
     for pool in pools {
         match core.pipeline.admit(q, pool).await? {
             Admission::Admit => {}
@@ -992,6 +1051,7 @@ async fn place_one(
                 let rank = if code == codes::NO_POOL.to_string() {
                     0
                 } else {
+                    could_wait = true;
                     1
                 };
                 keep(rank, code, message);
@@ -1065,6 +1125,7 @@ async fn place_one(
                     }
                     None => {
                         // Taken meanwhile: read the pool again next time.
+                        could_wait = true;
                         capacity.remove(&pool.id);
                         keep(
                             3,
@@ -1074,10 +1135,34 @@ async fn place_one(
                     }
                 }
             }
-            Err(Fit::Busy(msg)) => keep(3, codes::WAITING_FOR_MACHINE.to_string(), msg),
-            Err(Fit::Never(msg)) => keep(2, codes::NEVER_FITS.to_string(), msg),
+            Err(Fit::Busy(msg)) => {
+                could_wait = true;
+                keep(3, codes::WAITING_FOR_MACHINE.to_string(), msg);
+            }
+            Err(Fit::Never(msg)) => {
+                let all = capacity
+                    .get(&pool.id)
+                    .map(Vec::as_slice)
+                    .unwrap_or_default();
+                let packed = topology == Topology::Packed
+                    && !crate::modules::gang::requested(&job.resource_request);
+                let too_big = packed
+                    .then(|| super::placement::never_fits(&demand, all))
+                    .flatten();
+                match too_big {
+                    Some(r) if !may_grow(core, pool.id, demand.gpus() > 0).await? => {
+                        never.get_or_insert(r);
+                    }
+                    _ => could_wait = true,
+                }
+                keep(2, codes::NEVER_FITS.to_string(), msg);
+            }
             Err(Fit::Placed(_)) => unreachable!("across_nodes returns only refusals on error"),
         }
+    }
+    if let Some(msg) = never.filter(|_| !could_wait) {
+        fail_never_fits(core, job, &msg).await?;
+        return Ok(false);
     }
     let (_, code, msg) = why.unwrap_or((
         0,

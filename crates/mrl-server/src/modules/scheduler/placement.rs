@@ -242,6 +242,38 @@ fn allowed(demand: &Demand, node: &NodeCapacity) -> Result<(), String> {
     Ok(())
 }
 
+/// Why no machine of `nodes` could ever hold `demand`: every one is short of CPU, memory or
+/// matching GPUs in all (not just free now). The reason names what the largest machine
+/// lacks and its totals. `None` while any machine could (even one busy, offline or
+/// draining), while one has not reported its hardware yet, or when there are no machines (a
+/// first machine is often added after the first run is submitted).
+pub(crate) fn never_fits(demand: &Demand, nodes: &[NodeCapacity]) -> Option<String> {
+    if nodes
+        .iter()
+        .any(|n| n.cpu_millis_total == 0 || n.mem_bytes_total == 0)
+    {
+        return None;
+    }
+    let largest = |n: &NodeCapacity| (n.gpus.len(), n.cpu_millis_total, n.mem_bytes_total);
+    let mut best: Option<(&NodeCapacity, String)> = None;
+    for node in nodes {
+        let why = assign(demand, node, false).err()?;
+        if best
+            .as_ref()
+            .is_none_or(|(b, _)| largest(node) > largest(b))
+        {
+            best = Some((node, why));
+        }
+    }
+    let (node, why) = best?;
+    Some(format!(
+        "No machine in this pool can ever run this job: it needs {why}. The largest machine has {:.1} CPU cores, {} of memory and {} GPU(s) in all. Ask for less, or add a machine that has enough, then submit the job again.",
+        node.cpu_millis_total as f64 / 1000.0,
+        gib(node.mem_bytes_total),
+        node.gpus.len()
+    ))
+}
+
 impl PlacementStrategy for SingleNodePacking {
     fn name(&self) -> &'static str {
         super::pipeline::DEFAULT_PLACEMENT
@@ -462,6 +494,39 @@ mod tests {
         let mut multi = want(1);
         multi.roles[0].replicas = 2;
         assert!(matches!(s.place(&multi, &nodes, &h), Fit::Never(_)));
+    }
+
+    #[test]
+    fn never_fits_only_when_no_machine_has_enough_in_all() {
+        let mut d = want(1);
+        d.roles[0].cpu_millis = 40_000;
+        let mut small = fragmented(1, 2, 2);
+        small.cpu_millis_total = 4_000;
+        let big = fragmented(2, 4, 4);
+        let why = never_fits(&d, &[small.clone(), big.clone()]).expect("never fits");
+        assert!(
+            why.contains("40.0 CPU cores (the machine has 32.0 in all)"),
+            "{why}"
+        );
+        assert!(
+            why.contains("32.0 CPU cores, 256.0 GiB of memory and 4 GPU(s) in all"),
+            "{why}"
+        );
+        let why = never_fits(&want(9), std::slice::from_ref(&big)).expect("never fits");
+        assert!(why.contains("9 GPU(s)"), "{why}");
+        // A machine that could hold it, even busy, offline or draining: it waits.
+        let mut away = big.clone();
+        away.schedulable = false;
+        for g in &mut away.gpus {
+            g.free = false;
+        }
+        away.cpu_millis_free = 0;
+        assert_eq!(never_fits(&want(4), &[small.clone(), away]), None);
+        // No machines yet, or one that has not reported its hardware: it waits.
+        assert_eq!(never_fits(&d, &[]), None);
+        let mut unknown = big;
+        unknown.cpu_millis_total = 0;
+        assert_eq!(never_fits(&d, &[small, unknown]), None);
     }
 
     #[test]
