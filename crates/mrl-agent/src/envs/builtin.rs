@@ -16,7 +16,7 @@ const RL_REFERENCE_PREFIX: &str = ".mrl-rl-reference-";
 pub(crate) const EMBEDDED_RL_REFERENCE_VERSION: &str = "0.1.0";
 const PREFIX: &str = ".mrl-builtin-";
 const TRL_PREFIX: &str = ".mrl-trl-";
-pub(crate) const EMBEDDED_TRL_VERSION: &str = "0.2.5";
+pub(crate) const EMBEDDED_TRL_VERSION: &str = "0.2.6";
 
 fn digest(files: &[(&str, &[u8])]) -> String {
     let mut manifest = String::new();

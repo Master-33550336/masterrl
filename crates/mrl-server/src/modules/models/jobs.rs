@@ -91,6 +91,19 @@ pub struct ImportModel {
     pub convert_pickle: bool,
 }
 
+/// `POST /checkpoints/{ckpt}:promote` body (S08-T06 `{model, name?}`). Give one of the two;
+/// an empty body adds the version to the model named after the run.
+#[derive(Debug, Clone, Default, Deserialize, Serialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PromoteCheckpoint {
+    /// An existing model of the project (`mdl_…`) to add the new version to.
+    #[serde(default)]
+    pub model: Option<String>,
+    /// The model by name, created when missing.
+    #[serde(default)]
+    pub name: Option<String>,
+}
+
 /// `POST /model-versions/{mv}:merge-adapter` body.
 #[derive(Debug, Clone, Default, Deserialize, Serialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -1068,12 +1081,16 @@ async fn checkpoint_export(
 
 #[utoipa::path(post, path = "/checkpoints/{ckpt}:promote", operation_id = "promote_checkpoint", tag = "models",
     params(("ckpt" = String, Path, description = "Checkpoint id, `ckpt_…`.")),
-    responses((status = 202, description = "The new IMPORTING version, in the model named after the run.", body = ModelVersionInfo),
-              (status = 409, description = "Not COMMITTED, its bytes changed, or no safetensors weights (MRL-MODEL-265).", body = crate::error::Problem)))]
+    request_body(content = Option<PromoteCheckpoint>, description = "The target model; empty: the model named after the run."),
+    responses((status = 202, description = "The new IMPORTING version, in the chosen model.", body = ModelVersionInfo),
+              (status = 404, description = "No such model in this project.", body = crate::error::Problem),
+              (status = 409, description = "Not COMMITTED, its bytes changed, still being verified (MRL-STATE-988), or no safetensors weights (MRL-MODEL-265).", body = crate::error::Problem),
+              (status = 422, description = "Both `model` and `name`, or a bad name.", body = crate::error::Problem)))]
 /// `POST /checkpoints/{ckpt}:promote` (P23's route; `row` is authorized for
 /// `checkpoints.read` in `scope`): after a full re-hash, the checkpoint's safetensors model
-/// files become a new EXPERIMENTAL version of the model named after the run, inspected by an
-/// import job (which copies the files, so checkpoint retention can't take them away).
+/// files become a new EXPERIMENTAL version of the chosen model (`body`; default: the model
+/// named after the run), inspected by an import job (which copies the files, so checkpoint
+/// retention can't take them away).
 pub async fn promote(
     state: &AppState,
     ctx: &RequestContext,
@@ -1081,7 +1098,20 @@ pub async fn promote(
     row: CheckpointRow,
     (org, project): (Uuid, Uuid),
     headers: &HeaderMap,
+    body: Option<Value>,
 ) -> Result<Response, JobsError> {
+    let body: PromoteCheckpoint = match body {
+        None | Some(Value::Null) => PromoteCheckpoint::default(),
+        Some(v) => serde_json::from_value(v).map_err(|e| {
+            invalid(
+                "/",
+                &format!("The request body does not fit this action: {e}."),
+            )
+        })?,
+    };
+    if body.model.is_some() && body.name.is_some() {
+        return Err(invalid("/name", "Give `model` or `name`, not both."));
+    }
     let res = scope::resource(
         "project",
         Some(mrl_domain::ids::ProjectId::from_uuid(project).to_string()),
@@ -1090,7 +1120,7 @@ pub async fn promote(
     );
     scope::authorize(state, ctx, "models.import", &res).await?;
     let ckpt = mrl_domain::ids::CheckpointId::from_uuid(row.id).to_string();
-    let submission = Submission::new((org, project), ctx, headers, "promote", &ckpt, &())?;
+    let submission = Submission::new((org, project), ctx, headers, "promote", &ckpt, &body)?;
     if let Some(replay) = submission.replay(service.db()).await? {
         return Ok(replay);
     }
@@ -1135,10 +1165,22 @@ pub async fn promote(
         })
         .take(128)
         .collect();
-    let model = if model.is_empty() {
-        "promoted".into()
-    } else {
-        model
+    let model = match (body.model, body.name) {
+        (Some(id), _) => {
+            let id: mrl_domain::ids::ModelId = scope::parse_id(&id, "model")?;
+            sqlx::query_scalar(
+                "SELECT name FROM models WHERE id = $1 AND org_id = $2 AND project_id = $3",
+            )
+            .bind(id.as_uuid())
+            .bind(org)
+            .bind(project)
+            .fetch_optional(service.db().pool())
+            .await?
+            .ok_or_else(|| JobsError::not_found("model"))?
+        }
+        (None, Some(name)) => name,
+        (None, None) if model.is_empty() => "promoted".into(),
+        (None, None) => model,
     };
     // Continuing a registered adapter still produces weights relative to its full base.
     let starting = match base {

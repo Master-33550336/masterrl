@@ -15,12 +15,15 @@
 //! handler. Side effects written in that transaction happen exactly once.
 //!
 //! **Failures.** A failing event is retried with exponential backoff; it blocks only its
-//! consumer. After `max_attempts` it is quarantined (set aside, MRL-INTERNAL-115), the alert
-//! hook runs and delivery goes on.
+//! consumer. After `max_attempts` it is quarantined (set aside, MRL-INTERNAL-115): a system
+//! alert (`events.parked`, one per consumer and org) is raised in the same transaction, the
+//! alert hook runs and delivery goes on. [`Dispatcher::replay`] delivers the parked events
+//! again (the alert's `:replay` action); resolving the alert dismisses them.
 
 use super::metrics::EventMetrics;
 use super::outbox::Event;
 use crate::db::{codes, Db, DbError, LeaderElection, Tx};
+use crate::modules::alerts::{AlertScope, AlertSink, NewAlert, Severity};
 use async_trait::async_trait;
 use futures_util::FutureExt;
 use sqlx::postgres::PgListener;
@@ -68,6 +71,89 @@ pub struct Quarantined {
 
 /// Called once per quarantined event, after it was set aside.
 pub type AlertHook = Arc<dyn Fn(&Quarantined) + Send + Sync>;
+
+/// The code of the system alert raised for parked events.
+pub const PARKED_ALERT: &str = "events.parked";
+
+/// What [`Dispatcher::replay`] did.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Replayed {
+    /// Events delivered this time.
+    pub delivered: u32,
+    /// Why the next event failed again; replay stops there to keep the order.
+    pub error: Option<String>,
+    /// Events still parked.
+    pub left: i64,
+}
+
+/// The parked-event alert key of `consumer` (one live alert per consumer and org).
+fn parked_key(consumer: &str) -> String {
+    format!("events:parked:{consumer}")
+}
+
+/// Parked events of `consumer` in `org` (nil = events without an org), oldest first.
+const PARKED: &str = "FROM outbox_failures f JOIN outbox_events o ON o.event_id = f.event_id
+     WHERE f.consumer = $1 AND f.quarantined_at IS NOT NULL
+       AND COALESCE(o.org_id, '00000000-0000-0000-0000-000000000000') = $2";
+
+/// Raises (or refreshes) the parked-event alert of `consumer` in `org`, or resolves it when
+/// nothing is parked any more.
+async fn park_alert(
+    tx: &mut Tx,
+    consumer: &str,
+    org: Uuid,
+    last: Option<(&Event, i32, &str)>,
+    by: &str,
+) -> Result<(), DbError> {
+    let left: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT count(*) {PARKED}")))
+        .bind(consumer)
+        .bind(org)
+        .fetch_one(&mut **tx)
+        .await?;
+    if left == 0 {
+        AlertSink::resolve(tx, org, &parked_key(consumer), by).await?;
+        return Ok(());
+    }
+    let mut details = serde_json::json!({ "consumer": consumer, "parked": left });
+    if let Some((e, attempts, error)) = last {
+        details["event_id"] = e.event_id.to_string().into();
+        details["event_type"] = e.event_type.clone().into();
+        details["attempts"] = attempts.into();
+        details["error"] = error.into();
+    }
+    AlertSink::fire(
+        tx,
+        &NewAlert {
+            org,
+            project: None,
+            scope: AlertScope::System,
+            source: "system",
+            code: PARKED_ALERT.to_owned(),
+            severity: Severity::Error,
+            title: "A background step kept failing, so its events were set aside.".to_owned(),
+            details,
+            dedup_key: parked_key(consumer),
+        },
+    )
+    .await?;
+    Ok(())
+}
+
+/// Dismisses the parked events of `consumer` in `org`: they are never delivered again and
+/// retention may delete them. Returns how many were dismissed.
+pub async fn dismiss_parked(tx: &mut Tx, consumer: &str, org: Uuid) -> Result<u64, DbError> {
+    // A parked row whose event is already gone (parked before retention kept them) goes too.
+    Ok(sqlx::query(
+        "DELETE FROM outbox_failures f WHERE f.consumer = $1 AND f.quarantined_at IS NOT NULL
+           AND NOT EXISTS (SELECT 1 FROM outbox_events o WHERE o.event_id = f.event_id
+             AND COALESCE(o.org_id, '00000000-0000-0000-0000-000000000000') <> $2)",
+    )
+    .bind(consumer)
+    .bind(org)
+    .execute(&mut **tx)
+    .await?
+    .rows_affected())
+}
 
 /// Dispatcher tuning.
 #[derive(Debug, Clone)]
@@ -266,7 +352,7 @@ impl Dispatcher {
         let mut outcome = if full { Round::More } else { Round::Idle };
         for e in by_id.values() {
             if c.accepts(&e.event_type) {
-                if let Err(err) = self.deliver(c, e).await {
+                if let Err(err) = self.deliver(c, e, false).await {
                     if let Some(delay) = self.failed(c, e, &err).await? {
                         outcome = Round::Retry(delay);
                         break;
@@ -314,9 +400,37 @@ impl Dispatcher {
         .await?)
     }
 
-    /// One delivery: dedup row and handler in one transaction.
-    async fn deliver(&self, c: &dyn EventConsumer, e: &Event) -> Result<(), ConsumerError> {
+    /// One delivery: dedup row and handler in one transaction. Returns whether the handler
+    /// ran. A replay first claims the parked row (a concurrent replay, or a dismiss, leaves
+    /// nothing to claim, so the handler doesn't run), then drops the dedup row the quarantine
+    /// wrote. A failed replay rolls back, so the event stays parked.
+    async fn deliver(
+        &self,
+        c: &dyn EventConsumer,
+        e: &Event,
+        replay: bool,
+    ) -> Result<bool, ConsumerError> {
         let mut tx = self.db.begin().await?;
+        if replay {
+            let claimed = sqlx::query(
+                "DELETE FROM outbox_failures
+                  WHERE consumer = $1 AND event_id = $2 AND quarantined_at IS NOT NULL",
+            )
+            .bind(c.name())
+            .bind(e.event_id)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected()
+                == 1;
+            if !claimed {
+                return Ok(false);
+            }
+            sqlx::query("DELETE FROM processed_events WHERE consumer = $1 AND event_id = $2")
+                .bind(c.name())
+                .bind(e.event_id)
+                .execute(&mut *tx)
+                .await?;
+        }
         let fresh = sqlx::query(
             "INSERT INTO processed_events (consumer, event_id) VALUES ($1, $2)
              ON CONFLICT DO NOTHING",
@@ -328,7 +442,7 @@ impl Dispatcher {
         .rows_affected()
             == 1;
         if !fresh {
-            return Ok(());
+            return Ok(false);
         }
         // A panicking handler counts as a failure instead of stopping the dispatcher.
         match AssertUnwindSafe(c.handle(&mut tx, e)).catch_unwind().await {
@@ -337,7 +451,7 @@ impl Dispatcher {
         }
         tx.commit().await?;
         self.metrics.delivered(c.name());
-        Ok(())
+        Ok(true)
     }
 
     /// Records a failure. `Some(delay)`: retry later. `None`: quarantined, go on.
@@ -383,6 +497,8 @@ impl Dispatcher {
         .bind(e.event_id)
         .execute(&mut *tx)
         .await?;
+        let org = e.org_id.unwrap_or_else(Uuid::nil);
+        park_alert(&mut tx, c.name(), org, Some((e, attempts, &text)), "system").await?;
         tx.commit().await?;
         self.metrics.quarantined(c.name());
         tracing::error!(code = codes::EVENT_QUARANTINED, consumer = c.name(), event_id = %e.event_id,
@@ -395,6 +511,73 @@ impl Dispatcher {
             error: text,
         });
         Ok(None)
+    }
+
+    /// Delivers the parked events of `consumer` in `org` again, oldest first, and stops at the
+    /// first that fails. Then the parked-event alert is refreshed, or resolved by `by` when
+    /// nothing is left. Replayed events may arrive after later events of their aggregate.
+    pub async fn replay(&self, consumer: &str, org: Uuid, by: &str) -> Result<Replayed, DbError> {
+        let mut out = Replayed::default();
+        let Some(c) = self.consumers.iter().find(|c| c.name() == consumer) else {
+            out.error = Some(format!(
+                "This build has no event consumer named {consumer:?}."
+            ));
+            out.left = sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT count(*) {PARKED}")))
+                .bind(consumer)
+                .bind(org)
+                .fetch_one(self.db.pool())
+                .await?;
+            return Ok(out);
+        };
+        let parked: Vec<Event> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT {} {PARKED} ORDER BY o.id",
+            columns!()
+        )))
+        .bind(consumer)
+        .bind(org)
+        .fetch_all(self.db.pool())
+        .await?;
+        let mut last = None;
+        for e in &parked {
+            match self.deliver(c.as_ref(), e, true).await {
+                Ok(ran) => out.delivered += u32::from(ran),
+                Err(err) => {
+                    let text: String = err.to_string().chars().take(2000).collect();
+                    let attempts: i32 = sqlx::query_scalar(
+                        "UPDATE outbox_failures SET attempts = attempts + 1, last_error = $3,
+                                updated_at = now()
+                          WHERE consumer = $1 AND event_id = $2 RETURNING attempts",
+                    )
+                    .bind(consumer)
+                    .bind(e.event_id)
+                    .bind(&text)
+                    .fetch_optional(self.db.pool())
+                    .await?
+                    .unwrap_or(0);
+                    tracing::warn!(consumer, event_id = %e.event_id, event_type = %e.event_type,
+                        error = %text, "a replayed event failed again");
+                    last = Some((e, attempts, text));
+                    break;
+                }
+            }
+        }
+        let mut tx = self.db.begin().await?;
+        park_alert(
+            &mut tx,
+            consumer,
+            org,
+            last.as_ref().map(|(e, n, t)| (*e, *n, t.as_str())),
+            by,
+        )
+        .await?;
+        out.left = sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT count(*) {PARKED}")))
+            .bind(consumer)
+            .bind(org)
+            .fetch_one(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        out.error = last.map(|(_, _, t)| t);
+        Ok(out)
     }
 
     async fn cursor(&self, consumer: &str) -> Result<Cursor, DbError> {

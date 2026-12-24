@@ -19,7 +19,8 @@ mod outbox;
 mod retention;
 
 pub use dispatcher::{
-    AlertHook, ConsumerError, Dispatcher, DispatcherOptions, EventConsumer, Quarantined,
+    dismiss_parked, AlertHook, ConsumerError, Dispatcher, DispatcherOptions, EventConsumer,
+    Quarantined, Replayed, PARKED_ALERT,
 };
 pub use metrics::EventMetrics;
 pub use outbox::{Event, NewEvent, OutboxWriter, CHANNEL};
@@ -47,15 +48,13 @@ impl EventsModule {
     /// The module with these consumers and default dispatcher options.
     pub fn new(db: Db, consumers: Vec<Arc<dyn EventConsumer>>) -> Self {
         let dispatcher = Dispatcher::new(db.clone(), consumers);
-        Self::with_dispatcher(db, dispatcher)
+        Self::with_dispatcher(db, Arc::new(dispatcher))
     }
 
-    /// The module with a dispatcher built by the caller (options, alert hook).
-    pub fn with_dispatcher(db: Db, dispatcher: Dispatcher) -> Self {
-        Self {
-            db,
-            dispatcher: Arc::new(dispatcher),
-        }
+    /// The module with a dispatcher built by the caller (options, alert hook), which it may
+    /// share with the alerts module for replays.
+    pub fn with_dispatcher(db: Db, dispatcher: Arc<Dispatcher>) -> Self {
+        Self { db, dispatcher }
     }
 }
 

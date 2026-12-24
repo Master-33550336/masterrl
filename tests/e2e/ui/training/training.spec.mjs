@@ -310,10 +310,18 @@ test('Advanced refusal, training, live loss, pause, resume, promotion and restar
       await route.fulfill({ response });
     }
   });
-  await promote.click();
+  // The dialog asks for the target model; empty keeps the model named after the run.
+  const submitPromotion = async () => {
+    await promote.click();
+    await page
+      .getByRole('dialog', { name: 'Promote to Model Registry' })
+      .getByRole('button', { name: 'Promote', exact: true })
+      .click();
+  };
+  await submitPromotion();
   await expect.poll(() => firstPromotion).toMatch(/^mv_/);
   await expect(promote).toBeEnabled({ timeout: 120_000 });
-  await promote.click();
+  await submitPromotion();
   await expect(page.getByRole('link', { name: 'Open model version' })).toHaveAttribute(
     'href',
     '#/model-versions/' + firstPromotion,

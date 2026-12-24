@@ -51,8 +51,9 @@ errors:
     why: A part of the server could not handle this event. The server kept going with the next events.
     what_to_do:
       steps:
-        - Check the server log for the event id and the last error.
-        - Send them to support so they can fix the cause and replay the event.
+        - Open the `events.parked` alert. It names the failing step, the event and the last error.
+        - Fix the cause (often a machine, a disk or a setting), then replay the alert with `POST /api/v1/alerts/<id>:replay`.
+        - If the events are no longer needed, resolve the alert instead. They are then not delivered again.
 
   - code: MRL-ENV-110
     title: The app's database programs are missing.
@@ -84,3 +85,11 @@ errors:
     what_to_do:
       steps:
         - Try again in a few seconds.
+
+  - code: MRL-STATE-984
+    title: Only alerts about set-aside events can be replayed.
+    why: Replay delivers events that the server set aside after they failed many times. This alert is about something else.
+    what_to_do:
+      steps:
+        - Use Acknowledge or Resolve for this alert.
+        - To replay events, open an alert with the code `events.parked`.

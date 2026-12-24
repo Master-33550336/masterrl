@@ -54,8 +54,31 @@ paths:
     post:
       tags:
       - alerts
-      summary: '`POST /alerts/{alr}:ack` and `POST /alerts/{alr}:resolve`.'
+      summary: '`POST /alerts/{alr}:ack`, `POST /alerts/{alr}:resolve` and `POST /alerts/{alr}:replay`.'
       operationId: ack_alert
+      parameters:
+      - name: alr
+        in: path
+        description: '`alr_…`'
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AlertView'
+        '404':
+          description: No such alert
+        '409':
+          description: The alert is resolved (MRL-STATE-220)
+  /api/v1/alerts/{alr}:replay:
+    post:
+      tags:
+      - alerts
+      summary: Deliver an `events.parked` alert's set-aside events again (409 MRL-STATE-984 for other alerts).
+      operationId: replay_alert
       parameters:
       - name: alr
         in: path
@@ -700,8 +723,9 @@ paths:
       summary: |-
         `POST /checkpoints/{ckpt}:promote` (P23's route; `row` is authorized for
         `checkpoints.read` in `scope`): after a full re-hash, the checkpoint's safetensors model
-        files become a new EXPERIMENTAL version of the model named after the run, inspected by an
-        import job (which copies the files, so checkpoint retention can't take them away).
+        files become a new EXPERIMENTAL version of the chosen model (`body`; default: the model
+        named after the run), inspected by an import job (which copies the files, so checkpoint
+        retention can't take them away).
       operationId: promote_checkpoint
       parameters:
       - name: ckpt
@@ -710,15 +734,35 @@ paths:
         required: true
         schema:
           type: string
+      requestBody:
+        description: 'The target model; empty: the model named after the run.'
+        content:
+          application/json:
+            schema:
+              oneOf:
+              - $ref: '#/components/schemas/PromoteCheckpoint'
+              - type: 'null'
       responses:
         '202':
-          description: The new IMPORTING version, in the model named after the run.
+          description: The new IMPORTING version, in the chosen model.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ModelVersionInfo'
+        '404':
+          description: No such model in this project.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '409':
-          description: Not COMMITTED, its bytes changed, or no safetensors weights (MRL-MODEL-265).
+          description: Not COMMITTED, its bytes changed, still being verified (MRL-STATE-988), or no safetensors weights (MRL-MODEL-265).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: Both `model` and `name`, or a bad name.
           content:
             application/json:
               schema:
@@ -729,7 +773,9 @@ paths:
       - checkpoints
       summary: |-
         `POST /checkpoints/{ckpt}:verify` (axum sees `/checkpoints/{ckpt}` with the action in the
-        segment): re-reads every stored byte (`full_rehash`).
+        segment): re-reads every stored byte (`full_rehash`) in the background. 200 when it finished
+        within a few seconds; 202 while it still runs (poll `GET /checkpoints/{ckpt}` until
+        `verified_at` changes or the state is CORRUPT).
       operationId: verify_checkpoint
       parameters:
       - name: ckpt
@@ -741,6 +787,12 @@ paths:
       responses:
         '200':
           description: 'The checkpoint afterwards: COMMITTED at `full_rehash`, or CORRUPT with the reason.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CheckpointInfo'
+        '202':
+          description: 'Still re-reading the files in the background: the checkpoint as it is now.'
           content:
             application/json:
               schema:
@@ -2429,6 +2481,7 @@ paths:
       tags:
       - jobs
       summary: '`GET /jobs`'
+      description: '`filter` fields: `state`, `kind`, `created_by` (text) and `created_at` (time).'
       operationId: list_jobs
       parameters:
       - name: limit
@@ -2461,9 +2514,25 @@ paths:
         required: false
         schema:
           type: string
+      - name: filter
+        in: query
+        description: |-
+          Filter expression, like `state in (RUNNING,QUEUED) and created_at >= "2026-01-31T00:00:00Z"`.
+          The operation lists the fields it takes.
+        required: false
+        schema:
+          type: string
+      - name: order_by
+        in: query
+        description: |-
+          `created_at desc` (default, newest first) or `created_at asc`. Keep it the same while
+          paging.
+        required: false
+        schema:
+          type: string
       responses:
         '200':
-          description: A page of jobs, newest first.
+          description: A page of jobs, newest first unless `order_by` says otherwise.
           content:
             application/json:
               schema:
@@ -3635,6 +3704,94 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Problem'
+  /api/v1/orgs/{org}/settings:
+    get:
+      tags:
+      - tenancy
+      operationId: org_settings
+      parameters:
+      - name: org
+        in: path
+        description: '`org_…`'
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          headers:
+            ETag:
+              schema:
+                type: string
+              description: Send as `If-Match` to change the settings.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrgSettings'
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+    patch:
+      tags:
+      - tenancy
+      summary: |-
+        Replace the settings named in the body. Workspaces must belong to the org. With
+        `If-Match`, a change made since that `ETag` was read answers 412.
+      operationId: set_org_settings
+      parameters:
+      - name: org
+        in: path
+        description: '`org_…`'
+        required: true
+        schema:
+          type: string
+      - name: If-Match
+        in: header
+        description: The `ETag` from the last read.
+        required: false
+        schema:
+          type:
+          - string
+          - 'null'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OrgSettingsPatch'
+        required: true
+      responses:
+        '200':
+          headers:
+            ETag:
+              schema:
+                type: string
+              description: The new `ETag`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrgSettings'
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '412':
+          description: '`If-Match` is stale.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/orgs/{org}/workspaces:
     get:
       tags:
@@ -3988,6 +4145,9 @@ paths:
       tags:
       - datasets
       summary: '`GET /projects/{prj}/datasets`.'
+      description: |-
+        `filter` fields: `name`, `license`, `sensitivity`, `eval_set`, `created_by` (text) and
+        `created_at`, `updated_at` (time).
       operationId: list_datasets
       parameters:
       - name: prj
@@ -4008,9 +4168,25 @@ paths:
         required: false
         schema:
           type: string
+      - name: filter
+        in: query
+        description: |-
+          Filter expression, like `state in (RUNNING,QUEUED) and created_at >= "2026-01-31T00:00:00Z"`.
+          The operation lists the fields it takes.
+        required: false
+        schema:
+          type: string
+      - name: order_by
+        in: query
+        description: |-
+          `created_at desc` (default, newest first) or `created_at asc`. Keep it the same while
+          paging.
+        required: false
+        schema:
+          type: string
       responses:
         '200':
-          description: The project's datasets, newest first.
+          description: The project's datasets, newest first unless `order_by` says otherwise.
           content:
             application/json:
               schema:
@@ -4511,6 +4687,7 @@ paths:
       tags:
       - models
       summary: '`GET /projects/{prj}/models`.'
+      description: '`filter` fields: `name`, `family`, `created_by` (text) and `created_at` (time).'
       operationId: list_models
       parameters:
       - name: prj
@@ -4531,9 +4708,25 @@ paths:
         required: false
         schema:
           type: string
+      - name: filter
+        in: query
+        description: |-
+          Filter expression, like `state in (RUNNING,QUEUED) and created_at >= "2026-01-31T00:00:00Z"`.
+          The operation lists the fields it takes.
+        required: false
+        schema:
+          type: string
+      - name: order_by
+        in: query
+        description: |-
+          `created_at desc` (default, newest first) or `created_at asc`. Keep it the same while
+          paging.
+        required: false
+        schema:
+          type: string
       responses:
         '200':
-          description: The project's models, newest first.
+          description: The project's models, newest first unless `order_by` says otherwise.
           content:
             application/json:
               schema:
@@ -5112,6 +5305,9 @@ paths:
       tags:
       - runs
       summary: '`GET /projects/{prj}/runs`'
+      description: |-
+        `filter` fields: `state`, `kind`, `algorithm_id`, `name`, `created_by`, `failure_class`
+        (text) and `created_at` (time).
       operationId: list_runs
       parameters:
       - name: prj
@@ -5144,9 +5340,23 @@ paths:
         required: false
         schema:
           type: string
+      - name: filter
+        in: query
+        description: Filter expression, like `state in (RUNNING,QUEUED) and algorithm_id = "sft"`.
+        required: false
+        schema:
+          type: string
+      - name: order_by
+        in: query
+        description: |-
+          `created_at desc` (default, newest first) or `created_at asc`. Keep it the same while
+          paging.
+        required: false
+        schema:
+          type: string
       responses:
         '200':
-          description: A page of runs, newest first.
+          description: A page of runs, newest first unless `order_by` says otherwise.
           content:
             application/json:
               schema:
@@ -11594,6 +11804,15 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/ExperimentSession'
+    ExperimentalMethods:
+      oneOf:
+      - type: boolean
+        description: '`true`: every workspace of the org; `false`: none.'
+      - type: array
+        items:
+          type: string
+        description: Only these workspaces (`ws_…`).
+      description: 'Where experimental methods (manifest `maturity: experimental`) may be picked.'
     ExportModel:
       type: object
       description: '`POST /model-versions/{mv}:export` body.'
@@ -14975,6 +15194,29 @@ components:
         slug:
           type: string
           description: Slug, unique on this core.
+    OrgSettings:
+      type: object
+      description: Org settings.
+      required:
+      - experimental_methods
+      - etag
+      properties:
+        etag:
+          type: string
+          description: The `ETag` of these settings; send it as `If-Match` to change them safely.
+        experimental_methods:
+          $ref: '#/components/schemas/ExperimentalMethods'
+          description: Experimental methods are hidden and refused (MRL-CAP-022) outside these workspaces.
+    OrgSettingsPatch:
+      type: object
+      description: The org settings to change.
+      required:
+      - experimental_methods
+      properties:
+        experimental_methods:
+          $ref: '#/components/schemas/ExperimentalMethods'
+          description: Experimental methods are hidden and refused (MRL-CAP-022) outside these workspaces.
+      additionalProperties: false
     Os:
       type: string
       description: Operating systems the agent runs on.
@@ -17299,6 +17541,23 @@ components:
         workspace_id:
           type: string
           description: '`ws_…`.'
+    PromoteCheckpoint:
+      type: object
+      description: |-
+        `POST /checkpoints/{ckpt}:promote` body (S08-T06 `{model, name?}`). Give one of the two;
+        an empty body adds the version to the model named after the run.
+      properties:
+        model:
+          type:
+          - string
+          - 'null'
+          description: An existing model of the project (`mdl_…`) to add the new version to.
+        name:
+          type:
+          - string
+          - 'null'
+          description: The model by name, created when missing.
+      additionalProperties: false
     Promotion:
       type: object
       description: A promotion request.

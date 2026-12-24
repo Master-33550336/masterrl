@@ -582,7 +582,7 @@ class LmEvalEngine(BaseEngine):
             if name == "OutOfMemoryError" or "out of memory" in str(exc).lower():
                 return FailureInfo(
                     common.FAILURE_CLASS_OOM,
-                    "OOM",
+                    "OOM_GPU",
                     "The model ran out of memory. Lower the suite's batch size or answer length.",
                 )
             exc = exc.__cause__ or exc.__context__
