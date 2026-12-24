@@ -3409,6 +3409,28 @@ export const catalog = deepFreeze({
       }
     },
     {
+      "code": "MRL-ENV-996",
+      "title": "The data folder is missing.",
+      "why": "The app keeps its data in a folder you chose, and that folder can't be found. The drive it is on may be disconnected, or the folder was moved or renamed.",
+      "what_to_do": {
+        "steps": [
+          "Connect the drive with the data folder, then choose Try again.",
+          "If you moved the folder yourself, move it back to where it was."
+        ]
+      }
+    },
+    {
+      "code": "MRL-ENV-997",
+      "title": "The data folder could not be moved.",
+      "why": "The new place is inside the current folder, already has a MasterRL folder, or is too small. Your data stays in the current folder, and the app keeps using it.",
+      "what_to_do": {
+        "steps": [
+          "Choose an empty folder on a drive with enough free space.",
+          "Make sure the drive stays connected while the data is copied."
+        ]
+      }
+    },
+    {
       "code": "MRL-IDEM-001",
       "title": "This request is already running.",
       "why": "A request with the same request key started earlier and has not finished.",

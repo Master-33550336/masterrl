@@ -1,6 +1,6 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { setPrefs } from '../../app/prefs';
 import { resetSession, setDesktopBridge } from '../../app/session';
 import { fakeBridge } from '../../app/session/fake-bridge';
@@ -211,6 +211,34 @@ describe('settings', () => {
     ).toBe(true);
     await user.click(within(data).getByRole('button', { name: 'Show the data folder' }));
     expect(fake.bridge.app.showFolder).toHaveBeenCalledWith('data');
+  });
+
+  it('moves the data folder to another drive after asking, and explains a failed move', async () => {
+    const user = userEvent.setup();
+    const { fake } = await renderDesktop('/settings', { core: done() });
+    const data = await section('Data and backups');
+    await user.click(await within(data).findByRole('button', { name: 'Move data folder' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Move the data folder?' });
+    expect(within(dialog).getByText(/keeps using the old folder/)).toBeDefined();
+    await user.click(within(dialog).getByRole('button', { name: 'Choose a folder' }));
+    expect(fake.bridge.data.move).toHaveBeenCalledTimes(1);
+    expect(
+      await within(data).findByText(/now keeps its data in \/Volumes\/Big\/MasterRL/),
+    ).toBeDefined();
+
+    vi.mocked(fake.bridge.data.move).mockResolvedValueOnce({
+      status: 'failed',
+      code: 'MRL-ENV-997',
+      detail: 'The chosen drive has too little free space.',
+    });
+    await user.click(within(data).getByRole('button', { name: 'Move data folder' }));
+    await user.click(
+      within(await screen.findByRole('dialog', { name: 'Move the data folder?' })).getByRole(
+        'button',
+        { name: 'Choose a folder' },
+      ),
+    );
+    expect(await within(data).findByText('The data folder could not be moved.')).toBeDefined();
   });
 
   it('lists crash reports kept on this computer and deletes one', async () => {

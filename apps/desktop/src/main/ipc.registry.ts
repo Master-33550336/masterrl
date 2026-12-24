@@ -52,6 +52,12 @@ const settingsSchema = z.object({
   checkForUpdates: z.boolean(),
 });
 
+const moveResultSchema = z.union([
+  z.object({ status: z.literal('moved'), folder: z.string() }),
+  z.object({ status: z.literal('cancelled') }),
+  z.object({ status: z.literal('failed'), code: z.string(), detail: z.string() }),
+]);
+
 /** Ids of files in the crash report folder: `<program>-<number>-<number>`. */
 const crashId = z.string().check(z.regex(/^[a-z][a-z0-9-]{0,40}-\d{1,16}-\d{1,10}$/));
 
@@ -114,6 +120,12 @@ export const ipcRegistry = {
   'update:check': { input: z.tuple([]), output: updateStatusSchema },
   /** Saves checkpoints and a backup through the core, then installs and restarts. */
   'update:install': { input: z.tuple([]), output: updateStatusSchema },
+  /**
+   * Asks for a folder (the system's folder picker), then moves the core's data folder into
+   * `<folder>/MasterRL`: the core stops, the data is copied and checked, and the core starts
+   * on the copy. On failure the old folder stays in use. Resolves when done.
+   */
+  'data:move': { input: z.tuple([]), output: moveResultSchema },
   'settings:get': { input: z.tuple([]), output: settingsSchema },
   'settings:set': { input: z.tuple([z.partial(settingsSchema)]), output: settingsSchema },
 } as const;
@@ -126,6 +138,7 @@ export type UpdateStatus = z.output<typeof updateStatusSchema>;
 export type DesktopSettings = z.output<typeof settingsSchema>;
 export type SignInResult = z.output<typeof signInResultSchema>;
 export type CrashSummary = z.output<typeof crashSummarySchema>;
+export type MoveResult = z.output<typeof moveResultSchema>;
 
 type Area<C extends Channel> = C extends `${infer A}:${string}` ? A : never;
 type Action<C extends Channel> = C extends `${string}:${infer M}` ? M : never;

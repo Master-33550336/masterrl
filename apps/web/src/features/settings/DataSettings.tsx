@@ -10,7 +10,13 @@ import {
   KeyValueList,
   PlainError,
 } from '@mrl/ui';
-import { getSession, mrl, useDesktopState, type Schemas } from '../../app/session';
+import {
+  DESKTOP_STATE_KEY,
+  getSession,
+  mrl,
+  useDesktopState,
+  type Schemas,
+} from '../../app/session';
 import { DesktopOnly } from './DesktopOnly';
 import { pendingOperation } from './pending-operation';
 
@@ -161,6 +167,73 @@ function Backups() {
   );
 }
 
+/**
+ * "Move data folder": the person picks a folder (a bigger drive), the app copies its data
+ * there and starts again on the copy. Also offered at first run (onboarding Welcome).
+ */
+export function MoveDataFolder({ label = 'Move data folder' }: { label?: string }) {
+  const bridge = getSession().desktop;
+  const queryClient = useQueryClient();
+  const [asking, setAsking] = useState(false);
+  const move = useMutation({
+    mutationFn: async () => {
+      if (!bridge) throw new Error('Moving the data folder needs the desktop app.');
+      return bridge.data.move();
+    },
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: DESKTOP_STATE_KEY });
+    },
+  });
+  const done = move.data;
+  return (
+    <div className="flex flex-col gap-2">
+      <div>
+        <Button
+          size="sm"
+          disabled={move.isPending}
+          onClick={() => {
+            setAsking(true);
+          }}
+        >
+          {move.isPending ? 'Moving the data…' : label}
+        </Button>
+      </div>
+      <p role="status" className="text-sm">
+        {move.isPending
+          ? 'Copying the data. The app is paused until the copy is checked; this can take a while.'
+          : done?.status === 'moved'
+            ? `Moved. The app now keeps its data in ${done.folder}.`
+            : ''}
+      </p>
+      {done?.status === 'failed' && (
+        <PlainError headingLevel={3} code={done.code} detail={done.detail} />
+      )}
+      {move.error && <PlainError headingLevel={3} detail={move.error.message} />}
+      <ConfirmDialog
+        open={asking}
+        title="Move the data folder?"
+        description={
+          <>
+            Choose a folder, for example on a bigger drive. The app stops its core, copies
+            everything it keeps (database, models, checkpoints, backups) into a MasterRL folder
+            there, checks the copy and starts again from it. Then the old folder is removed. If
+            anything fails, the app keeps using the old folder. Training on your machines keeps
+            running.
+          </>
+        }
+        actionLabel="Choose a folder"
+        onCancel={() => {
+          setAsking(false);
+        }}
+        onConfirm={() => {
+          setAsking(false);
+          move.mutate();
+        }}
+      />
+    </div>
+  );
+}
+
 /** Where the app keeps its data, and its database backups. */
 export default function DataSettings() {
   const bridge = getSession().desktop;
@@ -184,9 +257,6 @@ export default function DataSettings() {
                 { key: 'Core version', value: data.version },
               ]}
             />
-            <p className="max-w-prose text-sm text-fg-muted">
-              The folder is fixed for this install, because its database password is tied to it.
-            </p>
             <div>
               <Button size="sm" onClick={() => void bridge.app.showFolder('data')}>
                 Show the data folder
@@ -195,6 +265,8 @@ export default function DataSettings() {
           </div>
         )}
       </AsyncView>
+      {/* Outside the state view: the core stops during a move, and the result must stay. */}
+      <MoveDataFolder />
       <section aria-labelledby="backups-title">
         <h3 id="backups-title" className="mb-2 font-semibold">
           Backups

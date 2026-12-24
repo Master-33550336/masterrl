@@ -140,4 +140,19 @@ describe('reward policies', () => {
     }
     expect(api.stream).not.toHaveBeenCalled();
   });
+
+  it('reads the preview through the core, never from a presigned storage address', async () => {
+    api.POST.mockResolvedValue({
+      url: 'https://bucket.s3.example.com/rows.jsonl?X-Amz-Signature=s',
+      method: 'GET',
+      presigned: true,
+      headers: { 'if-match': '"e"' },
+    });
+    await expect(readRows('art_one', new AbortController().signal)).rejects.toThrow();
+    expect(api.POST).toHaveBeenLastCalledWith(
+      '/api/v1/artifacts/{art}:download',
+      expect.objectContaining({ body: { path: 'rows.jsonl', proxy: true } }),
+    );
+    expect(api.stream).not.toHaveBeenCalled();
+  });
 });

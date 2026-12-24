@@ -1,5 +1,31 @@
 import { describe, expect, it } from 'vitest';
-import { browserLogFile, isAllowedExternal } from './security';
+import {
+  browserLogFile,
+  contentSecurityPolicy,
+  DEV_CONTENT_SECURITY_POLICY,
+  isAllowedExternal,
+  pageNonce,
+  withNonceMeta,
+} from './security';
+
+describe('the CSP nonce (Monaco adds <style> tags at runtime)', () => {
+  it('allows style sheets only from the app or with this response nonce', () => {
+    const nonce = pageNonce();
+    expect(pageNonce()).not.toBe(nonce);
+    const csp = contentSecurityPolicy(nonce).split('; ');
+    expect(csp).toContain(`style-src 'self' 'nonce-${nonce}'`);
+    expect(csp.filter((d) => d.includes('unsafe-inline'))).toEqual([
+      "style-src-attr 'unsafe-inline'",
+    ]);
+    expect(DEV_CONTENT_SECURITY_POLICY).not.toContain('nonce-');
+  });
+
+  it('puts the same nonce in the page for the scripts that add styles', () => {
+    expect(withNonceMeta('<!doctype html><html><head><title>x</title></head></html>', 'n1')).toBe(
+      '<!doctype html><html><head><meta property="csp-nonce" nonce="n1"><title>x</title></head></html>',
+    );
+  });
+});
 
 describe('isAllowedExternal', () => {
   it('allows listed https origins', () => {

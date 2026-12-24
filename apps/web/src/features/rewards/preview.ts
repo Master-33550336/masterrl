@@ -6,43 +6,25 @@ import { sampleRow } from './model';
 const ticketSchema = z.object({
   method: z.literal('GET'),
   url: z.string(),
-  presigned: z.boolean(),
-  headers: z.record(z.string(), z.string()),
+  presigned: z.literal(false),
 });
 const limit = 32 * 1024 * 1024;
 
-/** Never forward a core token to a signed storage URL. */
+/**
+ * Always through the core (`proxy`): the desktop app's CSP reaches only its own origin, so a
+ * presigned storage address (S3) would be refused there. The core token never leaves it.
+ */
 export async function readRows(art: string, signal: AbortSignal) {
   const ticket = ticketSchema.parse(
     await mrl().POST('/api/v1/artifacts/{art}:download', {
       path: { art },
-      body: { path: 'rows.jsonl' },
+      body: { path: 'rows.jsonl', proxy: true },
       signal,
     }),
   );
-  let response: Response;
-  if (ticket.presigned) {
-    const url = new URL(ticket.url);
-    if (
-      (url.protocol !== 'https:' &&
-        !(url.protocol === 'http:' && ['127.0.0.1', 'localhost'].includes(url.hostname))) ||
-      url.username ||
-      url.password ||
-      !ticket.headers['if-match']
-    )
-      throw new Error('The sample download address is invalid.');
-    response = await fetch(url, {
-      headers: { 'If-Match': ticket.headers['if-match'] },
-      credentials: 'omit',
-      redirect: 'error',
-      referrerPolicy: 'no-referrer',
-      signal,
-    });
-  } else {
-    const match = /^\/api\/v1\/transfer\/(v1\.[\w-]+\.[\w-]+)$/.exec(ticket.url);
-    if (!match) throw new Error('The sample download ticket is invalid.');
-    response = await mrl().stream(`/api/v1/transfer/${match[1]}`, { signal });
-  }
+  const match = /^\/api\/v1\/transfer\/(v1\.[\w-]+\.[\w-]+)$/.exec(ticket.url);
+  if (!match) throw new Error('The sample download ticket is invalid.');
+  const response = await mrl().stream(`/api/v1/transfer/${match[1]}`, { signal });
   if (!response.ok || !response.body) throw new Error('Could not read the preview answers.');
   const reader = response.body.getReader();
   const decoder = new TextDecoder('utf-8', { fatal: true });

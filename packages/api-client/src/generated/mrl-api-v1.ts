@@ -5014,6 +5014,11 @@ export interface components {
     DownloadRequest: {
       /** @description A file path from the manifest. */
       path: string;
+      /**
+       * @description True: the ticket goes through this server (`/api/v1/transfer/…`) even when storage
+       *     could sign a direct address. For app clients that may reach only their own origin.
+       */
+      proxy?: boolean;
     };
     /** @description An edge in the answer; `from` and `to` are node ids from `nodes`. */
     Edge: {

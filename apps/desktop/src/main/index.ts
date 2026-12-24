@@ -7,6 +7,7 @@ import {
   BrowserWindow,
   clipboard,
   crashReporter,
+  dialog,
   net,
   Notification,
   powerSaveBlocker,
@@ -22,18 +23,22 @@ import { proxyToCore } from './core/proxy';
 import { GrpcPortMemory } from './core/ports';
 import { CoreSupervisor, type CoreLaunch } from './core/supervisor';
 import { NativeCrashes } from './crash/native';
+import { dataFolderEnv, moveDataFolder, MOVE_FAILED } from './data-folder';
 import { agentCrashFolder, CrashReports } from './crash/reports';
 import { deepLinkIn, routeDeepLink, SCHEME } from './deeplinks';
 import { registerIpc } from './ipc';
+import type { MoveResult } from './ipc.registry';
 import { NavQueue } from './nav';
 import { SleepGuard } from './power';
 import { APP_URL, resolveAppFile } from './protocol';
 import {
   browserLogFile,
-  CONTENT_SECURITY_POLICY,
+  contentSecurityPolicy,
   DEV_CONTENT_SECURITY_POLICY,
   isAllowedExternal,
+  pageNonce,
   windowOptions,
+  withNonceMeta,
 } from './security';
 import { SettingsStore } from './settings';
 import { AppTray } from './tray';
@@ -140,6 +145,8 @@ async function coreLaunch(): Promise<CoreLaunch> {
       ? path.join(process.resourcesPath, 'bin', exe('mrl-server'))
       : path.join(app.getAppPath(), '../../target/debug', exe('mrl-server')));
   const config = process.env.MRL_CORE_CONFIG;
+  // The folder chosen with "Move data folder" (Settings, Data); else the core's default.
+  const data = dataFolderEnv(settings.get().dataDir);
   return {
     program,
     args: ['--mode', 'solo', '--stop-on-stdin-close', ...(config ? ['--config', config] : [])],
@@ -150,6 +157,7 @@ async function coreLaunch(): Promise<CoreLaunch> {
       ...(process.env.MRL_AGENT_CONFIG ? { MRL_DESKTOP__AGENT_CONFIG: agentConfig } : {}),
       // The same gRPC port as last time, so running agents keep reaching the gateway.
       [GRPC_ENV]: process.env[GRPC_ENV] ?? `127.0.0.1:${String(await grpcPorts.choose())}`,
+      ...data,
     },
   };
 }
@@ -288,6 +296,57 @@ async function stopCore(): Promise<void> {
   await supervisor.stop();
 }
 
+/** The data folder the core reports, or null (it runs a database the person runs). */
+async function coreDataDir(): Promise<string | null> {
+  const s = await core.call<{ data_dir?: string | null }>('GET', '/api/v1/desktop/state');
+  return s.ok ? (s.value.data_dir ?? null) : null;
+}
+
+/** Starts the core; its data folder once it is ready, or null when it does not start. */
+async function startCore(): Promise<string | null> {
+  supervisor.start();
+  let s = supervisor.status();
+  const end = Date.now() + 180_000;
+  while (s.phase === 'starting' && Date.now() < end) s = await supervisor.watch(s.version);
+  return s.phase === 'ready' ? coreDataDir() : null;
+}
+
+let moving = false;
+async function moveData(): Promise<MoveResult> {
+  if (moving) return { status: 'failed', code: MOVE_FAILED, detail: 'A move is already running.' };
+  const pick = await (win
+    ? dialog.showOpenDialog(win, MOVE_DIALOG)
+    : dialog.showOpenDialog(MOVE_DIALOG));
+  const chosen = pick.filePaths[0];
+  if (pick.canceled || !chosen) return { status: 'cancelled' };
+  const from = await coreDataDir();
+  if (!from) {
+    return {
+      status: 'failed',
+      code: MOVE_FAILED,
+      detail: 'This core uses a database you run yourself, so the app does not keep its data.',
+    };
+  }
+  moving = true;
+  try {
+    return await moveDataFolder(from, chosen, {
+      previous: settings.get().dataDir,
+      stop: stopCore,
+      save: async (dataDir) => {
+        await settings.set({ dataDir });
+      },
+      start: startCore,
+    });
+  } finally {
+    moving = false;
+  }
+}
+const MOVE_DIALOG: Electron.OpenDialogOptions = {
+  title: 'Choose where to keep the MasterRL data',
+  buttonLabel: 'Move here',
+  properties: ['openDirectory', 'createDirectory'],
+};
+
 void app.whenReady().then(async () => {
   if (!primary) return;
   await native.collect(reports, app.getVersion()).catch(() => null);
@@ -319,9 +378,15 @@ void app.whenReady().then(async () => {
     try {
       const response = await net.fetch(pathToFileURL(file).toString());
       const headers = new Headers(response.headers);
-      headers.set('Content-Security-Policy', CONTENT_SECURITY_POLICY);
+      const nonce = pageNonce();
+      headers.set('Content-Security-Policy', contentSecurityPolicy(nonce));
       headers.set('X-Content-Type-Options', 'nosniff');
-      return new Response(response.body, { status: response.status, headers });
+      if (!file.endsWith('.html')) {
+        return new Response(response.body, { status: response.status, headers });
+      }
+      headers.delete('Content-Length');
+      const html = withNonceMeta(await response.text(), nonce);
+      return new Response(html, { status: response.status, headers });
     } catch {
       return new Response('Not found', { status: 404 });
     }
@@ -413,6 +478,7 @@ void app.whenReady().then(async () => {
     'update:status': () => updates.status(),
     'update:check': () => updates.check(),
     'update:install': () => updates.install(),
+    'data:move': moveData,
     'settings:get': () => settings.get(),
     'settings:set': (patch) => settings.set(patch),
   });

@@ -2,9 +2,11 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
 import {
-  CONTENT_SECURITY_POLICY,
+  contentSecurityPolicy,
   DEV_CONTENT_SECURITY_POLICY,
+  pageNonce,
   windowOptions,
+  withNonceMeta,
 } from '../src/main/security.ts';
 
 const REQUIRED_WEB_PREFERENCES = {
@@ -19,15 +21,15 @@ const REQUIRED_WEB_PREFERENCES = {
   experimentalFeatures: false,
   preload: '/preload.cjs',
 };
-const REQUIRED_CSP =
-  "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; " +
+// Style sheets only from the app's files or with the response's nonce (Monaco's runtime <style>
+// tags); style attributes (Monaco's line layout) are allowed.
+const requiredCsp = (styleSrc: string) =>
+  `default-src 'none'; script-src 'self'; style-src ${styleSrc}; ` +
+  "style-src-attr 'unsafe-inline'; img-src 'self' data:; " +
   "font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; " +
   "frame-ancestors 'none'; object-src 'none'";
-const REQUIRED_DEV_CSP = REQUIRED_CSP.replace(
-  "script-src 'self'",
-  "script-src 'self' 'unsafe-inline'",
-)
-  .replace("style-src 'self'", "style-src 'self' 'unsafe-inline'")
+const REQUIRED_DEV_CSP = requiredCsp("'self' 'unsafe-inline'")
+  .replace("script-src 'self'", "script-src 'self' 'unsafe-inline'")
   .replace("connect-src 'self'", "connect-src 'self' app://app");
 
 // Source patterns that bypass or weaken the settings above.
@@ -54,8 +56,12 @@ const REQUIRED_IN_INDEX: [RegExp, string][] = [
     'the dev server URL must be ignored in packaged builds',
   ],
   [
-    /headers\.set\('Content-Security-Policy', CONTENT_SECURITY_POLICY\);/,
-    'app:// responses must send CONTENT_SECURITY_POLICY',
+    /const nonce = pageNonce\(\);\s*headers\.set\('Content-Security-Policy', contentSecurityPolicy\(nonce\)\);/,
+    'app:// responses must send contentSecurityPolicy() with a fresh pageNonce()',
+  ],
+  [
+    /withNonceMeta\(await response\.text\(\), nonce\)/,
+    'app:// pages must carry the same nonce in their csp-nonce meta',
   ],
   [
     /if \(devServerUrl\) \{\s*session\.defaultSession\.webRequest\.onHeadersReceived\(/,
@@ -72,8 +78,16 @@ const webPreferences = windowOptions('/preload.cjs').webPreferences;
 if (!isDeepStrictEqual(webPreferences, REQUIRED_WEB_PREFERENCES)) {
   failures.push(`webPreferences changed: ${JSON.stringify(webPreferences)}`);
 }
-if (CONTENT_SECURITY_POLICY !== REQUIRED_CSP)
-  failures.push(`CSP changed: ${CONTENT_SECURITY_POLICY}`);
+const nonces = new Set(Array.from({ length: 4 }, () => pageNonce()));
+const nonce = [...nonces][0] ?? '';
+if (nonces.size !== 4 || !/^[A-Za-z0-9+/]{22}==$/.test(nonce)) {
+  failures.push(`pageNonce() must give a new 128-bit base64 nonce each time: ${nonce}`);
+}
+const csp = contentSecurityPolicy(nonce);
+if (csp !== requiredCsp(`'self' 'nonce-${nonce}'`)) failures.push(`CSP changed: ${csp}`);
+if (!withNonceMeta('<html><head></head></html>', nonce).includes(`nonce="${nonce}"`)) {
+  failures.push('withNonceMeta() must put the nonce in the page');
+}
 if (DEV_CONTENT_SECURITY_POLICY !== REQUIRED_DEV_CSP) {
   failures.push(`dev CSP changed: ${DEV_CONTENT_SECURITY_POLICY}`);
 }

@@ -1229,6 +1229,12 @@ pub const REGISTRY: &[(ErrorCode, &str)] = &[
         code(ErrorFamily::State, 984),
         "Only alerts about set-aside events can be replayed.",
     ),
+    // Gap fixes, desktop part (996-997).
+    (code(ErrorFamily::Env, 996), "The data folder is missing."),
+    (
+        code(ErrorFamily::Env, 997),
+        "The data folder could not be moved.",
+    ),
     // Architecture fix pass, agent workstream (930-934).
     (
         code(ErrorFamily::Node, 930),
