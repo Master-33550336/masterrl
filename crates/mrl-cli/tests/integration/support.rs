@@ -186,6 +186,8 @@ pub fn team_config() -> Config {
     };
     c.server.rate_limit.principal = wide;
     c.server.rate_limit.org = wide;
+    c.server.rate_limit.submit = wide;
+    c.server.rate_limit.upload = wide;
     c
 }
 

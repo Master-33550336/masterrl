@@ -4,11 +4,15 @@ name: ci-mac
 # parts must skip with their reason, never fail. macOS (main and manual runs only, they cost
 # 10x minutes): the same suite on an Apple Silicon runner, where MLX tests run when the runner
 # exposes Metal. Training on a real Mac GPU (conformance --gpu, tests/mac E2E) runs on the
-# owner's Mac at the wave exit (Doc 28), not here.
+# owner's Mac at the wave exit (Doc 28), not here. When the runner does expose Metal and TC7
+# runs, the evidence job signs a record for mlx x sft x apple (see ci-trl.yml).
 on:
   pull_request:
   push:
     branches: [main]
+  # Evidence records expire after 14 days: refresh them weekly even without a push.
+  schedule:
+    - cron: "41 3 * * 1"
   workflow_dispatch:
 
 permissions:
@@ -56,6 +60,8 @@ jobs:
     if: github.event_name != 'pull_request'
     runs-on: macos-15
     timeout-minutes: 30
+    outputs:
+      tc7: ${{ steps.tests.outputs.tc7 }}
     env:
       MRL_TEST_MLX_FIXTURES_REQUIRED: "1"
     steps:
@@ -67,11 +73,68 @@ jobs:
       - name: tiny-llama fixture
         run: uv sync --locked && uv run --locked python tools/fixtures/make_fixtures.py
       - name: adapter tests and conformance
+        id: tests
+        shell: bash
         working-directory: python/adapters/mrl-adapter-mlx
         run: |
           uv sync --locked
           uv run --locked lint-imports
-          uv run --locked pytest -q -rs
+          set +e
+          uv run --locked pytest -q -rsfEp | tee "$RUNNER_TEMP/mlx.log"
+          code=${PIPESTATUS[0]}
+          case=tests/test_conformance.py::test_conformance_suite_passes_on_the_mac
+          if grep -q "^PASSED $case" "$RUNNER_TEMP/mlx.log"; then tc7=passed
+          elif grep -q "^FAILED $case" "$RUNNER_TEMP/mlx.log"; then tc7=failed
+          else tc7=skipped; fi
+          echo "tc7=$tc7" >> "$GITHUB_OUTPUT"
+          exit "$code"
       - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
       - name: agent MLX probes
         run: cargo test --locked -p mrl-agent --lib hw::apple
+
+  evidence:
+    # TC7 ran on Apple Silicon: a signed record for mlx x sft x apple, on main only.
+    name: capability evidence (mlx, apple)
+    needs: macos
+    if: >-
+      always() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' &&
+      (needs.macos.outputs.tc7 == 'passed' || needs.macos.outputs.tc7 == 'failed')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: capability-evidence
+    env:
+      MRL_TC7_SIGNING_KEY: ${{ secrets.MRL_TC7_SIGNING_KEY }}
+      MRL_TC7_PUBLIC_KEY: ${{ vars.MRL_TC7_PUBLIC_KEY }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: signing key is set
+        id: key
+        run: |
+          # Not set up yet: skip the evidence, keep the workflow green (cells stay Estimated).
+          if [ -z "$MRL_TC7_SIGNING_KEY" ] || [ -z "$MRL_TC7_PUBLIC_KEY" ]; then
+            echo "::notice::evidence skipped: MRL_TC7_SIGNING_KEY not set"
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: write, sign and check the record
+        if: steps.key.outputs.ready == 'true'
+        run: |
+          out="$RUNNER_TEMP/evidence"
+          python3 tools/capability-evidence/record.py --engine mlx --algorithm sft \
+            --hardware apple --passed ${{ needs.macos.outputs.tc7 == 'passed' }} --out "$out"
+          # matrix.py skips a record that does not verify with a warning; here that is an error.
+          python3 tools/capability-evidence/matrix.py --records "$out" \
+            --output "$RUNNER_TEMP/m.yaml" > "$RUNNER_TEMP/check.log"
+          cat "$RUNNER_TEMP/check.log"
+          if grep -q '::warning::' "$RUNNER_TEMP/check.log"; then
+            echo "::error::The new record does not verify with MRL_TC7_PUBLIC_KEY."
+            exit 1
+          fi
+      - if: steps.key.outputs.ready == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: capability-evidence-mlx-apple
+          path: ${{ runner.temp }}/evidence
+          retention-days: 15
+          if-no-files-found: error

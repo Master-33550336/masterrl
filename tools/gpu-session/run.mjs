@@ -9,7 +9,7 @@ import {
   appendFileSync,
 } from 'node:fs';
 import { tmpdir, hostname } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { setTimeout as wait } from 'node:timers/promises';
 import { solo, childEnv } from '../backup/core.mjs';
@@ -199,8 +199,13 @@ export function command(suite, nodes, dir) {
   }
   if (suite === 'wave-09' && !b && process.platform === 'linux')
     return [
-      'python/adapters/mrl-adapter-trl/.venv/bin/python',
+      'uv',
+      'run',
+      '--locked',
+      'python',
       'tests/gpu/s13/readiness.py',
+      '--project',
+      required('MRL_PROJECT'),
       '--model',
       required('MODEL'),
       '--gb',
@@ -257,10 +262,9 @@ export function milestones(nodes, dir, only) {
         ],
         [
           'distillation',
-          [trl, 'tests/gpu/advanced/distillation.py', required('MODEL')].concat([
-            required('MRL_TEACHER'),
-            required('MRL_TRAIN'),
-          ]),
+          ['uv', 'run', '--locked', 'python', 'tests/gpu/advanced/distillation.py']
+            .concat([required('MODEL'), required('MRL_TEACHER'), required('MRL_TRAIN')])
+            .concat(['--project', required('MRL_PROJECT')]),
         ],
       ];
   if (only && !['m3', 'm4', 'distillation', 'soak'].includes(only))
@@ -273,6 +277,45 @@ export function milestones(nodes, dir, only) {
   if (chosen.length && !b && (a.hostname !== hostname() || process.platform !== 'linux'))
     throw Error('Run M3 and distillation on the selected CUDA laptop, inside Linux or WSL2.');
   return chosen;
+}
+
+/** Support-matrix cells a finished suite (or wave-10 step) trained on this hardware. Their
+ * records are owner-run: unsigned, so matrix.py leaves the cells Estimated (GC-2 ADR draft). */
+export function ownerCells(suite, nodes, step) {
+  const nvidia = (methods) => methods.map((method) => ['trl', method, 'nvidia']);
+  if (suite === 'wave-07') return nvidia(['sft']);
+  if (suite === 'wave-08') return nodes.length === 1 ? [['mlx', 'sft', 'apple']] : [];
+  if (suite === 'wave-09') return nvidia(nodes.length === 1 ? ['dpo', 'reward_model'] : ['sft']);
+  const steps = {
+    m3: nvidia(['dpo', 'reward_model', 'grpo', 'rloo']),
+    distillation: nvidia(['distill_logit']),
+    m4: nvidia(['sft']),
+  };
+  return steps[step] ?? [];
+}
+
+/** Writes the owner-run records of the suites that ran into `dir/capability`. */
+export function ownerRecords(report, dir, run = execFileSync) {
+  const done =
+    report.suite === 'wave-10'
+      ? Object.entries(report.steps ?? {}).filter(([, state]) => state !== 'running')
+      : 'code' in report
+        ? [[null, report.passed ? 'passed' : 'failed']]
+        : [];
+  const written = [];
+  for (const [step, state] of done)
+    for (const [engine, algorithm, hardware] of ownerCells(report.suite, report.names, step)) {
+      run(
+        'uv',
+        ['run', '--locked', 'python', 'tools/capability-evidence/record.py']
+          .concat(['--engine', engine, '--algorithm', algorithm, '--hardware', hardware])
+          .concat(['--passed', String(state === 'passed'), '--out', join(dir, 'capability')])
+          .concat(['--owner-run', basename(dir)]),
+        { env: childEnv(process.env, false), stdio: 'ignore' },
+      );
+      written.push([engine, algorithm, hardware].join('-'));
+    }
+  return written;
 }
 
 export async function sample(call, machine, requireAttempt, starting = false) {
@@ -461,6 +504,11 @@ async function run() {
     clearInterval(timer);
     rmSync(scratch, { recursive: true, force: true });
     report.ended = new Date().toISOString();
+    try {
+      report.capability = ownerRecords(report, dir);
+    } catch (error) {
+      report.capabilityError = String(error);
+    }
     save();
   }
 }
