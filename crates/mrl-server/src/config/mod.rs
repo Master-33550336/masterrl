@@ -246,13 +246,14 @@ impl Default for RateLimitConfig {
                 per_second: 100,
                 burst: 200,
             },
+            // Same burst as `principal`; the slower refill is what makes them stricter.
             submit: BucketConfig {
-                per_second: 1,
-                burst: 20,
+                per_second: 2,
+                burst: 40,
             },
             upload: BucketConfig {
-                per_second: 2,
-                burst: 30,
+                per_second: 5,
+                burst: 40,
             },
         }
     }
@@ -916,7 +917,7 @@ mod tests {
         assert_eq!(code(parse(missing)), ErrorCode::ConfigParse);
         let submit = "[server.rate_limit.submit]\nper_second = 2\nburst = 5";
         assert_eq!(parse(submit).unwrap().server.rate_limit.submit.burst, 5);
-        assert_eq!(parse("").unwrap().server.rate_limit.upload.burst, 30);
+        assert_eq!(parse("").unwrap().server.rate_limit.upload.per_second, 5);
         let zero = "[server.rate_limit.upload]\nper_second = 0\nburst = 10";
         assert_eq!(code(parse(zero)), ErrorCode::ConfigValue);
     }
