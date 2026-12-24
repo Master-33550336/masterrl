@@ -8,6 +8,9 @@
 //! - Access (refused 403, hidden 404): run alerts need `metrics_logs.read` to read and the run's cancel permission
 //!   (`runs.cancel_own` for your own run, else `runs.cancel_any`) to change; node and system
 //!   alerts need `compute.read` / `compute.manage`.
+//! - `events.parked` system alerts (raised by the event dispatcher when a consumer keeps
+//!   failing) take `:replay`, which delivers the parked events again (same permission as
+//!   resolving); resolving one dismisses its parked events.
 //! - [`NodeHealthAlerts`] (event consumer) turns `node.*` events into alerts: each health signal
 //!   (`disk_low`, `gpu_hot`, `gpu_lost`, `clock_skew`, `heartbeat_late`) and going offline.
 //!
@@ -18,7 +21,9 @@ use crate::app::{AppState, ServerModule};
 use crate::db::{Db, DbError, Tx};
 use crate::error::{ApiError, ErrorCode};
 use crate::http::pagination::{Page, PageQuery};
-use crate::modules::events::{ConsumerError, Event, EventConsumer};
+use crate::modules::events::{
+    dismiss_parked, ConsumerError, Dispatcher, Event, EventConsumer, PARKED_ALERT,
+};
 use crate::modules::jobs::scope::{self, org_text};
 use crate::modules::jobs::JobsError;
 use crate::modules::telemetry::codes;
@@ -31,6 +36,7 @@ use mrl_domain::ids::{AlertId, NodeId, ProjectId, RunId};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sqlx::Row;
+use std::sync::Arc;
 use time::OffsetDateTime;
 use utoipa::OpenApi;
 use uuid::Uuid;
@@ -446,7 +452,18 @@ async fn find(db: &Db, id: Uuid) -> Result<Option<AlertRow>, JobsError> {
     Ok(r.as_ref().map(row_of).transpose()?)
 }
 
-/// `POST /alerts/{alr}:ack` and `POST /alerts/{alr}:resolve`.
+/// Only `events.parked` alerts can be replayed (MRL-STATE-984).
+pub const NOT_REPLAYABLE: mrl_domain::errors::ErrorCode =
+    match mrl_domain::errors::ErrorCode::new(mrl_domain::errors::ErrorFamily::State, 984) {
+        Some(c) => c,
+        None => panic!("error code numbers must be 1 to 999"),
+    };
+
+/// The dispatcher that `:replay` delivers through (none: replays are refused).
+#[derive(Clone)]
+pub struct Replayer(Option<Arc<Dispatcher>>);
+
+/// `POST /alerts/{alr}:ack`, `POST /alerts/{alr}:resolve` and `POST /alerts/{alr}:replay`.
 #[utoipa::path(post, path = "/alerts/{alr}:ack", tag = "alerts", operation_id = "ack_alert",
     params(("alr" = String, Path, description = "`alr_…`")),
     responses((status = 200, body = AlertView), (status = 404, description = "No such alert"),
@@ -454,16 +471,25 @@ async fn find(db: &Db, id: Uuid) -> Result<Option<AlertRow>, JobsError> {
 pub async fn action(
     State(state): State<AppState>,
     Extension(db): Extension<Db>,
+    Extension(replayer): Extension<Replayer>,
     ctx: RequestContext,
     Path(target): Path<String>,
 ) -> Result<Json<AlertView>, JobsError> {
     let (id, verb) = target
         .rsplit_once(':')
-        .ok_or_else(|| ApiError::new(ErrorCode::RouteNotFound, "Use :ack or :resolve."))?;
+        .ok_or_else(|| ApiError::new(ErrorCode::RouteNotFound, "Use :ack, :resolve or :replay."))?;
     let resolve = match verb {
         "ack" => false,
         "resolve" => true,
-        _ => return Err(ApiError::new(ErrorCode::RouteNotFound, "Use :ack or :resolve.").into()),
+        "replay" => {
+            let id: AlertId = scope::parse_id(id, "alert")?;
+            return replay(&state, &db, &ctx, &replayer, id).await;
+        }
+        _ => {
+            return Err(
+                ApiError::new(ErrorCode::RouteNotFound, "Use :ack, :resolve or :replay.").into(),
+            )
+        }
     };
     let id: AlertId = scope::parse_id(id, "alert")?;
     let row = find(&db, id.as_uuid())
@@ -505,6 +531,10 @@ pub async fn action(
             .bind(&ctx.principal.id)
             .execute(&mut *tx)
             .await?;
+            // Resolving a parked-event alert dismisses its events.
+            if let Some(consumer) = parked_consumer(&row) {
+                dismiss_parked(&mut tx, consumer, row.org).await?;
+            }
             true
         }
     };
@@ -533,15 +563,92 @@ pub async fn action(
     Ok(Json(row.view))
 }
 
+/// The consumer of a parked-event alert.
+fn parked_consumer(row: &AlertRow) -> Option<&str> {
+    (row.view.code == PARKED_ALERT)
+        .then(|| row.view.details["consumer"].as_str())
+        .flatten()
+}
+
+/// `:replay`: delivers the alert's parked events again; the alert resolves when all went
+/// through, otherwise it stays live with the new error. Needs the right to resolve it.
+async fn replay(
+    state: &AppState,
+    db: &Db,
+    ctx: &RequestContext,
+    replayer: &Replayer,
+    id: AlertId,
+) -> Result<Json<AlertView>, JobsError> {
+    let row = find(db, id.as_uuid())
+        .await?
+        .ok_or_else(|| JobsError::not_found("alert"))?;
+    authorize_change(state, ctx, &row).await?;
+    if row.view.state == "RESOLVED" {
+        return Err(JobsError::domain(
+            codes::ALERT_RESOLVED,
+            StatusCode::CONFLICT,
+            "This alert is already resolved, so it has nothing to replay.",
+        ));
+    }
+    let (Some(consumer), Some(dispatcher)) = (parked_consumer(&row), replayer.0.as_ref()) else {
+        return Err(JobsError::domain(
+            NOT_REPLAYABLE,
+            StatusCode::CONFLICT,
+            "Only alerts about set-aside events can be replayed.",
+        ));
+    };
+    let done = dispatcher
+        .replay(consumer, row.org, &ctx.principal.id)
+        .await?;
+    tracing::info!(
+        consumer,
+        delivered = done.delivered,
+        left = done.left,
+        failed = done.error.is_some(),
+        "parked events replayed"
+    );
+    let mut tx = db.begin().await?;
+    let event = crate::seams::AuditEvent {
+        at: state.seams.clock.now(),
+        actor: ctx.principal.id.clone(),
+        org: org_text(row.org),
+        project: None,
+        action: "alerts.replay".to_owned(),
+        target: AlertId::from_uuid(row.id).to_string(),
+        outcome: if done.error.is_none() {
+            crate::seams::AuditOutcome::Success
+        } else {
+            crate::seams::AuditOutcome::Failed
+        },
+        trace_id: ctx.trace_id.clone(),
+    };
+    state.seams.audit.record_in(&mut tx, event).await?;
+    tx.commit().await?;
+    let row = find(db, row.id)
+        .await?
+        .ok_or_else(|| JobsError::not_found("alert"))?;
+    Ok(Json(row.view))
+}
+
 /// The `alerts` module (routes).
 pub struct AlertsModule {
     db: Db,
+    replayer: Replayer,
 }
 
 impl AlertsModule {
-    /// The module on `db`.
+    /// The module on `db`; `:replay` is refused until [`Self::with_replay`].
     pub fn new(db: Db) -> Self {
-        Self { db }
+        Self {
+            db,
+            replayer: Replayer(None),
+        }
+    }
+
+    /// Replays parked events through `dispatcher` (the one the events module runs).
+    pub fn with_replay(mut self, dispatcher: Arc<Dispatcher>) -> Self {
+        self.replayer = Replayer(Some(dispatcher));
+        self
     }
 }
 
@@ -566,6 +673,7 @@ impl ServerModule for AlertsModule {
                 crate::modules::jobs::error::render,
             ))
             .layer(Extension(self.db.clone()))
+            .layer(Extension(self.replayer.clone()))
     }
 
     fn openapi(&self) -> utoipa::openapi::OpenApi {
@@ -573,17 +681,25 @@ impl ServerModule for AlertsModule {
     }
 }
 
-/// The OpenAPI fragment: `:resolve` has the same shape as `:ack`.
+/// The OpenAPI fragment: `:resolve` and `:replay` have the same shape as `:ack`.
 fn doc() -> utoipa::openapi::OpenApi {
     let mut doc = Doc::openapi();
-    if let Some(mut item) = doc.paths.paths.get("/alerts/{alr}:ack").cloned() {
-        if let Some(op) = item.post.as_mut() {
-            op.operation_id = Some("resolve_alert".to_owned());
-            op.summary = Some("Resolve an alert.".to_owned());
+    if let Some(item) = doc.paths.paths.get("/alerts/{alr}:ack").cloned() {
+        for (verb, id, summary) in [
+            ("resolve", "resolve_alert", "Resolve an alert."),
+            (
+                "replay",
+                "replay_alert",
+                "Deliver an `events.parked` alert's set-aside events again (409 MRL-STATE-984 for other alerts).",
+            ),
+        ] {
+            let mut item = item.clone();
+            if let Some(op) = item.post.as_mut() {
+                op.operation_id = Some(id.to_owned());
+                op.summary = Some(summary.to_owned());
+            }
+            doc.paths.paths.insert(format!("/alerts/{{alr}}:{verb}"), item);
         }
-        doc.paths
-            .paths
-            .insert("/alerts/{alr}:resolve".to_owned(), item);
     }
     doc
 }
@@ -728,7 +844,12 @@ mod tests {
     #[test]
     fn openapi_has_both_actions() {
         let doc = doc();
-        for p in ["/alerts", "/alerts/{alr}:ack", "/alerts/{alr}:resolve"] {
+        for p in [
+            "/alerts",
+            "/alerts/{alr}:ack",
+            "/alerts/{alr}:resolve",
+            "/alerts/{alr}:replay",
+        ] {
             assert!(doc.paths.paths.contains_key(p), "{p} missing");
         }
     }

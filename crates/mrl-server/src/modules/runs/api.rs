@@ -3,6 +3,7 @@
 use super::experiments::{get_or_create, project_scope, DEFAULT_EXPERIMENT};
 use crate::app::AppState;
 use crate::error::{ApiError, ErrorCode, FieldError};
+use crate::http::filter::{self, Field};
 use crate::http::idempotency::{IDEMPOTENCY_KEY, REPLAYED};
 use crate::http::pagination::{Page, PageQuery};
 use crate::modules::artifacts::{self, ArtifactsModule, InputFile};
@@ -340,6 +341,17 @@ pub struct TimelineEntry {
     pub at: OffsetDateTime,
 }
 
+/// `?filter=` fields of `GET /projects/{prj}/runs`.
+const RUN_FIELDS: &[Field] = &[
+    Field::text("state", "j.state"),
+    Field::text("kind", "r.kind"),
+    Field::text("algorithm_id", "r.algorithm_id"),
+    Field::text("name", "r.name"),
+    Field::text("created_by", "r.created_by"),
+    Field::text("failure_class", "j.failure_class"),
+    Field::time("created_at", "r.created_at"),
+];
+
 /// Filters for `GET /projects/{prj}/runs`.
 #[derive(Debug, Default, Deserialize, utoipa::IntoParams)]
 #[into_params(parameter_in = Query)]
@@ -348,6 +360,11 @@ pub struct RunFilter {
     pub experiment: Option<String>,
     /// Only runs whose job is in this state, like `REJECTED`.
     pub state: Option<String>,
+    /// Filter expression, like `state in (RUNNING,QUEUED) and algorithm_id = "sft"`.
+    pub filter: Option<String>,
+    /// `created_at desc` (default, newest first) or `created_at asc`. Keep it the same while
+    /// paging.
+    pub order_by: Option<String>,
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -1093,9 +1110,12 @@ pub(crate) async fn link_training_inputs(
 }
 
 /// `GET /projects/{prj}/runs`
+///
+/// `filter` fields: `state`, `kind`, `algorithm_id`, `name`, `created_by`, `failure_class`
+/// (text) and `created_at` (time).
 #[utoipa::path(get, path = "/projects/{prj}/runs", operation_id = "list_runs", tag = "runs",
     params(("prj" = String, Path, description = "Project id, `prj_…`."), PageQuery, RunFilter),
-    responses((status = 200, description = "A page of runs, newest first.", body = Page<Run>)))]
+    responses((status = 200, description = "A page of runs, newest first unless `order_by` says otherwise.", body = Page<Run>)))]
 pub async fn list(
     State(state): State<AppState>,
     Extension(db): Extension<Db>,
@@ -1128,23 +1148,33 @@ pub async fn list(
             )
         })?;
     }
-    let rows = sqlx::query_as::<_, RunRow>(concat!(
-        "SELECT ",
-        run_cols!(),
-        " FROM runs r JOIN jobs j ON j.run_id = r.id \
-         WHERE r.org_id = $1 AND r.project_id = $2 \
-           AND ($3::uuid IS NULL OR r.experiment_id = $3) \
-           AND ($4::text IS NULL OR j.state = $4) \
-           AND ($5::uuid IS NULL OR r.id < $5) ORDER BY r.id DESC LIMIT $6"
-    ))
-    .bind(org)
-    .bind(project)
-    .bind(experiment)
-    .bind(&f.state)
-    .bind(after)
-    .bind(i64::try_from(page.fetch()).unwrap_or(i64::MAX))
-    .fetch_all(db.pool())
-    .await?;
+    let cond = filter::to_sql(f.filter.as_deref(), RUN_FIELDS, 7)?;
+    let (cmp, dir) = filter::order(filter::newest_first(f.order_by.as_deref())?);
+    let sql = format!(
+        concat!(
+            "SELECT ",
+            run_cols!(),
+            " FROM runs r JOIN jobs j ON j.run_id = r.id \
+             WHERE r.org_id = $1 AND r.project_id = $2 \
+               AND ($3::uuid IS NULL OR r.experiment_id = $3) \
+               AND ($4::text IS NULL OR j.state = $4) \
+               AND ($5::uuid IS NULL OR r.id {cmp} $5) AND {cond} ORDER BY r.id {dir} LIMIT $6"
+        ),
+        cmp = cmp,
+        cond = cond.condition,
+        dir = dir,
+    );
+    let mut query = sqlx::query_as::<_, RunRow>(sqlx::AssertSqlSafe(sql))
+        .bind(org)
+        .bind(project)
+        .bind(experiment)
+        .bind(&f.state)
+        .bind(after)
+        .bind(i64::try_from(page.fetch()).unwrap_or(i64::MAX));
+    for b in cond.binds {
+        query = query.bind(b);
+    }
+    let rows = query.fetch_all(db.pool()).await?;
     let (rows, next_cursor) = scope::cut(rows, &page, |r| RunId::from_uuid(r.id).to_string());
     Ok(Json(Page {
         items: rows.iter().map(RunRow::view).collect(),
