@@ -58,13 +58,12 @@ dev:
 dev-down:
     {{compose}} down
 
-# Run end-to-end tests (starts the local stack first)
+# Run E2E-1 (M1 on real binaries, TRL on CPU); starts the local stack first
 e2e:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    if [ ! -f package.json ]; then echo "skipped: pnpm not set up yet"; exit 0; fi
     just dev
-    pnpm run --if-present e2e
+    cargo build --locked -p mrl-server -p mrl-agent -p mrl-cli -p mrl-invariants --bins
+    uv run --locked python tools/fixtures/make_fixtures.py
+    uv run --script tests/e2e/m1/e2e1.py
 
 # Fail on unfinished-work markers in tracked files
 audit-placeholders:

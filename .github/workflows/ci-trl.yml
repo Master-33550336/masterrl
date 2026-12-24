@@ -4,6 +4,9 @@ on:
   pull_request:
   push:
     branches: [main]
+  # Evidence records expire after 14 days: refresh them weekly even without a push.
+  schedule:
+    - cron: "23 3 * * 1"
   workflow_dispatch:
 
 permissions:
@@ -24,6 +27,8 @@ jobs:
     name: trl engine (cpu)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    outputs:
+      tc7: ${{ steps.tests.outputs.tc7 }}
     env:
       MRL_TEST_TRL_FIXTURES_REQUIRED: "1"
     steps:
@@ -54,8 +59,19 @@ jobs:
         working-directory: python/adapters/mrl-adapter-trl
         run: '"$TRL_VENV/bin/lint-imports"'
       - name: tests and conformance
+        id: tests
+        shell: bash
         working-directory: python/adapters/mrl-adapter-trl
-        run: '"$TRL_VENV/bin/python" -m pytest -q'
+        run: |
+          set +e
+          "$TRL_VENV/bin/python" -m pytest -q -rfEp | tee "$RUNNER_TEMP/trl.log"
+          code=${PIPESTATUS[0]}
+          case=tests/test_conformance.py::test_conformance_suite_passes_on_cpu
+          if grep -q "^PASSED $case" "$RUNNER_TEMP/trl.log"; then tc7=passed
+          elif grep -q "^FAILED $case" "$RUNNER_TEMP/trl.log"; then tc7=failed
+          else tc7=missing; fi
+          echo "tc7=$tc7" >> "$GITHUB_OUTPUT"
+          exit "$code"
 
       - name: worker installed outside the checkout
         run: |
@@ -111,3 +127,39 @@ jobs:
             mrl-worker --engine trl --socket /tmp/worker.sock --attempt-id att_image 2>&1) && exit 1
           test "$?" = 2
           printf '%s\n' "$output" | grep -F 'MRL_WORKER_NONCE is not set'
+
+  evidence:
+    # A signed TC7 record for the cell the cpu job verified (trl x sft x cpu), on main only.
+    # The signing key lives in the `capability-evidence` environment (main only); matrix.py
+    # checks records with the public key in the MRL_TC7_PUBLIC_KEY variable.
+    name: capability evidence (trl, cpu)
+    needs: cpu
+    if: >-
+      always() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' &&
+      (needs.cpu.outputs.tc7 == 'passed' || needs.cpu.outputs.tc7 == 'failed')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: capability-evidence
+    env:
+      MRL_TC7_SIGNING_KEY: ${{ secrets.MRL_TC7_SIGNING_KEY }}
+      MRL_TC7_PUBLIC_KEY: ${{ vars.MRL_TC7_PUBLIC_KEY }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: signing key is set
+        run: |
+          if [ -z "$MRL_TC7_SIGNING_KEY" ] || [ -z "$MRL_TC7_PUBLIC_KEY" ]; then
+            echo "::error::Set the MRL_TC7_SIGNING_KEY secret and MRL_TC7_PUBLIC_KEY variable."
+            exit 1
+          fi
+      - name: write, sign and check the record
+        run: |
+          out="$RUNNER_TEMP/evidence"
+          python3 tools/capability-evidence/record.py --engine trl --algorithm sft \
+            --hardware cpu --passed ${{ needs.cpu.outputs.tc7 == 'passed' }} --out "$out"
+          python3 tools/capability-evidence/matrix.py --records "$out" --output "$RUNNER_TEMP/m.yaml"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: capability-evidence-trl-cpu
+          path: ${{ runner.temp }}/evidence
+          retention-days: 15
+          if-no-files-found: error
