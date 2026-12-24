@@ -192,12 +192,20 @@ mod tests {
         assert!(l.check_route("a", Some("o"), submit, t0).is_ok());
         assert!(l.check_route("a", Some("o"), submit, t0).is_ok());
         assert_eq!(l.check_route("a", Some("o"), submit, t0), Err(1));
-        assert!(l.check("a", Some("o"), t0).is_ok(), "other routes keep the wide bucket");
-        assert!(l.check_route("b", Some("o"), submit, t0).is_ok(), "per principal");
+        assert!(
+            l.check("a", Some("o"), t0).is_ok(),
+            "other routes keep the wide bucket"
+        );
+        assert!(
+            l.check_route("b", Some("o"), submit, t0).is_ok(),
+            "per principal"
+        );
         let upload = Some(RouteClass::Upload);
         assert!(l.check_route("a", None, upload, t0).is_ok());
         assert_eq!(l.check_route("a", None, upload, t0), Err(1));
-        assert!(l.check_route("a", None, submit, t0 + Duration::from_secs(1)).is_ok());
+        assert!(l
+            .check_route("a", None, submit, t0 + Duration::from_secs(1))
+            .is_ok());
     }
 
     #[test]
@@ -209,7 +217,10 @@ mod tests {
             ("/api/v1/uploads/up_1:complete", None),
             ("/api/v1/projects/prj_1/runs", Some(RouteClass::Submit)),
             ("/api/v1/projects/prj_1/runs:validate", None),
-            ("/api/v1/projects/prj_1/evaluations", Some(RouteClass::Submit)),
+            (
+                "/api/v1/projects/prj_1/evaluations",
+                Some(RouteClass::Submit),
+            ),
             ("/api/v1/runs/run_1:branch", Some(RouteClass::Submit)),
             ("/api/v1/runs/run_1%3Abranch", Some(RouteClass::Submit)),
             ("/api/v1/runs/run_1:cancel", None),
