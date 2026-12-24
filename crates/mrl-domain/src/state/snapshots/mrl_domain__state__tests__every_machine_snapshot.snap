@@ -84,20 +84,6 @@ DEGRADED         --node.drain_started--> DRAINING         by nodes
 OFFLINE          --node.drain_started--> DRAINING         by nodes
 DRAINING         --node.decommissioned--> DECOMMISSIONED   by nodes
 
-## deployment_revision (created: deployment_revision.created)
-initial: PENDING
-terminal: STOPPED FAILED ROLLED_BACK
-PENDING          --deployment_revision.started--> STARTING         by deployments
-STARTING         --deployment_revision.became_healthy--> HEALTHY          by deployments
-DEGRADED         --deployment_revision.became_healthy--> HEALTHY          by deployments
-STARTING         --deployment_revision.failed--> FAILED           by deployments
-HEALTHY          --deployment_revision.degraded--> DEGRADED         by deployments
-HEALTHY          --deployment_revision.drain_started--> DRAINING         by deployments
-DEGRADED         --deployment_revision.drain_started--> DRAINING         by deployments
-HEALTHY          --deployment_revision.rolled_back--> ROLLED_BACK      by deployments
-DEGRADED         --deployment_revision.rolled_back--> ROLLED_BACK      by deployments
-DRAINING         --deployment_revision.stopped--> STOPPED          by deployments
-
 ## policy_version (created: policy_version.proposed)
 initial: PROPOSED
 terminal: ORPHANED ABORTED
@@ -168,11 +154,3 @@ PROBING          --engine_version.revoked--> REVOKED          by engines
 ENABLED          --engine_version.revoked--> REVOKED          by engines
 DISABLED         --engine_version.revoked--> REVOKED          by engines
 
-## feedback_item (created: feedback_item.created)
-initial: PENDING
-terminal: RESOLVED
-PENDING          --feedback_item.assigned--> IN_PROGRESS      by feedback
-IN_PROGRESS      --feedback_item.released--> PENDING          by feedback
-IN_PROGRESS      --feedback_item.completed--> DONE             by feedback
-DONE             --feedback_item.disputed--> DISPUTED         by feedback
-DISPUTED         --feedback_item.resolved--> RESOLVED         by feedback

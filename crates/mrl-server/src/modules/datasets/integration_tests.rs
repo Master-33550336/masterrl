@@ -480,7 +480,7 @@ async fn job_outputs_make_a_ready_version_once_and_the_same_bytes_the_same_hash(
         .iter()
         .any(|f| f["role"] == "shard" && f["rows"] == 200));
     let events: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM outbox_events WHERE type = 'dataset_version.ready' AND aggregate_id = $1",
+        "SELECT count(*) FROM outbox_events WHERE type = 'dataset_version.validated' AND aggregate_id = $1",
     )
     .bind(v)
     .fetch_one(env.core.db.pool())

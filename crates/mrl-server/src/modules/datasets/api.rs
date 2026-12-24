@@ -15,6 +15,7 @@ use super::store::{
 use super::Datasets;
 use crate::app::AppState;
 use crate::error::{ApiError, ErrorCode, FieldError};
+use crate::http::filter::{self, Field, ListQuery};
 use crate::http::pagination::{encode_cursor, Page, PageQuery};
 use crate::modules::checkpoints::service::storage_org;
 use crate::modules::jobs::{scope, JobsError};
@@ -563,10 +564,24 @@ pub async fn org_store(svc: &Datasets, org: Uuid) -> Result<Store, JobsError> {
 
 // ---- datasets ----
 
+/// `?filter=` fields of `GET /projects/{prj}/datasets`.
+const DATASET_FIELDS: &[Field] = &[
+    Field::text("name", "d.name"),
+    Field::text("license", "d.license_spdx"),
+    Field::text("sensitivity", "d.sensitivity"),
+    Field::text("eval_set", "d.eval_set::text"),
+    Field::text("created_by", "d.created_by"),
+    Field::time("created_at", "d.created_at"),
+    Field::time("updated_at", "d.updated_at"),
+];
+
 /// `GET /projects/{prj}/datasets`.
+///
+/// `filter` fields: `name`, `license`, `sensitivity`, `eval_set`, `created_by` (text) and
+/// `created_at`, `updated_at` (time).
 #[utoipa::path(get, path = "/projects/{prj}/datasets", operation_id = "list_datasets", tag = "datasets",
-    params(("prj" = String, Path, description = "Project id, `prj_…`."), PageQuery),
-    responses((status = 200, description = "The project's datasets, newest first.", body = Page<DatasetInfo>),
+    params(("prj" = String, Path, description = "Project id, `prj_…`."), PageQuery, ListQuery),
+    responses((status = 200, description = "The project's datasets, newest first unless `order_by` says otherwise.", body = Page<DatasetInfo>),
               (status = 404, description = "No such project.", body = crate::error::Problem)))]
 pub async fn list_datasets(
     State(state): State<AppState>,
@@ -574,21 +589,27 @@ pub async fn list_datasets(
     ctx: RequestContext,
     Path(prj): Path<String>,
     Query(q): Query<PageQuery>,
+    Query(l): Query<ListQuery>,
 ) -> Result<Json<Page<DatasetInfo>>, JobsError> {
     let (org, project) = project_scope(&state, &ctx, &svc.projects, &prj, "datasets.read").await?;
     let page = q.resolve()?;
     let after = scope::after::<DatasetId>(&page, |d| d.as_uuid())?;
-    let rows = sqlx::query_as::<_, DatasetRow>(sqlx::AssertSqlSafe(format!(
+    let (cond, newest) = l.resolve(DATASET_FIELDS, 5)?;
+    let (cmp, dir) = filter::order(newest);
+    let mut query = sqlx::query_as::<_, DatasetRow>(sqlx::AssertSqlSafe(format!(
         "SELECT {DATASET_COLS} FROM datasets d WHERE d.org_id = $1 AND d.project_id = $2 \
-           AND d.deleted_at IS NULL AND ($3::uuid IS NULL OR d.id < $3) \
-         ORDER BY d.id DESC LIMIT $4"
+           AND d.deleted_at IS NULL AND ($3::uuid IS NULL OR d.id {cmp} $3) AND {} \
+         ORDER BY d.id {dir} LIMIT $4",
+        cond.condition
     )))
     .bind(org)
     .bind(project)
     .bind(after)
-    .bind(page.fetch() as i64)
-    .fetch_all(svc.db.pool())
-    .await?;
+    .bind(page.fetch() as i64);
+    for b in cond.binds {
+        query = query.bind(b);
+    }
+    let rows = query.fetch_all(svc.db.pool()).await?;
     let (rows, next) = scope::cut(rows, &page, |r| DatasetId::from_uuid(r.id).to_string());
     Ok(Json(Page {
         items: rows.iter().map(dataset_view).collect(),

@@ -1945,9 +1945,12 @@ CATALOG: dict[str, Any] = {'schema_version': 1,
              'title': 'The server set an event aside after it failed many times.',
              'why': 'A part of the server could not handle this event. The server kept going with '
                     'the next events.',
-             'what_to_do': {'steps': ['Check the server log for the event id and the last error.',
-                                      'Send them to support so they can fix the cause and replay '
-                                      'the event.']}},
+             'what_to_do': {'steps': ['Open the `events.parked` alert. It names the failing step, '
+                                      'the event and the last error.',
+                                      'Fix the cause (often a machine, a disk or a setting), then '
+                                      'replay the alert with `POST /api/v1/alerts/<id>:replay`.',
+                                      'If the events are no longer needed, resolve the alert '
+                                      'instead. They are then not delivered again.']}},
             {'code': 'MRL-INTERNAL-130',
              'title': 'The app and its training worker disagreed about the next step.',
              'why': "The training worker got a message it didn't expect at that point. This is a "
@@ -2925,6 +2928,13 @@ CATALOG: dict[str, Any] = {'schema_version': 1,
                                       'export again.',
                                       'A maintainer can export anyway with an override, which is '
                                       'recorded.']}},
+            {'code': 'MRL-STATE-984',
+             'title': 'Only alerts about set-aside events can be replayed.',
+             'why': 'Replay delivers events that the server set aside after they failed many '
+                    'times. This alert is about something else.',
+             'what_to_do': {'steps': ['Use Acknowledge or Resolve for this alert.',
+                                      'To replay events, open an alert with the code '
+                                      '`events.parked`.']}},
             {'code': 'MRL-STORE-001',
              'title': 'The app refused a storage path.',
              'why': "The path points outside your workspace's storage area, or it has a part the "

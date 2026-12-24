@@ -8,7 +8,8 @@
 //! op    := "=" | "!=" | "<" | "<=" | ">" | ">="
 //! value := "string" | number | word | true | false
 //! ```
-//! Fields must be on the resource's allow-list. Modules turn the tree into SQL themselves.
+//! Fields must be on the resource's allow-list. List handlers turn the tree into SQL with
+//! [`to_sql`] and read `?order_by=` with [`newest_first`].
 
 use crate::error::{ApiError, ErrorCode};
 use std::fmt;
@@ -390,10 +391,258 @@ fn one_or(mut items: Vec<Filter>, wrap: fn(Vec<Filter>) -> Filter) -> Filter {
     }
 }
 
+/// `?filter=` and `?order_by=` of a list endpoint (Doc 09 §6.1).
+#[derive(Debug, Clone, Default, serde::Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct ListQuery {
+    /// Filter expression, like `state in (RUNNING,QUEUED) and created_at >= "2026-01-31T00:00:00Z"`.
+    /// The operation lists the fields it takes.
+    pub filter: Option<String>,
+    /// `created_at desc` (default, newest first) or `created_at asc`. Keep it the same while
+    /// paging.
+    pub order_by: Option<String>,
+}
+
+impl ListQuery {
+    /// The filter as SQL from bind `$first` on, and whether the list is newest first.
+    pub fn resolve(&self, fields: &[Field], first: usize) -> Result<(Sql, bool), ApiError> {
+        Ok((
+            to_sql(self.filter.as_deref(), fields, first)?,
+            newest_first(self.order_by.as_deref())?,
+        ))
+    }
+}
+
+/// `id` comparison and direction for a list in this order: `("<", "DESC")` newest first.
+pub fn order(newest_first: bool) -> (&'static str, &'static str) {
+    if newest_first {
+        ("<", "DESC")
+    } else {
+        (">", "ASC")
+    }
+}
+
+/// A field a list endpoint lets `?filter=` use, and the SQL it stands for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Field {
+    /// The name in the filter, like `state`.
+    pub name: &'static str,
+    /// The SQL it reads (written in code, never from input), like `j.state`.
+    pub sql: &'static str,
+    /// `true`: a time (`timestamptz`) compared with RFC 3339 text; `false`: text.
+    pub time: bool,
+}
+
+impl Field {
+    /// A text field.
+    pub const fn text(name: &'static str, sql: &'static str) -> Self {
+        Self {
+            name,
+            sql,
+            time: false,
+        }
+    }
+
+    /// A time field; values are quoted RFC 3339 times like `"2026-01-31T00:00:00Z"`.
+    pub const fn time(name: &'static str, sql: &'static str) -> Self {
+        Self {
+            name,
+            sql,
+            time: true,
+        }
+    }
+}
+
+/// A filter as SQL: `condition` reads the values as binds `$first`, `$first + 1`, … (all text,
+/// cast in the SQL).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Sql {
+    /// The condition (`TRUE` when there is no filter).
+    pub condition: String,
+    /// The bind values, in order.
+    pub binds: Vec<String>,
+}
+
+/// Parses `?filter=` (missing or blank: no filter) with `fields` and turns it into SQL whose
+/// first bind is `$first`. Errors are 400 MRL-VAL-006.
+pub fn to_sql(input: Option<&str>, fields: &[Field], first: usize) -> Result<Sql, ApiError> {
+    let mut out = Sql {
+        condition: "TRUE".to_owned(),
+        binds: Vec::new(),
+    };
+    let Some(input) = input.filter(|i| !i.trim().is_empty()) else {
+        return Ok(out);
+    };
+    let names: Vec<&str> = fields.iter().map(|f| f.name).collect();
+    let tree = parse(input, &names)?;
+    out.condition = sql_of(&tree, fields, first, &mut out.binds)?;
+    Ok(out)
+}
+
+fn sql_of(
+    f: &Filter,
+    fields: &[Field],
+    first: usize,
+    binds: &mut Vec<String>,
+) -> Result<String, ApiError> {
+    let mut bind = |field: &Field, v: &Value| -> Result<String, ApiError> {
+        binds.push(bind_value(field, v)?);
+        let n = first + binds.len() - 1;
+        Ok(if field.time {
+            format!("${n}::timestamptz")
+        } else {
+            format!("${n}::text")
+        })
+    };
+    let field = |name: &str| {
+        fields
+            .iter()
+            .find(|f| f.name == name)
+            .copied()
+            .ok_or_else(|| {
+                ApiError::new(
+                    ErrorCode::Filter,
+                    format!("filter: unknown field {name:?}."),
+                )
+            })
+    };
+    Ok(match f {
+        Filter::And(items) | Filter::Or(items) => {
+            let sep = if matches!(f, Filter::And(_)) {
+                " AND "
+            } else {
+                " OR "
+            };
+            let parts = items
+                .iter()
+                .map(|i| sql_of(i, fields, first, binds))
+                .collect::<Result<Vec<_>, _>>()?;
+            format!("({})", parts.join(sep))
+        }
+        Filter::Compare {
+            field: name,
+            op,
+            value,
+        } => {
+            let fd = field(name)?;
+            let op = if *op == Op::Ne { "<>" } else { op.as_str() };
+            format!("({} {op} {})", fd.sql, bind(&fd, value)?)
+        }
+        Filter::In {
+            field: name,
+            values,
+        } => {
+            let fd = field(name)?;
+            let list = values
+                .iter()
+                .map(|v| bind(&fd, v))
+                .collect::<Result<Vec<_>, _>>()?;
+            format!("({} IN ({}))", fd.sql, list.join(", "))
+        }
+    })
+}
+
+fn bind_value(field: &Field, v: &Value) -> Result<String, ApiError> {
+    let bad = |want: &str| {
+        ApiError::new(
+            ErrorCode::Filter,
+            format!("filter: {} takes {want}, not {v}.", field.name),
+        )
+    };
+    match (field.time, v) {
+        (true, Value::Str(s)) => {
+            time::OffsetDateTime::parse(s, &time::format_description::well_known::Rfc3339)
+                .map_err(|_| bad("a quoted RFC 3339 time like \"2026-01-31T00:00:00Z\""))?;
+            Ok(s.clone())
+        }
+        (true, _) => Err(bad("a quoted RFC 3339 time like \"2026-01-31T00:00:00Z\"")),
+        (false, Value::Str(s) | Value::Word(s) | Value::Number(s)) => Ok(s.clone()),
+        (false, Value::Bool(b)) => Ok(b.to_string()),
+    }
+}
+
+/// Reads `?order_by=`: `created_at desc` (the default) or `created_at asc` (`created_at`
+/// alone is ascending). True means newest first. Errors are 400 MRL-VAL-005.
+// ponytail: only created_at; it follows the time-ordered ids the cursor already uses. Other
+// sort fields need a compound cursor.
+pub fn newest_first(order_by: Option<&str>) -> Result<bool, ApiError> {
+    let Some(o) = order_by.map(str::trim).filter(|o| !o.is_empty()) else {
+        return Ok(true);
+    };
+    let words: Vec<String> = o.split_whitespace().map(str::to_ascii_lowercase).collect();
+    match words
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .as_slice()
+    {
+        ["created_at"] | ["created_at", "asc"] => Ok(false),
+        ["created_at", "desc"] => Ok(true),
+        _ => Err(ApiError::new(
+            ErrorCode::Pagination,
+            format!(
+                "order_by {:?} is not supported here; use `created_at desc` or `created_at asc`.",
+                o
+            ),
+        )),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use proptest::prelude::*;
+
+    #[test]
+    fn filters_become_bound_sql() {
+        let fields = [
+            Field::text("state", "j.state"),
+            Field::text("algorithm_id", "r.algorithm_id"),
+            Field::time("created_at", "r.created_at"),
+        ];
+        let sql = to_sql(
+            Some(r#"state in (RUNNING,QUEUED) and (algorithm_id != "sft" or created_at >= "2026-01-31T00:00:00Z")"#),
+            &fields,
+            3,
+        )
+        .unwrap();
+        assert_eq!(
+            sql.condition,
+            "((j.state IN ($3::text, $4::text)) AND ((r.algorithm_id <> $5::text) OR (r.created_at >= $6::timestamptz)))"
+        );
+        assert_eq!(
+            sql.binds,
+            ["RUNNING", "QUEUED", "sft", "2026-01-31T00:00:00Z"]
+        );
+        assert_eq!(to_sql(None, &fields, 1).unwrap().condition, "TRUE");
+        assert_eq!(to_sql(Some(" "), &fields, 1).unwrap().binds.len(), 0);
+        for bad in [
+            "created_at > 5",
+            "created_at > \"yesterday\"",
+            "name = \"x\"",
+        ] {
+            assert_eq!(
+                to_sql(Some(bad), &fields, 1).unwrap_err().code,
+                ErrorCode::Filter,
+                "{bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn order_by_takes_created_at_only() {
+        assert!(newest_first(None).unwrap());
+        assert!(newest_first(Some("created_at desc")).unwrap());
+        assert!(newest_first(Some("CREATED_AT  DESC")).unwrap());
+        assert!(!newest_first(Some("created_at asc")).unwrap());
+        assert!(!newest_first(Some("created_at")).unwrap());
+        for bad in ["name", "created_at sideways", "created_at desc, id"] {
+            assert_eq!(
+                newest_first(Some(bad)).unwrap_err().code,
+                ErrorCode::Pagination
+            );
+        }
+    }
 
     const FIELDS: &[&str] = &["state", "algorithm_id", "created_at", "gpu.count", "f"];
 

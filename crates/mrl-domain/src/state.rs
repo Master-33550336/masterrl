@@ -20,8 +20,6 @@ pub enum Owner {
     Artifacts,
     /// The node registry (enrollment, heartbeats, drain).
     Nodes,
-    /// The deployments module.
-    Deployments,
     /// The trainer-to-rollout weight sync coordinator.
     WeightSync,
     /// The models module (imports).
@@ -34,8 +32,6 @@ pub enum Owner {
     Rewards,
     /// The engine registry.
     Engines,
-    /// The feedback module.
-    Feedback,
 }
 
 impl Owner {
@@ -47,14 +43,12 @@ impl Owner {
             Self::ArtifactsVerifier => "artifacts_verifier",
             Self::Artifacts => "artifacts",
             Self::Nodes => "nodes",
-            Self::Deployments => "deployments",
             Self::WeightSync => "weight_sync",
             Self::Models => "models",
             Self::Promotions => "promotions",
             Self::Datasets => "datasets",
             Self::Rewards => "rewards",
             Self::Engines => "engines",
-            Self::Feedback => "feedback",
         }
     }
 }
@@ -454,44 +448,6 @@ machine! {
 }
 
 machine! {
-    /// One revision of a deployment.
-    DeploymentRevision {
-        aggregate: "deployment_revision",
-        created: "deployment_revision.created",
-        initial: Pending,
-        state DeploymentRevisionState {
-            Pending => "PENDING",
-            Starting => "STARTING",
-            Healthy => "HEALTHY",
-            Degraded => "DEGRADED",
-            Draining => "DRAINING",
-            Stopped => "STOPPED",
-            Failed => "FAILED",
-            RolledBack => "ROLLED_BACK",
-        }
-        terminal [Stopped, Failed, RolledBack]
-        event DeploymentRevisionEvent {
-            Start => "deployment_revision.started",
-            PassHealthCheck => "deployment_revision.became_healthy",
-            Fail => "deployment_revision.failed",
-            Degrade => "deployment_revision.degraded",
-            Drain => "deployment_revision.drain_started",
-            RollBack => "deployment_revision.rolled_back",
-            Stop => "deployment_revision.stopped",
-        }
-        transitions {
-            [Pending] + Start => Starting by Deployments,
-            [Starting, Degraded] + PassHealthCheck => Healthy by Deployments,
-            [Starting] + Fail => Failed by Deployments,
-            [Healthy] + Degrade => Degraded by Deployments,
-            [Healthy, Degraded] + Drain => Draining by Deployments,
-            [Healthy, Degraded] + RollBack => RolledBack by Deployments,
-            [Draining] + Stop => Stopped by Deployments,
-        }
-    }
-}
-
-machine! {
     /// A policy version sent from the trainer to rollout workers.
     PolicyVersion {
         aggregate: "policy_version",
@@ -705,37 +661,6 @@ impl EngineVersion {
             EngineVersionState::Probing
         } else {
             EngineVersionState::PendingApproval
-        }
-    }
-}
-
-machine! {
-    /// One item in a feedback task.
-    FeedbackItem {
-        aggregate: "feedback_item",
-        created: "feedback_item.created",
-        initial: Pending,
-        state FeedbackItemState {
-            Pending => "PENDING",
-            InProgress => "IN_PROGRESS",
-            Done => "DONE",
-            Disputed => "DISPUTED",
-            Resolved => "RESOLVED",
-        }
-        terminal [Resolved]
-        event FeedbackItemEvent {
-            Assign => "feedback_item.assigned",
-            ReleaseAssignment => "feedback_item.released",
-            Complete => "feedback_item.completed",
-            Dispute => "feedback_item.disputed",
-            Resolve => "feedback_item.resolved",
-        }
-        transitions {
-            [Pending] + Assign => InProgress by Feedback,
-            [InProgress] + ReleaseAssignment => Pending by Feedback,
-            [InProgress] + Complete => Done by Feedback,
-            [Done] + Dispute => Disputed by Feedback,
-            [Disputed] + Resolve => Resolved by Feedback,
         }
     }
 }
