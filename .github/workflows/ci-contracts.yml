@@ -85,6 +85,18 @@ jobs:
       - name: JSON Schemas and examples
         run: uv run --script tests/contracts/check_schemas.py
 
+      - name: modules write only their own tables (Doc 13 R2)
+        run: uv run --script tools/audit/table_writes.py
+
+      - name: core uses mrl-agent only as ADR-041 allows
+        run: uv run --script tools/audit/agent_uses.py
+
+      - name: API operations match names-frozen v1.1 (ADR-031)
+        run: uv run --script tools/audit/names_check.py --openapi
+
+      - name: audit tool tests
+        run: uv run --script tools/audit/test_all.py
+
       - name: golden round-trip (Python)
         run: |
           uv sync --locked

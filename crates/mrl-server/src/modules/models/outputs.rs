@@ -14,13 +14,14 @@ use super::gates;
 use super::store::{self, unhex, FileRow, VersionRow};
 use super::Models;
 use crate::db::{Db, DbError, Tx};
-use crate::modules::events::{ConsumerError, Event, EventConsumer};
+use crate::modules::events::{ConsumerError, Event, EventConsumer, NewEvent, OutboxWriter};
 use crate::modules::jobs::chains::{CompletionWrite, PreparedVerification};
 use crate::modules::jobs::{scope, CompletionVerifier, JobRow, Rejection, Verification};
 use crate::modules::lineage::{LineageWriter, NodeRef, Relation};
 use crate::seams::{AuditEvent, AuditOutcome, AuditSink, SeamError};
 use mrl_domain::errors::ErrorCode;
 use mrl_domain::ids::{ModelVersionId, ProjectId};
+use mrl_domain::state::{ModelVersion, ModelVersionEvent, ModelVersionState, StateMachine};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -160,15 +161,15 @@ async fn prepare_record(
 /// a settled version keeps its outcome.
 pub async fn job_ended(tx: &mut Tx, job: Uuid, why: &str) -> Result<(), DbError> {
     let row: Option<(Uuid, Uuid, Uuid)> = sqlx::query_as(
-        "UPDATE model_versions SET state = 'INVALID', invalid_reason = $2
-          WHERE job_id = $1 AND state = 'IMPORTING'
-          RETURNING id, org_id, project_id",
+        "SELECT id, org_id, project_id FROM model_versions
+          WHERE job_id = $1 AND state = 'IMPORTING' FOR UPDATE",
     )
     .bind(job)
-    .bind(json!({"code": codes::UNREADABLE.to_string(), "message": why}))
     .fetch_optional(&mut **tx)
     .await?;
+    let reason = json!({"code": codes::UNREADABLE.to_string(), "message": why});
     if let Some((id, org, project)) = row {
+        fail_import(tx, id, org, &reason).await?;
         crate::modules::audit::write(
             tx,
             &audit_event(id, org, project, "models.invalid"),
@@ -450,15 +451,9 @@ impl CompletionWrite for Settlement {
             Ok(ready) => write_ready(tx, &current, ready.clone())
                 .await
                 .map_err(seam)?,
-            Err(why) => {
-                sqlx::query(
-                    "UPDATE model_versions SET state = 'INVALID', invalid_reason = $2 WHERE id = $1",
-                )
-                .bind(current.id)
-                .bind(failure_reason(why))
-                .execute(&mut **tx)
-                .await.map_err(seam)?;
-            }
+            Err(why) => fail_import(tx, current.id, current.org_id, &failure_reason(why))
+                .await
+                .map_err(seam)?,
         };
         let action = if self.decided.is_ok() {
             "models.ready"
@@ -473,6 +468,83 @@ impl CompletionWrite for Settlement {
             .await?;
         Ok(())
     }
+}
+
+/// Applies `event` to the IMPORTING version `id` (locked by the caller) the Doc 09 §4 way:
+/// the `mrl-domain` table decides the new state, the row changes only while still
+/// IMPORTING (bumping `state_version`), and the event is written to the outbox in `tx`.
+async fn transition(
+    tx: &mut Tx,
+    id: Uuid,
+    org: Uuid,
+    event: ModelVersionEvent,
+    mut payload: Value,
+) -> Result<(), DbError> {
+    let from = ModelVersionState::Importing;
+    let to = ModelVersion::can_transition(from, event)
+        .map_err(|e| sqlx::Error::Protocol(e.to_string()))?;
+    let changed: Option<i64> = sqlx::query_scalar(
+        "UPDATE model_versions SET state = $3, state_version = state_version + 1
+          WHERE id = $1 AND state = $2 RETURNING state_version",
+    )
+    .bind(id)
+    .bind(from.as_str())
+    .bind(to.as_str())
+    .fetch_optional(&mut **tx)
+    .await?;
+    if changed.is_none() {
+        return Err(sqlx::Error::Protocol(format!(
+            "model version {} is no longer {}",
+            ModelVersionId::from_uuid(id),
+            from.as_str()
+        ))
+        .into());
+    }
+    // Stage events share this aggregate, so the next number is after both kinds.
+    let seq: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(max(aggregate_seq), 0) + 1 FROM outbox_events
+          WHERE aggregate_kind = $1 AND aggregate_id = $2",
+    )
+    .bind(ModelVersion::AGGREGATE)
+    .bind(id)
+    .fetch_one(&mut **tx)
+    .await?;
+    if let Some(p) = payload.as_object_mut() {
+        p.insert(
+            "model_version_id".into(),
+            json!(ModelVersionId::from_uuid(id).to_string()),
+        );
+        p.insert("from".into(), json!(from.as_str()));
+        p.insert("to".into(), json!(to.as_str()));
+    }
+    // The frozen v1.1 names are the domain machine names (`model_version.imported`, …).
+    let e = NewEvent::new(
+        ModelVersion::event_type(event),
+        ModelVersion::AGGREGATE,
+        id,
+        seq,
+        payload,
+    )
+    .map_err(|e| sqlx::Error::Protocol(format!("event payload: {e}")))?
+    .org(org);
+    OutboxWriter::write(tx, &e).await.map(|_| ())
+}
+
+/// Records why the IMPORTING version `id` failed and moves it to INVALID.
+async fn fail_import(tx: &mut Tx, id: Uuid, org: Uuid, reason: &Value) -> Result<(), DbError> {
+    sqlx::query("UPDATE model_versions SET invalid_reason = $2 WHERE id = $1")
+        .bind(id)
+        .bind(reason)
+        .execute(&mut **tx)
+        .await?;
+    transition(
+        tx,
+        id,
+        org,
+        ModelVersionEvent::FailImport,
+        json!({"reason": reason}),
+    )
+    .await
 }
 
 fn audit_event(id: Uuid, org: Uuid, project: Uuid, action: &str) -> AuditEvent {
@@ -516,7 +588,7 @@ async fn write_ready(tx: &mut Tx, v: &VersionRow, ready: Ready) -> Result<(), Db
     }
     let manifest = store::files_hash(files.iter());
     sqlx::query(
-        "UPDATE model_versions SET state = 'READY', ready_at = now(), kind = $2, family = $3,
+        "UPDATE model_versions SET ready_at = now(), kind = $2, family = $3,
                 architecture = $4, model_type = $5, param_count = $6, dtypes = $7,
                 context_length = $8, is_moe = $9, quantization = $10, tokenizer_sha256 = $11,
                 chat_template_sha256 = $12, requires_remote_code = $13, license_spdx = $14,
@@ -546,6 +618,14 @@ async fn write_ready(tx: &mut Tx, v: &VersionRow, ready: Ready) -> Result<(), Db
     .bind(&report)
     .bind(&source_ref)
     .execute(&mut **tx)
+    .await?;
+    transition(
+        tx,
+        v.id,
+        v.org_id,
+        ModelVersionEvent::FinishImport,
+        json!({}),
+    )
     .await?;
     sqlx::query(
         "UPDATE models SET family = $2 WHERE id = $1

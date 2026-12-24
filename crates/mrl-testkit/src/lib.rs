@@ -167,3 +167,6 @@ mod p49_weightlab;
 mod p35_rollout;
 #[path = "../../mrl-agent/src/roles/testkit.rs"]
 pub mod rollout_roles;
+#[cfg(test)]
+#[path = "../../mrl-server/src/modules/lineage/integration_tests.rs"]
+mod lineage_solo;

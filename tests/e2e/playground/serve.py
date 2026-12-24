@@ -20,9 +20,14 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT / "tests/mac"), str(ROOT / "tests/e2e/m1")]
 from e2e1 import Run, submission  # noqa: E402  # pyright: ignore[reportMissingImports]
 from e2e_mac import MacRun, MacStack  # noqa: E402  # pyright: ignore[reportMissingImports]
-from stack import PG, db_id, pump  # noqa: E402  # pyright: ignore[reportMissingImports]
+from stack import PG, db_id, public_id, pump  # noqa: E402  # pyright: ignore[reportMissingImports]
 
 sdk = importlib.import_module("openai")
+
+
+def dep(session):
+    """The public `dep_` id of a session created with the bare UUID `session`."""
+    return public_id("dep", session)
 
 
 def check_overflow(s, client, session):
@@ -33,7 +38,7 @@ def check_overflow(s, client, session):
         for stream in (False, True):
             try:
                 answer = client.completions.create(
-                    model=session,
+                    model=dep(session),
                     prompt="What is two plus two?",
                     max_tokens=12,
                     temperature=0,
@@ -59,20 +64,20 @@ def exercise(s, api, session, key):
     msgs = [{"role": "user", "content": prompt}]
     for token in ("wrong", key):
         try:
-            client.with_options(api_key=token).completions.create(model=session, prompt=prompt)
+            client.with_options(api_key=token).completions.create(model=dep(session), prompt=prompt)
         except sdk.AuthenticationError:
             continue
         raise AssertionError("An invalid key worked")
     for bad in ({"temperature": 1e-50}, {"top_p": 1e-50}):
         try:
-            client.completions.create(model=session, prompt=prompt, **bad)
+            client.completions.create(model=dep(session), prompt=prompt, **bad)
         except sdk.UnprocessableEntityError:
             continue
         raise AssertionError("Accepted an unusable sampling value")
     check_overflow(s, client, session)
     begin = time.monotonic()
     response = client.chat.completions.create(
-        model=session, messages=msgs, max_tokens=16, temperature=0
+        model=dep(session), messages=msgs, max_tokens=16, temperature=0
     )
     text = response.choices[0].message.content
     print(f"chat in {time.monotonic() - begin:.2f}s {response.usage} {text!r}", flush=True)
@@ -80,7 +85,7 @@ def exercise(s, api, session, key):
     for chat in (False, True):
         fn = client.chat.completions.create if chat else client.completions.create
         params = {"messages": msgs} if chat else {"prompt": prompt}
-        args = {"model": session, "temperature": 0, "max_tokens": 12, **params}
+        args = {"model": dep(session), "temperature": 0, "max_tokens": 12, **params}
         whole = fn(**args).choices[0]
         chunks = [part.choices[0] for part in fn(**args, stream=True)]
         assert chunks[-1].finish_reason in ("stop", "length")
@@ -106,7 +111,7 @@ def feedback(s, prj, path, session):
         const item = comparison(me, 'Hello', {model,text:answer}, {model,text:'Goodbye'});
         console.log(JSON.stringify([pairwiseTask(crypto.randomUUID()),{items:[item]}]));
     """
-    model = next(row for row in s.api("GET", path)["sessions"] if row["id"] == session)
+    model = next(row for row in s.api("GET", path)["sessions"] if row["id"] == dep(session))
     args = json.dumps([s.api("GET", "/auth/me"), model, reply["text"]])
     task_body, body = json.loads(
         subprocess.check_output(
@@ -406,7 +411,7 @@ def restart_core(s, path, session):
 
 def check_unrelated(s, path, body, session, released):
     # Neither replay nor a conflicting chat can wait on the slow start's transaction.
-    assert s.api("POST", f"{path}/sessions", {**body, "id": session})["id"] == session
+    assert s.api("POST", f"{path}/sessions", {**body, "id": session})["id"] == dep(session)
     chat = {"session_id": session, "messages": [{"role": "user", "content": "Hello"}]}
     status, error = s.call("POST", f"{path}/chat", chat, body["id"])
     assert (status, error.get("code")) == (422, "MRL-IDEM-002"), error
@@ -447,7 +452,7 @@ def check_start(s, path, body, keyed, during):
             status, error = duplicate.result(timeout=5)
             assert (status, error.get("code")) == (409, "MRL-IDEM-001"), error
             released = s.sql("SELECT clock_timestamp()")
-        assert start.result()["id"] == session
+        assert start.result()["id"] == dep(session)
     # The command and lease must have their entire lifetimes left at unblock time.
     assert (
         s.sql(
@@ -469,9 +474,9 @@ def check_start(s, path, body, keyed, during):
         )
     )
     assert int(issued) - before == winner > 0, (keyed, int(issued) - before, winner)
-    assert s.api("POST", f"{path}/sessions", body)["id"] == session
+    assert s.api("POST", f"{path}/sessions", body)["id"] == dep(session)
     s.api("POST", f"{path}/sessions", {**body, "idle_minutes": 10}, ok=(422,))
-    assert s.api("POST", f"{path}/sessions", body, session)["id"] == session
+    assert s.api("POST", f"{path}/sessions", body, session)["id"] == dep(session)
     s.api("POST", f"{path}/sessions", {**body, "id": str(uuid.uuid4())}, session, ok=(422,))
     assert s.sql(tickets) == issued
 
@@ -487,8 +492,8 @@ def replay_after_removal(s, path, session, checkpoint):
         "subject": checkpoint,
         "engine": "hf-generate",
     }
-    assert s.api("POST", f"{path}/sessions", body, session)["id"] == session
-    assert s.api("POST", f"{path}/sessions", body)["id"] == session
+    assert s.api("POST", f"{path}/sessions", body, session)["id"] == dep(session)
+    assert s.api("POST", f"{path}/sessions", body)["id"] == dep(session)
     print("Replayed a continued LoRA start after checkpoint removal.")
 
 
@@ -556,7 +561,7 @@ def test_stack(s, mlx, source):
     released()
     session = start(hashlib.sha256(template.encode()).hexdigest() if template else "changed")
     if template:
-        assert not next(row for row in s.api("GET", path)["sessions"] if row["id"] == session)[
+        assert not next(row for row in s.api("GET", path)["sessions"] if row["id"] == dep(session))[
             "warning"
         ]
     s.api("DELETE", f"{path}/sessions/{session}")

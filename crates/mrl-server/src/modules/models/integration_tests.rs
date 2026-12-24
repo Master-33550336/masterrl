@@ -1089,6 +1089,38 @@ async fn imports_run_as_builtin_jobs_and_their_outputs_make_the_version_ready() 
         failed["invalid_reason"]["message"],
         "The job making this version failed."
     );
+    // B-3: both import steps went through the domain table with a state_version bump and
+    // their outbox event in the same transaction.
+    let events = |id: Uuid| {
+        let db = env.db.db().clone();
+        async move {
+            sqlx::query_as::<_, (String, i64, Value, i64)>(
+                "SELECT e.type, e.aggregate_seq, e.payload, v.state_version FROM outbox_events e
+                   JOIN model_versions v ON v.id = e.aggregate_id
+                  WHERE e.aggregate_kind = 'model_version' AND e.aggregate_id = $1",
+            )
+            .bind(id)
+            .fetch_all(db.pool())
+            .await
+            .unwrap()
+        }
+    };
+    let ready_events = events(mv).await;
+    assert_eq!(ready_events.len(), 1, "{ready_events:?}");
+    assert_eq!(ready_events[0].0, "model_version.imported");
+    assert_eq!((ready_events[0].1, ready_events[0].3), (1, 1));
+    assert_eq!(
+        ready_events[0].2["model_version_id"],
+        ModelVersionId::from_uuid(mv).to_string()
+    );
+    let invalid_events = events(uuid_of(&v, "id")).await;
+    assert_eq!(invalid_events.len(), 1, "{invalid_events:?}");
+    assert_eq!(invalid_events[0].0, "model_version.import_failed");
+    assert_eq!(invalid_events[0].2["to"], "INVALID");
+    assert_eq!(
+        invalid_events[0].2["reason"]["message"],
+        "The job making this version failed."
+    );
 
     // Hostile or broken requests.
     for (body, path) in [

@@ -140,7 +140,9 @@ pub struct ExportTarget {
 #[derive(Debug, Clone, Default, Deserialize, Serialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ExportModel {
-    /// `hf-safetensors` (the default; others answer MRL-MODEL-261 in this release).
+    /// `hf-safetensors` (the default), or `gguf-f16`, `gguf-q8_0`, `gguf-q4_0` for an
+    /// inference-only GGUF artifact (a READY full Llama version, target left out). Others
+    /// answer MRL-MODEL-261.
     #[serde(default)]
     pub format: Option<String>,
     /// Where it goes.
@@ -784,6 +786,25 @@ pub async fn export(
     headers: &HeaderMap,
     body: ExportModel,
 ) -> Result<Response, JobsError> {
+    if let Some(gguf) = body
+        .format
+        .as_deref()
+        .and_then(crate::modules::llama_cpp::GgufFormat::parse)
+    {
+        // GGUF builds are inference-only serving artifacts kept in the app (ADR draft H-2).
+        let mut target = body.target.clone();
+        if target.kind.as_deref() == Some("artifact") {
+            target.kind = None;
+        }
+        if serde_json::to_value(&target).ok() != serde_json::to_value(ExportTarget::default()).ok()
+        {
+            return Err(invalid(
+                "/target",
+                "GGUF exports stay in the app as an artifact. Leave out the target.",
+            ));
+        }
+        return crate::modules::llama_cpp::start(state, models, ctx, mv, headers, gguf).await;
+    }
     let v = authorized_version(state, models, ctx, mv, &["models.export"]).await?;
     let submission = Submission::new((v.org_id, v.project_id), ctx, headers, "export", mv, &body)?;
     if let Some(replay) = submission.replay(&models.db).await? {
@@ -797,7 +818,7 @@ pub async fn export(
         return Err(JobsError::domain(
             codes::EXPORT_FORMAT_UNAVAILABLE,
             StatusCode::UNPROCESSABLE_ENTITY,
-            "Only full-precision safetensors weights export in this release (as hf-safetensors); GGUF and quantized formats come later.",
+            "Choose hf-safetensors for a full-precision version, or gguf-f16, gguf-q8_0 or gguf-q4_0 for a GGUF build. Quantized and inference-only versions can't be exported again.",
         ));
     }
     if v.state != "READY" {

@@ -1,6 +1,9 @@
 //! Offline GGUF exports. Keep the full weights immutable. The new artifact
 //! has no training role and is linked only when its job commits.
-mod header;
+//!
+//! The core never parses the GGUF (Doc 21 §8, ADR draft A-3): the conversion worker checks
+//! its layout against the source and llama.cpp loads it there. The core checks the worker's
+//! `inference.json`, bound to the artifact, the source files and the registry's template hash.
 
 use crate::modules::{
     artifacts::{ArtifactStore, InputFile},
@@ -8,64 +11,48 @@ use crate::modules::{
     checkpoints::service::storage_org,
     jobs::{
         chains::{CompletionWrite, PreparedVerification},
-        scope, CompletionVerifier, Job, JobRow, JobsError, Rejection, Verification,
+        scope, CompletionVerifier, JobRow, JobsError, Rejection, Verification,
     },
     lineage::{LineageWriter, NodeRef, Relation},
-    models::{api::authorized_version, gates, store, submission::Submission, Models},
+    models::{
+        api::authorized_version, gates, jobs::ModelExportJob, store, submission::Submission, Models,
+    },
 };
 use crate::seams::{AuditEvent, AuditOutcome, AuditSink, SeamError};
-use crate::{AppState, Db, RequestContext, ServerModule, Tx};
+use crate::{AppState, Db, RequestContext, Tx};
 use axum::{
-    extract::{Path, State},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
-    routing::post,
-    Extension, Json, Router,
+    Json,
 };
 use mrl_domain::failure::{FailureClass, FailureCode};
-use mrl_domain::ids::{ArtifactId, ProjectId};
+use mrl_domain::ids::{ArtifactId, JobId, ModelVersionId, ProjectId};
 use serde_json::{json, Value};
 use std::sync::Arc;
-use utoipa::OpenApi;
 use uuid::Uuid;
 
-/// API for exporting a model as a GGUF artifact.
-pub(crate) struct GgufModule(pub(crate) Arc<Models>);
-
-#[derive(OpenApi)]
-#[openapi(paths(export), components(schemas(GgufExport, GgufFormat)))]
-struct Doc;
-
-impl ServerModule for GgufModule {
-    fn name(&self) -> &'static str {
-        "gguf"
-    }
-    fn routes(&self) -> Router<AppState> {
-        Router::new()
-            .route("/gguf/{mv}/exports", post(export))
-            .route_layer(axum::middleware::from_fn(
-                crate::modules::jobs::error::render,
-            ))
-            .layer(Extension(self.0.clone()))
-    }
-    fn handler_idempotency_paths(&self) -> &'static [&'static str] {
-        &["/gguf/{mv}/exports"]
-    }
-    fn openapi(&self) -> utoipa::openapi::OpenApi {
-        Doc::openapi()
-    }
-}
-
-#[derive(serde::Deserialize, serde::Serialize, utoipa::ToSchema)]
+/// A GGUF export format: `POST /model-versions/{mv}:export` with `format: gguf-<this>`.
+#[derive(Clone, Copy, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
-enum GgufFormat {
+pub(crate) enum GgufFormat {
     F16,
     Q8_0,
     Q4_0,
 }
 
-#[derive(serde::Deserialize, serde::Serialize, utoipa::ToSchema)]
-#[serde(deny_unknown_fields)]
+impl GgufFormat {
+    /// The format named by `gguf-f16`, `gguf-q8_0` or `gguf-q4_0`.
+    pub(crate) fn parse(format: &str) -> Option<Self> {
+        match format.strip_prefix("gguf-")? {
+            "f16" => Some(Self::F16),
+            "q8_0" => Some(Self::Q8_0),
+            "q4_0" => Some(Self::Q4_0),
+            _ => None,
+        }
+    }
+}
+
+#[derive(serde::Serialize)]
 struct GgufExport {
     format: GgufFormat,
 }
@@ -74,22 +61,21 @@ fn unsuitable() -> JobsError {
     JobsError::illegal("Choose a ready full Llama model with safetensors and an accepted license.")
 }
 
-#[utoipa::path(post,path="/gguf/{mv}/exports",operation_id="gguf_export_model",tag="models",
-params(("mv"=String,Path,description="Full model version.")),request_body=GgufExport,
-responses((status=202,description="Inference-only export job.",body=Job),
-(status=409,description="The source cannot be converted.",body=crate::error::Problem)))]
-async fn export(
-    State(state): State<AppState>,
-    Extension(models): Extension<Arc<Models>>,
-    ctx: RequestContext,
-    Path(mv): Path<String>,
-    headers: HeaderMap,
-    Json(body): Json<GgufExport>,
+/// Starts a GGUF export of the READY full Llama version `mv` (the `:export` action with a
+/// `gguf-…` format). The output is an inference-only artifact linked `mv exported_as art`.
+pub(crate) async fn start(
+    state: &AppState,
+    models: &Models,
+    ctx: &RequestContext,
+    mv: &str,
+    headers: &HeaderMap,
+    format: GgufFormat,
 ) -> Result<Response, JobsError> {
-    let v = authorized_version(&state, &models, &ctx, &mv, &["models.export"]).await?;
+    let body = GgufExport { format };
+    let v = authorized_version(state, models, ctx, mv, &["models.export"]).await?;
     let db = models.db();
     let (org, project) = (v.org_id, v.project_id);
-    let key = Submission::new((org, project), &ctx, &headers, "gguf", &mv, &body)?;
+    let key = Submission::new((org, project), ctx, headers, "gguf", mv, &body)?;
     let files = store::files(db, v.id).await?;
     let accepted = store::acknowledged(db, project, v.model_id).await?;
     let mut tx = db.begin().await?;
@@ -123,10 +109,14 @@ async fn export(
     let subject = json!({"kind":"gguf","model_version_id":mrl_domain::ids::ModelVersionId::from_uuid(v.id).to_string(),"format":body.format,"source_sha256":v.manifest_sha256.as_deref().map(store::hex)});
     let prior:Option<JobRow>=sqlx::query_as("SELECT * FROM jobs WHERE org_id=$1 AND project_id=$2 AND kind=$3 AND subject_ref=$4 AND state NOT IN ('FAILED','CANCELLED','REJECTED') ORDER BY created_at DESC LIMIT 1")
         .bind(org).bind(project).bind(kind).bind(&subject).fetch_optional(&mut *tx).await?;
+    let started = |job: Uuid| ModelExportJob {
+        job_id: JobId::from_uuid(job).to_string(),
+        model_version_id: ModelVersionId::from_uuid(v.id).to_string(),
+    };
     if let Some(job) = prior {
-        key.save(&mut tx, &job.view()).await?;
+        key.save(&mut tx, &started(job.id)).await?;
         tx.commit().await?;
-        return Ok((StatusCode::ACCEPTED, Json(job.view())).into_response());
+        return Ok((StatusCode::ACCEPTED, Json(started(job.id))).into_response());
     }
     let files = files
         .into_iter()
@@ -159,16 +149,16 @@ async fn export(
     .await?;
     scope::audit(
         &mut tx,
-        &state,
-        &ctx,
+        state,
+        ctx,
         (org, project),
         "models.export_gguf",
-        mv,
+        mv.to_owned(),
     )
     .await?;
-    key.save(&mut tx, &job.view()).await?;
+    key.save(&mut tx, &started(job.id)).await?;
     tx.commit().await?;
-    Ok((StatusCode::ACCEPTED, Json(job.view())).into_response())
+    Ok((StatusCode::ACCEPTED, Json(started(job.id))).into_response())
 }
 
 fn staged(path: &str) -> bool {
@@ -385,7 +375,7 @@ impl CompletionVerifier for GgufOutputs {
         else {
             return Ok(failed());
         };
-        let (key, weights) = self
+        let (_, weights) = self
             .1
             .download_source(&org, &artifact, "model.gguf")
             .await
@@ -404,50 +394,8 @@ impl CompletionVerifier for GgufOutputs {
         if serde_json::from_slice::<Value>(&bytes).ok() != Some(expected) {
             return Ok(failed());
         }
-        // Bound the metadata read even for a hostile artifact. Never fetch all weights.
-        let st = self.1.org_store(&org).await.map_err(seam)?;
-        let prefix = st
-            .get_range(&key, 0..weights.size.min(32 * 1024 * 1024))
-            .await
-            .map_err(seam)?;
-        let file = |path: &str| files.iter().find(|f| f.path == path);
-        let (Some(cfg), Some(source)) = (file("config.json"), file("model.safetensors")) else {
-            return Ok(failed());
-        };
-        if !(1..=1024 * 1024).contains(&cfg.size_bytes) || source.size_bytes < 8 {
-            return Ok(failed());
-        }
-        let config_range = 0..cfg.size_bytes as u64;
-        let config = st
-            .get_range(&cfg.object_key, config_range)
-            .await
-            .map_err(seam)?;
-        let raw = st.get_range(&source.object_key, 0..8).await.map_err(seam)?;
-        let Ok(raw) = raw.as_ref().try_into() else {
-            return Ok(failed());
-        };
-        let length = u64::from_le_bytes(raw);
-        if !(1..=32 * 1024 * 1024).contains(&length) || length + 8 >= source.size_bytes as u64 {
-            return Ok(failed());
-        }
-        let source_header = st
-            .get_range(&source.object_key, 8..8 + length)
-            .await
-            .map_err(seam)?;
-        let (Ok(cfg), Ok(tensors)) = (
-            serde_json::from_slice(&config),
-            serde_json::from_slice(&source_header),
-        ) else {
-            return Ok(failed());
-        };
-        let Some((format, template)) = header::facts(&prefix, weights.size, &cfg, &tensors) else {
-            return Ok(failed());
-        };
         let mut conn = self.0.pool().acquire().await.map_err(seam)?;
-        if subject["format"] != format
-            || template != v.chat_template_sha256.as_deref().map(store::hex)
-            || !gates::source_eligible(&mut conn, &v).await.map_err(seam)?
-        {
+        if !gates::source_eligible(&mut conn, &v).await.map_err(seam)? {
             return Ok(failed());
         }
         Ok((

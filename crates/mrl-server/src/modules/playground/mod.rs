@@ -14,7 +14,9 @@ use axum::{
     routing::{delete, get, post, put},
     Extension, Json, Router,
 };
-use mrl_domain::ids::{CheckpointId, ModelVersionId, NodeId, OrgId, ProjectId, RunId, UserId};
+use mrl_domain::ids::{
+    CheckpointId, DeploymentId, ModelVersionId, NodeId, OrgId, ProjectId, RunId, UserId,
+};
 use serde::{Deserialize, Serialize};
 use utoipa::{OpenApi, ToSchema};
 use uuid::Uuid;
@@ -27,6 +29,7 @@ struct PlaygroundChoice {
 }
 #[derive(Serialize, ToSchema)]
 struct PlaygroundSession {
+    /// `dep_…`.
     id: String,
     subject: String,
     engine: String,
@@ -56,6 +59,7 @@ struct PlaygroundCatalog {
 #[derive(Deserialize, Serialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct PlaygroundStart {
+    /// A fresh `dep_…` id chosen by the client (makes the start retry-safe).
     pub id: String,
     pub node_id: String,
     pub subject: String,
@@ -64,6 +68,7 @@ pub(crate) struct PlaygroundStart {
 }
 #[derive(Serialize, ToSchema)]
 struct PlaygroundStarted {
+    /// `dep_…`.
     id: String,
 }
 #[derive(Deserialize, ToSchema)]
@@ -86,6 +91,7 @@ pub(crate) struct PlaygroundMessage {
 #[derive(Deserialize, Serialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct PlaygroundChat {
+    /// `dep_…`.
     pub session_id: String,
     pub messages: Vec<PlaygroundMessage>,
     pub temperature: Option<f64>,
@@ -136,6 +142,16 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/projects/{prj}/playground/prompts", put(save))
 }
 
+/// A session id: `dep_…`, the Doc 09 deployment id (A-10).
+pub(crate) fn session_id(text: &str) -> Result<Uuid> {
+    // ponytail: bare UUIDs are still read for web clients built before A-10; drop once
+    // the Playground page sends `dep_…`.
+    text.parse::<DeploymentId>()
+        .map(|id| id.as_uuid())
+        .or_else(|_| text.parse::<Uuid>())
+        .map_err(|_| super::jobs::JobsError::not_found("session"))
+}
+
 #[utoipa::path(get,path="/projects/{prj}/playground",operation_id="get_playground",params(("prj"=String,Path)),responses((status=200,body=PlaygroundCatalog)))]
 async fn catalog(
     State(app): State<AppState>,
@@ -162,7 +178,7 @@ async fn catalog(
     .map(|s| {
         let owner = &s.owner_id == who;
         PlaygroundSession {
-            id: s.id.to_string(),
+            id: DeploymentId::from_uuid(s.id).to_string(),
             node_id: NodeId::from_uuid(s.node_id).to_string(),
             subject: s.subject,
             engine: s.engine,
@@ -263,7 +279,9 @@ async fn start(
     let access = core.scope(&app, &ctx, &prj).await?;
     let retry = Retry::new(&headers, "start", &body)?;
     let id = core.start(&app, &ctx, access, body, retry).await?;
-    Ok(Json(PlaygroundStarted { id: id.to_string() }))
+    Ok(Json(PlaygroundStarted {
+        id: DeploymentId::from_uuid(id).to_string(),
+    }))
 }
 
 #[utoipa::path(delete,path="/projects/{prj}/playground/sessions/{id}",operation_id="stop_playground_session",params(("prj"=String,Path),("id"=String,Path)),responses((status=204)))]
@@ -275,9 +293,7 @@ async fn stop(
 ) -> Result<StatusCode> {
     let access = core.scope(&app, &ctx, &prj).await?;
     let mut tx = core.db.begin().await?;
-    let s = core
-        .locked(&mut tx, &access, scope::parse_id(&id, "session")?)
-        .await?;
+    let s = core.locked(&mut tx, &access, session_id(&id)?).await?;
     s.owner(&access)?;
     core.stop(&mut tx, &app, &ctx, &s).await?;
     tx.commit().await?;
@@ -321,9 +337,7 @@ async fn share(
     body.members.sort();
     body.members.dedup();
     let mut tx = core.db.begin().await?;
-    let s = core
-        .locked(&mut tx, &access, scope::parse_id(&id, "session")?)
-        .await?;
+    let s = core.locked(&mut tx, &access, session_id(&id)?).await?;
     s.owner(&access)?;
     if s.state != "READY" {
         return Err(super::jobs::JobsError::illegal("Share a ready session."));
@@ -362,10 +376,7 @@ async fn token(
     super::auth::no_replay(&headers)?;
     Ok((
         [("cache-control", "no-store")],
-        Json(
-            core.token(&app, &ctx, access, scope::parse_id(&id, "session")?)
-                .await?,
-        ),
+        Json(core.token(&app, &ctx, access, session_id(&id)?).await?),
     ))
 }
 

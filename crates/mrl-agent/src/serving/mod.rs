@@ -100,12 +100,36 @@ pub struct Frame {
     pub error: Option<String>,
 }
 
+/// Version of the serving side channel: `LaunchDeployment.config_json` carries an
+/// [`Operation`] and `DeploymentStatus.endpoint` a [`Frame`], each with `"v": 1`
+/// (`schemas/serving/{operation,frame}.v1.schema.json`, ADR draft A-1). A change that an
+/// agent of the previous minor release cannot read needs version 2.
+pub const VERSION: u64 = 1;
+
+/// `value` as side-channel JSON, with the version field.
+pub fn encode<T: Serialize>(value: &T) -> serde_json::Result<String> {
+    let mut doc = serde_json::to_value(value)?;
+    if let Some(map) = doc.as_object_mut() {
+        map.insert("v".into(), VERSION.into());
+    }
+    serde_json::to_string(&doc)
+}
+
+/// Side-channel JSON of this version, else None.
+pub fn decode<T: serde::de::DeserializeOwned>(text: &str) -> Option<T> {
+    let mut doc: serde_json::Value = serde_json::from_str(text).ok()?;
+    if doc.as_object_mut()?.remove("v")? != VERSION {
+        return None;
+    }
+    serde_json::from_value(doc).ok()
+}
+
 fn now() -> i64 {
     OffsetDateTime::now_utc().unix_timestamp()
 }
 
 fn report(link: &Link, id: &str, phase: DeploymentPhase, frame: Frame) -> Result<(), Failure> {
-    let endpoint = serde_json::to_string(&frame).map_err(|_| failed())?;
+    let endpoint = encode(&frame).map_err(|_| failed())?;
     link.send_control(Body::DeploymentStatus(DeploymentStatus {
         deployment_id: id.into(),
         phase: phase as i32,
@@ -186,7 +210,7 @@ impl CommandHandler for Handler {
         if id.len() != 32 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err(failed());
         }
-        let op: Operation = serde_json::from_str(&start.config_json).map_err(|_| failed())?;
+        let op: Operation = decode(&start.config_json).ok_or_else(failed)?;
         match op {
             Operation::Renew { until } => {
                 let Some(live) = sessions.get(&id) else {

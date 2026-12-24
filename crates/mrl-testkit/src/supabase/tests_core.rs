@@ -1209,7 +1209,6 @@ async fn every_route_answers_by_role_in_team_mode() {
     // <mrl:roles-seed P47> P47 seed data for the role table goes right below this line.
     let p47_missing = "ext-missing@0.0.1";
     // <mrl:roles-seed P48> P48 seed data for the role table goes right below this line.
-    let gguf = format!("/api/v1/gguf/{p26_adapter}/exports");
     // <mrl:roles-seed P49> P49 seed data for the role table goes right below this line.
     let lab = format!("/api/v1/projects/{prj}");
     let session49 = uuid::Uuid::now_v7().to_string();
@@ -2517,7 +2516,6 @@ async fn every_route_answers_by_role_in_team_mode() {
         row(Method::POST, format!("/api/v1/engine-versions/{p47_missing}:approve"), Action::ComputeManage, None),
         row(Method::POST, format!("/api/v1/engine-versions/{p47_missing}:disable"), Action::EnginesManage, None),
         // <mrl:roles-routes P48> P48 role-table rows go right below this line.
-        row(Method::POST, gguf, Action::ModelsExport, Some(json!({"format":"q8_0"}))),
         // <mrl:roles-routes P49> P49 role-table rows go right below this line.
         row(Method::GET, format!("{lab}/weight-lab"), Action::ModelsRead,None),
         row(Method::POST, format!("{lab}/weight-lab"), Action::RunsSubmit,Some(json!({"id":session49,"model_version_id":"missing"}))),
@@ -2737,7 +2735,7 @@ async fn every_route_answers_by_role_in_team_mode() {
             ("POST", "/api/v1/engines") => &[404],
             ("POST", p) if p.starts_with("/api/v1/engine-versions/") => &[404],
             // <mrl:roles-expected P48> P48 expected-status arms go right below this line.
-            ("POST", p) if p.starts_with("/api/v1/gguf/") => &[409],
+            // GGUF exports are the `:export` action (B-8), covered by the P26 row.
             // <mrl:roles-expected P49> P49 expected-status arms go right below this line.
             ("GET", p)
                 if p.ends_with("/weight-lab")

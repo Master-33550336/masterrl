@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from mrl_runtime.adapter import Issue, Progress
+from mrl_runtime.builtin import gguf_layout
 from mrl_runtime.builtin.tasks import BuiltinTask, TaskContext, TaskEvent, TaskOutput
 from mrl_runtime.checkpoint.files import sha256_file
 from mrl_runtime.errors import TASK_INPUT_INVALID, MrlError
@@ -19,6 +20,8 @@ from mrl_runtime.model.headers import read_gguf_header
 from mrl_runtime.model.inspection import read_json
 
 TOOLS = Path(sys.prefix) / "share" / "mrl-llama-b9000"
+# Largest GGUF metadata prefix and safetensors header read for the layout check.
+MAX_HEADER = 32 * 1024 * 1024
 FILES = {
     "model.safetensors",
     "config.json",
@@ -91,6 +94,25 @@ def validate(
             )
         ]
     return []
+
+
+def layout(gguf: Path, folder: Path) -> tuple[str, str | None] | None:
+    """The GGUF's format and template hash if b9000 wrote it from exactly this source."""
+    with (folder / "model.safetensors").open("rb") as f:
+        length = int.from_bytes(f.read(8), "little")
+        size = (folder / "model.safetensors").stat().st_size
+        if not 1 <= length <= MAX_HEADER or length + 8 >= size:
+            return None
+        try:
+            tensors = json.loads(f.read(length))
+        except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
+            return None
+    config = read_json(folder / "config.json")
+    if not isinstance(tensors, dict):
+        return None
+    with gguf.open("rb") as f:
+        prefix = f.read(MAX_HEADER)
+    return gguf_layout.facts(prefix, gguf.stat().st_size, config, tensors)  # pyright: ignore[reportUnknownArgumentType]
 
 
 def _call(args: list[str], ctx: TaskContext) -> bool:
@@ -204,7 +226,8 @@ def convert(ctx: TaskContext, *, quantized: bool = False) -> Iterator[TaskEvent]
         info = inspect_model(dest)
         source = inspect_model(folder)
         if (
-            info.kind != "inference_only"
+            layout(dest, folder) != (fmt, info.chat_template_sha256)
+            or info.kind != "inference_only"
             or info.format != "gguf"
             or info.chat_template_sha256 != source.chat_template_sha256
             or read_gguf_header(dest).metadata.get("general.file_type")

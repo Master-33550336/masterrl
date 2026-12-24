@@ -2267,7 +2267,7 @@ class ExportModel(TypedDict):
     """`POST /model-versions/{mv}:export` body."""
 
     format: NotRequired[str | None]
-    """`hf-safetensors` (the default; others answer MRL-MODEL-261 in this release)."""
+    """`hf-safetensors` (the default), or `gguf-f16`, `gguf-q8_0`, `gguf-q4_0` for an"""
 
     target: NotRequired[ExportTarget]
     """Where it goes."""
@@ -2816,13 +2816,6 @@ class FieldError(TypedDict):
 
     path: str
     """JSON Pointer to the field, like `/config/peft/r`."""
-
-
-class GgufExport(TypedDict):
-    format: GgufFormat
-
-
-GgufFormat = Literal["f16", "q8_0", "q4_0"]
 
 
 class GpuView(TypedDict):
@@ -4518,6 +4511,7 @@ class PlaygroundChat(TypedDict):
     messages: list[PlaygroundMessage]
 
     session_id: str
+    """`dep_…`."""
 
     temperature: NotRequired[float | None]
 
@@ -4562,6 +4556,7 @@ class PlaygroundSession(TypedDict):
     engine: str
 
     id: str
+    """`dep_…`."""
 
     idle_minutes: int
 
@@ -4590,6 +4585,7 @@ class PlaygroundStart(TypedDict):
     engine: str
 
     id: str
+    """A fresh `dep_…` id chosen by the client (makes the start retry-safe)."""
 
     idle_minutes: NotRequired[int | None]
 
@@ -4600,6 +4596,7 @@ class PlaygroundStart(TypedDict):
 
 class PlaygroundStarted(TypedDict):
     id: str
+    """`dep_…`."""
 
 
 class PlaygroundToken(TypedDict):
@@ -7495,8 +7492,6 @@ __all__ = [
     "FeedbackTaskInput",
     "FeedbackTaskList",
     "FieldError",
-    "GgufExport",
-    "GgufFormat",
     "GpuView",
     "Graph",
     "GuardianSettings",

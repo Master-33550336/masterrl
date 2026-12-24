@@ -1,0 +1,110 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.masterrl.dev/serving/operation.v1.schema.json",
+  "title": "Serving operation v1",
+  "description": "LaunchDeployment.config_json: one command for a Playground deployment, core to agent (mrl_agent::serving::Operation). Agents of the previous minor release must read it: a change they cannot read needs v2.",
+  "type": "object",
+  "required": ["v", "op"],
+  "properties": {
+    "v": { "const": 1 },
+    "op": { "enum": ["Start", "Renew", "Generate"] }
+  },
+  "allOf": [
+    { "if": { "properties": { "op": { "const": "Start" } } }, "then": { "$ref": "#/$defs/start" } },
+    { "if": { "properties": { "op": { "const": "Renew" } } }, "then": { "$ref": "#/$defs/renew" } },
+    { "if": { "properties": { "op": { "const": "Generate" } } }, "then": { "$ref": "#/$defs/generate" } }
+  ],
+  "unevaluatedProperties": false,
+  "$defs": {
+    "start": {
+      "description": "Start once, using only server-issued model file tickets.",
+      "type": "object",
+      "required": ["op", "engine", "role", "inputs", "limits", "until", "headroom", "battery"],
+      "properties": {
+        "op": { "const": "Start" },
+        "engine": { "enum": ["mlx", "hf-generate", "llama_cpp"] },
+        "role": { "$ref": "#/$defs/role" },
+        "inputs": { "type": "array", "items": { "$ref": "#/$defs/input" } },
+        "limits": { "$ref": "#/$defs/limits" },
+        "until": { "description": "Lease expiry, Unix seconds.", "type": "integer" },
+        "headroom": { "description": "Guardian memory reserve (fraction).", "type": "number", "minimum": 0, "maximum": 1 },
+        "battery": { "description": "Guardian battery pause threshold (percent).", "type": "integer", "minimum": 0, "maximum": 100 }
+      },
+      "x-mrl-open": "one branch picked by op; unevaluatedProperties at the top closes the document"
+    },
+    "renew": {
+      "description": "Extend a live lease.",
+      "type": "object",
+      "required": ["op", "until"],
+      "properties": {
+        "op": { "const": "Renew" },
+        "until": { "type": "integer" }
+      },
+      "x-mrl-open": "one branch picked by op; unevaluatedProperties at the top closes the document"
+    },
+    "generate": {
+      "description": "Dispatch one generation to a ready process.",
+      "type": "object",
+      "required": ["op", "id", "prompt", "messages", "max_tokens", "temperature", "top_p"],
+      "properties": {
+        "op": { "const": "Generate" },
+        "id": { "description": "Request id, used to fence late output.", "type": "string", "minLength": 1 },
+        "prompt": { "type": ["string", "null"] },
+        "messages": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "type": "object",
+            "required": ["role", "content"],
+            "properties": {
+              "role": { "enum": ["system", "user", "assistant"] },
+              "content": { "type": "string" }
+            },
+            "additionalProperties": false
+          }
+        },
+        "max_tokens": { "type": "integer", "minimum": 1, "maximum": 1024 },
+        "temperature": { "type": "number", "minimum": 0, "maximum": 2 },
+        "top_p": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 }
+      },
+      "x-mrl-open": "one branch picked by op; unevaluatedProperties at the top closes the document"
+    },
+    "role": {
+      "type": "object",
+      "required": ["role_id", "runtime_ref"],
+      "properties": {
+        "role_id": { "type": "string", "minLength": 1 },
+        "kind": { "type": "string" },
+        "primary": { "type": "boolean" },
+        "count": { "type": "integer", "minimum": 1 },
+        "gpus": { "type": "array", "items": { "type": "integer", "minimum": 0 } },
+        "runtime_ref": { "type": "string", "pattern": "^uv:sha256:[0-9a-f]{64}$" }
+      },
+      "additionalProperties": false
+    },
+    "input": {
+      "type": "object",
+      "required": ["name", "local_path", "sha256"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "local_path": { "type": "string", "minLength": 1 },
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "size": { "type": "integer", "minimum": 0 },
+        "url": { "type": ["string", "null"] },
+        "expires_at": { "type": ["string", "null"], "format": "date-time" },
+        "file": { "type": ["string", "null"] },
+        "headers": { "type": "object", "additionalProperties": { "type": "string" } }
+      },
+      "additionalProperties": false
+    },
+    "limits": {
+      "type": "object",
+      "properties": {
+        "cpu_millis": { "type": ["integer", "null"], "minimum": 1 },
+        "memory_bytes": { "type": ["integer", "null"], "minimum": 1 },
+        "pids": { "type": ["integer", "null"], "minimum": 1 }
+      },
+      "additionalProperties": false
+    }
+  }
+}

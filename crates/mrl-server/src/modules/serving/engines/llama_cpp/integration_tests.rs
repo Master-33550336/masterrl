@@ -74,7 +74,7 @@ async fn scenario(case: &str) {
     let model = Uuid::now_v7();
     let version = ModelVersionId::new();
     let mv = version.as_uuid();
-    let url = format!("/api/v1/gguf/{version}/exports");
+    let url = format!("/api/v1/model-versions/{version}:export");
     core.db.seed(&format!("INSERT INTO projects(id,org_id,workspace_id,slug,name) VALUES ('{project}','{org}','{ws}','tiny','Tiny');
     INSERT INTO models (id,org_id,project_id,name,created_by) VALUES ('{model}','{org}','{project}','tiny','seed');
     INSERT INTO model_versions (id,org_id,project_id,model_id,seq,kind,source_kind,source_ref,state,license_kind,license_sha256,weights_sha256,manifest_sha256,model_type,created_by)
@@ -87,16 +87,10 @@ async fn scenario(case: &str) {
         .org_store(&org_key)
         .await
         .unwrap();
-    // HF LlamaForCausalLM, all parameters zero, converted with pinned b9000.
-    // Keep only the nonzero prefix of each file and restore the exact data length.
-    let mut source = include_bytes!("fixtures/source.header").to_vec();
-    source.resize(87512, 0);
+    // The core never reads these files: the worker checks the GGUF against them (A-3).
     for (name, data) in [
-        ("model.safetensors", source),
-        (
-            "config.json",
-            include_bytes!("fixtures/config.json").to_vec(),
-        ),
+        ("model.safetensors", b"weights".to_vec()),
+        ("config.json", br#"{"model_type":"llama"}"#.to_vec()),
     ] {
         let sha = sha256_hex(&data);
         let size = data.len();
@@ -118,9 +112,19 @@ async fn scenario(case: &str) {
             Method::POST,
             &url,
             &Auth::Launch,
-            Some(json!({"format":fmt})),
+            Some(json!({"format":format!("gguf-{fmt}")})),
         )
     };
+    let elsewhere = core
+        .call(
+            Method::POST,
+            &url,
+            &Auth::Launch,
+            Some(json!({"format":"gguf-q8_0","target":{"kind":"s3","url":"s3://b/p"}})),
+        )
+        .await;
+    assert_eq!(elsewhere.status, 422, "{}", elsewhere.text());
+    assert!(elsewhere.text().contains("GGUF exports stay in the app"));
     let denied = export("q8_0").await;
     assert_eq!(denied.status, 409, "{}", denied.text());
     core.db.seed(&format!("INSERT INTO license_acknowledgements(org_id,project_id,model_id,user_id,license_text_sha256)
@@ -133,7 +137,7 @@ async fn scenario(case: &str) {
                 Method::POST,
                 &url,
                 &Auth::Launch,
-                Some(json!({"format":"f16"})),
+                Some(json!({"format":"gguf-f16"})),
                 &headers,
             )
         };
@@ -141,7 +145,8 @@ async fn scenario(case: &str) {
         let (duplicate, replay) = tokio::join!(submit(), submit());
         assert_eq!(replay.status, 202);
         assert_eq!(first.status, 202);
-        assert_eq!(first.json()["id"], duplicate.json()["id"]);
+        assert_eq!(first.json()["job_id"], duplicate.json()["job_id"]);
+        assert_eq!(first.json()["model_version_id"], version.to_string());
         core.db
             .seed(&format!(
                 "DELETE FROM license_acknowledgements WHERE model_id='{model}'"
@@ -179,7 +184,7 @@ async fn scenario(case: &str) {
     let (one, two) = tokio::join!(export("q8_0"), export("q8_0"));
     assert_eq!(one.status, 202, "{}", one.text());
     assert_eq!(two.status, 202, "{}", two.text());
-    assert_eq!(one.json()["id"], two.json()["id"]);
+    assert_eq!(one.json()["job_id"], two.json()["job_id"]);
     let f16 = export("f16").await;
     assert_eq!(f16.status, 202);
     let pairs:Vec<(String,String,i32)>=sqlx::query_as("SELECT j.kind,b.task,jsonb_array_length(b.files) FROM builtin_jobs b JOIN jobs j ON j.id=b.job_id WHERE j.project_id=$1 ORDER BY j.kind").bind(project).fetch_all(core.db.pool()).await.unwrap();
@@ -208,7 +213,7 @@ async fn scenario(case: &str) {
         UPDATE model_versions SET source_kind='checkpoint',source_ref='{source}' WHERE id='{mv}'")).await;
     }
     for (reply, task, fmt) in [(one, "quantize", "q8_0"), (f16, "gguf", "f16")] {
-        let job = reply.json()["id"]
+        let job = reply.json()["job_id"]
             .as_str()
             .unwrap()
             .parse::<JobId>()
@@ -226,63 +231,16 @@ async fn scenario(case: &str) {
             "sha256",
             "source_files",
             "chat_template_sha256",
-            "wrong_file_type",
-            "empty_header",
-            "tokenizer.ggml.model",
-            "llama.attention.layer_norm_rms_epsilon",
-            "bad_name",
-            "bad_shape",
-            "bad_dtype",
-            "bad_offset",
-            "truncated",
-            "overlap",
             "valid",
         ] {
             if (case == "metadata") == (field == "valid") {
                 continue;
             }
             let mut doc = info.clone();
-            let mut header = if (fmt == "f16") != (field == "wrong_file_type") {
-                let mut data = include_bytes!("fixtures/f16.header").to_vec();
-                data.resize(53248, 0);
-                data
-            } else {
-                let mut data = include_bytes!("fixtures/q8_0.header").to_vec();
-                data.resize(33088, 0);
-                data
-            };
-            let name = b"blk.0.attn_q.weight";
-            let start = header.windows(name.len()).position(|s| s == name).unwrap();
-            let dims = start + name.len() + 4;
-            match field {
-                "empty_header" => {
-                    header = b"GGUF".to_vec();
-                    header.extend(3u32.to_le_bytes());
-                    header.extend(1u64.to_le_bytes());
-                    header.extend(1u64.to_le_bytes());
-                    header.extend(17u64.to_le_bytes());
-                    header.extend(b"general.file_type");
-                    header.extend(4u32.to_le_bytes());
-                    header.extend(if fmt == "f16" { 1u32 } else { 7u32 }.to_le_bytes());
-                    header.resize(512, 0);
-                }
-                "tokenizer.ggml.model" | "llama.attention.layer_norm_rms_epsilon" => {
-                    let at = header
-                        .windows(field.len())
-                        .position(|s| s == field.as_bytes())
-                        .unwrap();
-                    header[at] = b'x';
-                }
-                "bad_name" => header[start] = b'x',
-                "bad_shape" => header[dims] = 64,
-                "bad_dtype" => header[dims + 16] = 0,
-                "bad_offset" => header[dims + 20..dims + 28].fill(255),
-                "overlap" => header[dims + 20..dims + 28].fill(0),
-                "truncated" => header.truncate(header.len() - 256),
-                "quantization" | "source_files" | "chat_template_sha256" => {
-                    doc[field] = json!("wrong")
-                }
-                _ => {}
+            // The layout checks run in the worker (python gguf_layout tests); any bytes do here.
+            let header = format!("GGUF {fmt} {field}").into_bytes();
+            if let "quantization" | "source_files" | "chat_template_sha256" = field {
+                doc[field] = json!("wrong");
             }
             let length = header.len();
             let digest = sha256_hex(&header);

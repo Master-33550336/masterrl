@@ -510,7 +510,7 @@ pub fn problems(spec: &SuiteSpec, at: &str, max_tasks: u32, max_samples: u32) ->
             if m.name == JUDGE {
                 let mut e = bad(
                     format!("{at}/name"),
-                    "Judge metrics need a connected model provider, which this version doesn't have yet.",
+                    "AI-judge metrics for evaluations are not part of MasterRL 1.0. Judges score rewards only.",
                     "Use a built-in metric, a reward version (`reward`) or the benchmark's scoring script (`script`).",
                 );
                 e.code = codes::JUDGE_UNAVAILABLE.to_string();

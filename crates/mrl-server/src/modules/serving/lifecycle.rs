@@ -81,10 +81,8 @@ impl Core {
             return Ok(existing);
         }
         let scope @ (org, project) = access.scope;
-        let id = body
-            .id
-            .parse::<Uuid>()
-            .map_err(|_| invalid("Use a fresh session ID."))?;
+        let id = crate::modules::playground::session_id(&body.id)
+            .map_err(|_| invalid("Use a fresh session ID (dep_…)."))?;
         let node = crate::modules::machines::node_id(&body.node_id)?;
         let idle = body.idle_minutes.unwrap_or(30);
         let reference = runtime(&body.engine)
@@ -550,9 +548,11 @@ impl Reports {
             // even if the core has since requested a stop.
             Phase::Serving => {
                 let frame =
-                    serde_json::from_str::<Frame>(&status.endpoint).unwrap_or_else(|_| Frame {
-                        error: Some("Invalid output".into()),
-                        ..Default::default()
+                    mrl_agent::serving::decode::<Frame>(&status.endpoint).unwrap_or_else(|| {
+                        Frame {
+                            error: Some("Invalid output".into()),
+                            ..Default::default()
+                        }
                     });
                 if matches!(s.state.as_str(), "READY" | "STOPPING")
                     && (frame.id.is_some()

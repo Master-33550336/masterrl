@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.masterrl.dev/serving/frame.v1.schema.json",
+  "title": "Serving frame v1",
+  "description": "DeploymentStatus.endpoint: an inline status or output frame, agent to core (mrl_agent::serving::Frame). Never a URL for the core to dial.",
+  "type": "object",
+  "required": ["v"],
+  "properties": {
+    "v": { "const": 1 },
+    "template": { "description": "Chat template the tokenizer loaded.", "type": ["string", "null"] },
+    "idle_through": { "description": "On idle reports: every generation through this command sequence has sent its final frame.", "type": "integer", "minimum": 0 },
+    "id": { "description": "Request id of an output frame.", "type": ["string", "null"] },
+    "text": { "description": "Text delta.", "type": "string" },
+    "prompt_tokens": { "description": "Usage, final frame only.", "type": ["integer", "null"], "minimum": 0 },
+    "completion_tokens": { "type": ["integer", "null"], "minimum": 0 },
+    "error": { "description": "A prompt that cannot be generated.", "type": ["string", "null"] }
+  },
+  "additionalProperties": false
+}

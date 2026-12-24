@@ -704,6 +704,22 @@ async fn p35_control_keeps_policy_metadata_across_sparse_and_reordered_updates()
     assert_eq!(rows[1].1["fingerprint"], "late");
     assert_eq!(rows[1].1["state"], "POLICY_VERSION_STATE_ACTIVE");
     assert_eq!(rows[2].1["abort_reason"], "transfer failed");
+    // B-4: one `run.policy_version_activated` per version that became ACTIVE, on the run;
+    // the late PROPOSED for version 2 and version 4's ACTIVE after ABORTED add none.
+    let activated: Vec<(i64, Value)> = sqlx::query_as(
+        "SELECT aggregate_seq, payload FROM outbox_events
+          WHERE type = 'run.policy_version_activated' AND aggregate_kind = 'run'
+            AND aggregate_id = $1 ORDER BY aggregate_seq",
+    )
+    .bind(s.run)
+    .fetch_all(w.db.pool())
+    .await
+    .unwrap();
+    assert_eq!(activated.len(), 2, "{activated:?}");
+    assert_eq!(activated[0].0, 1);
+    assert_eq!(activated[0].1["policy_version"], 1);
+    assert_eq!(activated[1].1["policy_version"], 2);
+    assert_eq!(activated[1].1["run_id"], s.run_id());
 }
 
 #[tokio::test]
