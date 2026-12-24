@@ -1252,10 +1252,8 @@ impl CheckpointService {
         if self.verified_unchanged(&row).await? {
             return Ok(row);
         }
+        // A failed re-hash answers with its own error (MRL-STORE-011 for a mismatch).
         if self.verify_in_background(&row, wait).await? {
-            if let Some(after) = self.find(id).await?.filter(|r| r.state == "CORRUPT") {
-                return Err(corrupt_error(&after));
-            }
             let after = self.committed(id).await?;
             if self.verified_unchanged(&after).await? {
                 return Ok(after);
@@ -1269,8 +1267,10 @@ impl CheckpointService {
     }
 
     /// Starts the full re-hash of `row` as a background task (or joins the one running) and
-    /// waits up to `wait` for it. True: it finished. The task outlives the request,
-    /// so a client that gives up doesn't stop it and a retry doesn't start it again.
+    /// waits up to `wait` for it. `Ok(true)`: it finished and matched; `Ok(false)`: still
+    /// running; `Err`: the re-hash failed with this error. The task outlives the request, so a
+    /// client that gives up doesn't stop it and a retry doesn't start it again. At most
+    /// [`REHASH_SLOTS`] re-hashes read at once; the others queue.
     /// ponytail: one task per checkpoint per core process; on a restart the next use starts it again.
     pub(crate) async fn verify_in_background(
         &self,
@@ -1283,28 +1283,37 @@ impl CheckpointService {
             match running.get(&row.id) {
                 Some(done) => done.clone(),
                 None => {
-                    let (tx, rx) = tokio::sync::watch::channel(false);
+                    let (tx, rx) = tokio::sync::watch::channel(None);
                     running.insert(row.id, rx.clone());
                     let (db, row) = (self.db.clone(), row.clone());
                     tokio::spawn(async move {
-                        let _running = Running(row.id);
-                        match rehash_row(&db, &store, &row).await {
-                            Ok(_) => {}
-                            Err(e) => {
-                                tracing::warn!(checkpoint = %row.id, code = e.code(), "checkpoint re-hash: {e}")
-                            }
+                        let running = Running(row.id);
+                        let result = match REHASH_SLOTS.acquire().await {
+                            Ok(_slot) => rehash_row(&db, &store, &row).await.map(|_| ()),
+                            Err(e) => Err(seam("checkpoints", e)),
+                        };
+                        if let Err(e) = &result {
+                            tracing::warn!(checkpoint = %row.id, code = e.code(), "checkpoint re-hash: {e}");
                         }
-                        drop(_running);
-                        let _ = tx.send(true);
+                        drop(running);
+                        let _ = tx.send(Some(result.map_err(Rehash::from)));
                     });
                     rx
                 }
             }
         };
-        let finished = tokio::time::timeout(wait, done.wait_for(|d| *d))
-            .await
-            .is_ok();
-        Ok(finished)
+        let Ok(outcome) = tokio::time::timeout(wait, done.wait_for(Option::is_some)).await else {
+            return Ok(false);
+        };
+        match outcome.as_deref().map(Option::as_ref) {
+            Ok(Some(Ok(()))) => Ok(true),
+            Ok(Some(Err(e))) => Err(e.clone().into()),
+            // The task ended without an answer (it panicked).
+            Ok(None) | Err(_) => Err(seam(
+                "checkpoints",
+                "the checkpoint check stopped before it finished",
+            )),
+        }
     }
 
     pub(crate) async fn committed(&self, id: Uuid) -> Result<CheckpointRow, JobsError> {
@@ -1977,10 +1986,42 @@ pub(crate) type Hashed = Result<Vec<(String, Option<String>)>, String>;
 /// How long a request waits for a background re-hash before MRL-STATE-988.
 pub const VERIFY_WAIT: Duration = Duration::from_secs(5);
 
-/// The checkpoints being re-hashed in this process; the flag turns true when one is done.
-static VERIFYING: std::sync::LazyLock<
-    std::sync::Mutex<HashMap<Uuid, tokio::sync::watch::Receiver<bool>>>,
-> = std::sync::LazyLock::new(Default::default);
+/// The checkpoints being re-hashed in this process, each with its result once it is done.
+static VERIFYING: std::sync::LazyLock<std::sync::Mutex<HashMap<Uuid, Done>>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// A re-hash's result, `None` while it runs.
+type Done = tokio::sync::watch::Receiver<Option<Result<(), Rehash>>>;
+
+/// How many re-hashes read storage at once (each streams a whole checkpoint).
+/// ponytail: fixed; make it a `[checkpoints]` setting if a big team core needs more.
+pub const REHASH_SLOTS_N: usize = 2;
+static REHASH_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(REHASH_SLOTS_N);
+
+/// A failed re-hash, kept so every waiter gets the same error.
+#[derive(Debug, Clone)]
+pub(crate) enum Rehash {
+    Domain(crate::modules::jobs::DomainProblem),
+    Other(String),
+}
+
+impl From<JobsError> for Rehash {
+    fn from(e: JobsError) -> Self {
+        match e {
+            JobsError::Domain(p) => Self::Domain(p),
+            other => Self::Other(other.to_string()),
+        }
+    }
+}
+
+impl From<Rehash> for JobsError {
+    fn from(e: Rehash) -> Self {
+        match e {
+            Rehash::Domain(p) => JobsError::Domain(p),
+            Rehash::Other(why) => seam("checkpoints", why),
+        }
+    }
+}
 
 /// Takes its checkpoint out of [`VERIFYING`] when dropped, a panic included.
 struct Running(Uuid);
@@ -2044,20 +2085,6 @@ async fn rehash_row(
         Err(path) => Err(mismatch(&path)),
         Ok(_) => Ok(result),
     }
-}
-
-/// MRL-STORE-011 for a checkpoint a re-hash found CORRUPT.
-fn corrupt_error(row: &CheckpointRow) -> JobsError {
-    JobsError::domain(
-        super::codes::FILES_MISMATCH,
-        axum::http::StatusCode::CONFLICT,
-        format!(
-            "This checkpoint is CORRUPT: {}.",
-            row.corrupt_reason
-                .as_deref()
-                .unwrap_or("a stored file changed")
-        ),
-    )
 }
 
 fn mismatch(path: &str) -> JobsError {

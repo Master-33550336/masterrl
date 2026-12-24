@@ -9,7 +9,11 @@ use super::{benchmarks, storage, store, submission::SUBJECT_INPUT};
 use crate::db::Db;
 use crate::modules::artifacts::InputFile;
 use crate::modules::jobs::{AttemptRow, JobRow, JobsError};
-use crate::modules::scheduler::pipeline::{LaunchContributor, LaunchError, LaunchPlan, Placement};
+use crate::modules::scheduler::pipeline::{
+    Admission, AdmissionPolicy, LaunchContributor, LaunchError, LaunchPlan, Placement, PoolInfo,
+    QueuedJob,
+};
+use crate::modules::scheduler::SchedError;
 use mrl_domain::failure::FailureClass;
 
 /// See the module docs.
@@ -75,6 +79,47 @@ impl EvalInputs {
     }
 }
 
+/// Admission (GB-4): an evaluation of a checkpoint waits in the queue, with no attempt and
+/// no retry spent, while the checkpoint's full re-hash runs in the background (this starts
+/// it). Anything else wrong with the checkpoint is left for the launch to report.
+/// ponytail: asked once per pool per tick (a size and tag check per file once verified).
+pub struct CheckpointVerified(pub Db);
+
+#[async_trait::async_trait]
+impl AdmissionPolicy for CheckpointVerified {
+    fn name(&self) -> &'static str {
+        "eval_checkpoint_verified"
+    }
+
+    async fn admit(&self, q: &QueuedJob, _pool: &PoolInfo) -> Result<Admission, SchedError> {
+        let Some(run) = q.job.run_id.filter(|_| q.job.kind == "EVAL") else {
+            return Ok(Admission::Admit);
+        };
+        let Some(ckpt) = store::evaluation_of_run(&self.0, run)
+            .await?
+            .and_then(|e| e.checkpoint_id)
+        else {
+            return Ok(Admission::Admit);
+        };
+        let Some(service) = storage::lookup(&self.0).and_then(|s| s.checkpoints) else {
+            return Ok(Admission::Admit);
+        };
+        let verifying = crate::modules::checkpoints::codes::VERIFYING;
+        Ok(
+            match service
+                .require_verified_within(ckpt, std::time::Duration::ZERO)
+                .await
+            {
+                Err(e) if e.code() == verifying.to_string() => Admission::Hold {
+                    code: verifying.to_string(),
+                    message: "Waiting while every file of the checkpoint is checked.".into(),
+                },
+                _ => Admission::Admit,
+            },
+        )
+    }
+}
+
 #[async_trait::async_trait]
 impl LaunchContributor for EvalInputs {
     fn name(&self) -> &'static str {
@@ -114,7 +159,8 @@ impl LaunchContributor for EvalInputs {
             .await
         {
             Ok(row) => row,
-            // GB-4: the re-hash goes on in the background; the launch is tried again.
+            // GB-4: admission holds the job until the re-hash is done; this is the rare race
+            // where the files changed after admission.
             Err(e) if e.code() == crate::modules::checkpoints::codes::VERIFYING.to_string() => {
                 return Err(LaunchError::Transient(
                     "the checkpoint is still being verified".into(),

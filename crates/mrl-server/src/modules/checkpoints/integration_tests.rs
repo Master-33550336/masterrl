@@ -3079,8 +3079,23 @@ async fn a_slow_rehash_runs_in_the_background() {
         .await
         .unwrap_err();
     assert_eq!(e.code(), "MRL-STATE-988");
-    hold.rollback().await.unwrap();
+    // The checkpoint changes while the held re-hash waits: a waiter gets that error, not 988.
+    let release = async {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        sqlx::query(
+            "UPDATE checkpoints SET manifest_sha256 = decode(repeat('ab', 32), 'hex') WHERE id = $1",
+        )
+        .bind(ckpt)
+        .execute(&mut *hold)
+        .await
+        .unwrap();
+        hold.commit().await.unwrap();
+    };
+    let (waited, ()) = tokio::join!(env.service.require_full_verification(ckpt), release);
+    assert_eq!(waited.unwrap_err().code(), "MRL-CONFLICT-170");
+    // The next use starts a new re-hash of the current files.
     env.until("re-hashed", || async {
+        let _ = env.service.require_full_verification(ckpt).await;
         env.service
             .find(ckpt)
             .await

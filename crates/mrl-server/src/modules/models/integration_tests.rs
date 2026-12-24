@@ -1824,6 +1824,24 @@ async fn promote_honors_the_target_model() {
         )
         .await;
     assert_eq!(missing.status, 404, "{}", missing.text());
+    // A model of another project of the same org is not a target either.
+    let elsewhere = Uuid::now_v7();
+    env.db
+        .seed(&format!(
+            "INSERT INTO models (id, org_id, project_id, name, created_by)
+               VALUES ('{elsewhere}', '{}', '{}', 'assistant', 'seed')",
+            Uuid::nil(),
+            Uuid::now_v7()
+        ))
+        .await;
+    let other = env
+        .call(
+            Method::POST,
+            &path,
+            Some(json!({"model": mrl_domain::ids::ModelId::from_uuid(elsewhere).to_string()})),
+        )
+        .await;
+    assert_eq!(other.status, 404, "{}", other.text());
     let unknown = env
         .call(Method::POST, &path, Some(json!({"stage": "APPROVED"})))
         .await;

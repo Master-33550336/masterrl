@@ -377,10 +377,16 @@ pub async fn action(
     )
     .await?;
     tx.commit().await.map_err(crate::db::DbError::from)?;
-    // GB-4: the re-hash runs in the background; a short one answers here.
-    let done = service
+    // GB-4: the re-hash runs in the background; a short one answers here. A mismatch is
+    // still a 200 with the CORRUPT checkpoint; other failures answer with their error.
+    let done = match service
         .verify_in_background(&row, super::service::VERIFY_WAIT)
-        .await?;
+        .await
+    {
+        Ok(done) => done,
+        Err(e) if e.code() == super::codes::FILES_MISMATCH.to_string() => true,
+        Err(e) => return Err(e),
+    };
     let after = service
         .find(row.id)
         .await?
