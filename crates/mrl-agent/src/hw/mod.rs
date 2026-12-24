@@ -525,7 +525,8 @@ impl Inventory {
             os_version: self.os.version.clone(),
             arch: self.os.arch.clone(),
             cpu_model: self.cpu.model.clone(),
-            cpu_cores: self.cpu.physical_cores.unwrap_or(self.cpu.logical_cores) as u32,
+            // Logical, not physical: a 4-vCPU VM has 2 physical cores but runs 4 workers.
+            cpu_cores: self.cpu.logical_cores as u32,
             ram_bytes: self.memory.total_bytes,
             disk_free_bytes: cpu::volume_of(state_dir).map_or(0, |(_, free)| free),
             gpus: self
@@ -630,6 +631,10 @@ mod tests {
             .starts_with("MRL-NODE-124"));
         assert!(inv.cpu.logical_cores > 0 && inv.memory.total_bytes > 0);
 
+        // A 4-vCPU VM: 2 physical cores, 4 threads to run on. The core gets 4.
+        let mut vm = inv.clone();
+        (vm.cpu.physical_cores, vm.cpu.logical_cores) = (Some(2), 4);
+        assert_eq!(vm.to_proto(Path::new(".")).cpu_cores, 4);
         let pb = inv.to_proto(Path::new("."));
         assert_eq!(pb.gpus.len(), 3);
         assert_eq!(pb.gpus[0].vendor, "nvidia");

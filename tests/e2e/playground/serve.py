@@ -23,6 +23,10 @@ from e2e_mac import MacRun, MacStack  # noqa: E402  # pyright: ignore[reportMiss
 from stack import PG, db_id, public_id, pump  # noqa: E402  # pyright: ignore[reportMissingImports]
 
 sdk = importlib.import_module("openai")
+# Worst-case agent reconnect once the link is back: the agent's backoff sleep is capped at
+# 60.1 s (mrl-agent session::backoff: 100 ms + jitter up to 60 s; the cap is reached after a
+# few short sessions, as these tests make), then one dial bounded by HANDSHAKE_TIMEOUT (10 s).
+LINK_BACK = 75
 
 
 def dep(session):
@@ -285,7 +289,8 @@ def sent_disconnect(s, path, session, direction):
         finally:
             s.blocked = None
             s.grpc_link.drop(0)
-        s.wait(lambda: int(s.sql("SELECT session_epoch FROM compute_nodes")) > epoch, 45, "link")
+        epoch_now = "SELECT session_epoch FROM compute_nodes"
+        s.wait(lambda: int(s.sql(epoch_now)) > epoch, LINK_BACK, "link")
         status, answer = response.result()
         if direction == "ack":
             assert status == 200, answer
@@ -330,7 +335,7 @@ def reconnect(s, path, session):
     finally:
         s.grpc_link.drop(0)
     online = "SELECT session_epoch FROM compute_nodes WHERE status='ONLINE' LIMIT 1"
-    s.wait(lambda: int(s.sql(online) or 0) > int(epoch), 60, "agent reconnect")
+    s.wait(lambda: int(s.sql(online) or 0) > int(epoch), LINK_BACK, "agent reconnect")
     fresh = s.call("POST", f"{path}/chat", body, "online")
     retry = s.call("POST", f"{path}/chat", body, "offline")
     assert (fresh[0], retry[0]) == (200, 200), (fresh, retry)
@@ -387,7 +392,9 @@ def restart_core(s, path, session):
     s.stop_core(kill=True)
     s.start_core()
     s.wait(
-        lambda: s.sql("SELECT status FROM compute_nodes LIMIT 1") == "ONLINE", 60, "agent reconnect"
+        lambda: s.sql("SELECT status FROM compute_nodes LIMIT 1") == "ONLINE",
+        LINK_BACK,
+        "agent reconnect",
     )
     retry = {
         "session_id": session,

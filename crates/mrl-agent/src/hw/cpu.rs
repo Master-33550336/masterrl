@@ -27,7 +27,8 @@ pub struct CpuInfo {
     pub vendor: String,
     /// Physical cores, when the OS reports them.
     pub physical_cores: Option<usize>,
-    /// Logical cores (hardware threads).
+    /// Logical cores (hardware threads) this agent may run work on: what the OS schedules
+    /// on, within the process's CPU affinity and cgroup quota. The core schedules on this.
     pub logical_cores: usize,
     /// Base frequency in MHz.
     pub frequency_mhz: u64,
@@ -154,9 +155,8 @@ pub fn host() -> Host {
                 .unwrap_or_default(),
             vendor: first.map(|c| c.vendor_id().to_owned()).unwrap_or_default(),
             physical_cores: System::physical_core_count().ok(),
-            logical_cores: cpus
-                .len()
-                .max(std::thread::available_parallelism().map_or(0, std::num::NonZero::get)),
+            logical_cores: std::thread::available_parallelism()
+                .map_or(cpus.len(), std::num::NonZero::get),
             frequency_mhz: first.map_or(0, sysinfo::Cpu::frequency),
         },
         memory: memory_of(sys.as_ref()),
@@ -232,6 +232,13 @@ mod tests {
     fn host_reports_real_cpu_memory_and_disks() {
         let h = host();
         assert!(h.cpu.logical_cores > 0);
+        // Affinity and cgroup limits count; the machine's full CPU list does not.
+        assert_eq!(
+            Some(h.cpu.logical_cores),
+            std::thread::available_parallelism()
+                .ok()
+                .map(std::num::NonZero::get)
+        );
         assert!(h.memory.total_bytes > 0);
         assert!(!h.os.arch.is_empty());
         let dir = tempfile::tempdir().unwrap();
