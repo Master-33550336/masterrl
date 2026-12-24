@@ -12,9 +12,10 @@ const status: Record<string, string> = {
   PROBING: 'Waiting for a machine to pass its check',
   ENABLED: 'Ready on checked machines',
   DISABLED: 'Turned off',
+  REVOKED: 'Turned off',
 };
 
-type Change = File | { id: string; approve: boolean };
+type Change = File | { ev: string; approve: boolean };
 
 async function change(input: Change) {
   if (input instanceof File) {
@@ -24,10 +25,10 @@ async function change(input: Change) {
       throw new Error('Choose a signed file with a bundle, digest and signature.');
     return mrl().POST('/api/v1/engines', { body: parsed.data });
   }
-  const path = { id: input.id };
+  const path = { ev: input.ev };
   return input.approve
-    ? mrl().POST('/api/v1/engine-installs/{id}/approve', { path })
-    : mrl().POST('/api/v1/engine-installs/{id}/disable', { path });
+    ? mrl().POST('/api/v1/engine-versions/{ev}:approve', { path })
+    : mrl().POST('/api/v1/engine-versions/{ev}:disable', { path });
 }
 
 /** Signed platform adapters require a separate decision before any machine is contacted. */
@@ -88,8 +89,8 @@ export default function Install() {
           ? 'Checking installations…'
           : installs.data?.length === 0 && 'No installations yet.'}
       </div>
-      {installs.data?.map(({ id, name, version, status: state }) => (
-        <div className="flex flex-wrap items-center gap-2" key={id}>
+      {installs.data?.map(({ id: ev, name, version, status: state }) => (
+        <div className="flex flex-wrap items-center gap-2" key={ev}>
           <strong>
             {name} {version}
           </strong>
@@ -98,17 +99,17 @@ export default function Install() {
             <Button
               disabled={action.isPending}
               onClick={() => {
-                action.mutate({ id, approve: true });
+                action.mutate({ ev, approve: true });
               }}
             >
               Approve {name} {version}
             </Button>
           )}
-          {state !== 'DISABLED' && (
+          {state !== 'DISABLED' && state !== 'REVOKED' && (
             <Button
               disabled={action.isPending}
               onClick={() => {
-                action.mutate({ id, approve: false });
+                action.mutate({ ev, approve: false });
               }}
             >
               Turn off {name} {version} permanently

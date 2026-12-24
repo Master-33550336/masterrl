@@ -1311,7 +1311,7 @@ pub static CATALOG: Value = Value::Map(&[
             ("aliases", Value::List(&[
                 Value::Str("training engine"),
             ])),
-            ("plain", Value::Str("The software that actually runs training, such as TRL, verl or MLX.")),
+            ("plain", Value::Str("The software that actually runs training, such as TRL or MLX.")),
         ]),
         Value::Map(&[
             ("term", Value::Str("Environment Doctor")),
@@ -1616,6 +1616,10 @@ pub static CATALOG: Value = Value::Map(&[
             ("plain", Value::Str("A frozen copy of the starting model that keeps training from drifting too far.")),
         ]),
         Value::Map(&[
+            ("term", Value::Str("Reference RL trainer")),
+            ("plain", Value::Str("A small, experimental reinforcement learning engine built into the app that runs on the processor, for tests and tiny models.")),
+        ]),
+        Value::Map(&[
             ("term", Value::Str("Reference syncing")),
             ("plain", Value::Str("Copying the trained model into the reference model at set intervals during training.")),
         ]),
@@ -1783,11 +1787,6 @@ pub static CATALOG: Value = Value::Map(&[
                 Value::Str("answer checker"),
             ])),
             ("plain", Value::Str("A score from a checker that can test an answer, like running code or checking a math result.")),
-        ]),
-        Value::Map(&[
-            ("term", Value::Str("verl")),
-            ("plain", Value::Str("A training engine built for large reinforcement learning runs.")),
-            ("learn_more", Value::Str("https://github.com/volcengine/verl")),
         ]),
         Value::Map(&[
             ("term", Value::Str("vision-language model")),
@@ -2090,10 +2089,10 @@ pub static CATALOG: Value = Value::Map(&[
         Value::Map(&[
             ("code", Value::Str("MRL-CAP-002")),
             ("title", Value::Str("PPO is not available with the TRL engine.")),
-            ("why", Value::Str("PPO trains a second model that judges each step. The app runs that setup only on verl.")),
+            ("why", Value::Str("PPO trains a second model that judges each step. The app runs that setup only on the experimental reference RL trainer, which runs on the processor.")),
             ("what_to_do", Value::Map(&[
                 ("steps", Value::List(&[
-                    Value::Str("Switch the engine to verl to use PPO."),
+                    Value::Str("Switch the engine to the reference RL trainer to try PPO on a small model."),
                     Value::Str("Or keep TRL and pick GRPO or RLOO instead."),
                 ])),
             ])),
@@ -2187,10 +2186,10 @@ pub static CATALOG: Value = Value::Map(&[
         Value::Map(&[
             ("code", Value::Str("MRL-CAP-011")),
             ("title", Value::Str("DAPO dynamic sampling is not available with TRL.")),
-            ("why", Value::Str("Dynamic sampling skips prompts and refills each batch. In this app, only verl can do that.")),
+            ("why", Value::Str("Dynamic sampling skips prompts and refills each batch. In this app, only the experimental reference RL trainer can do that, on the processor.")),
             ("what_to_do", Value::Map(&[
                 ("steps", Value::List(&[
-                    Value::Str("Switch the engine to verl to use dynamic sampling."),
+                    Value::Str("Switch the engine to the reference RL trainer to try dynamic sampling on a small model."),
                     Value::Str("Or turn off dynamic sampling to keep TRL."),
                 ])),
             ])),

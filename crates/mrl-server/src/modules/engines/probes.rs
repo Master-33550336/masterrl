@@ -90,7 +90,10 @@ impl Prober {
         let rows = sqlx::query(
             "SELECT ev.id, te.kind, ev.manifest, ev.probe_results
              FROM engine_versions ev JOIN training_engines te ON te.id = ev.engine_id
-             WHERE te.listed AND ev.status IN ('PROBING', 'ENABLED') ORDER BY ev.id",
+             WHERE te.listed AND ev.status IN ('PROBING', 'ENABLED')
+               -- An installed adapter is checked on each machine by the install service.
+               AND te.origin = 'first_party'
+             ORDER BY ev.id",
         )
         .fetch_all(self.db.pool())
         .await?;

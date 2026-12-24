@@ -1516,10 +1516,12 @@ class EngineAlgorithm(TypedDict):
 
 class EngineInstallReceipt(TypedDict):
     id: str
+    """`<engine>@<version>`: the `{ev}` of `/engine-versions/{ev}:approve` and `:disable`."""
 
     name: str
 
     status: str
+    """The engine version's status: PENDING_APPROVAL, PROBING, ENABLED, DISABLED or REVOKED."""
 
     version: str
 

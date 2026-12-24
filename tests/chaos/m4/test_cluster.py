@@ -16,8 +16,8 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-pytest.importorskip("mrl_adapter_verl")
-from mrl_adapter_verl.cluster import (
+pytest.importorskip("mrl_adapter_rl_reference")
+from mrl_adapter_rl_reference.cluster import (
     Completion,
     RayConnectionError,
     addresses,
@@ -71,7 +71,7 @@ def driver(port, mode):
         )
     if mode == "missing":
         with (
-            patch("mrl_adapter_verl.cluster.NODE_START_SECONDS", 1),
+            patch("mrl_adapter_rl_reference.cluster.NODE_START_SECONDS", 1),
             pytest.raises(RuntimeError, match="Ray could not start"),
             cluster(allocation, Path("/tmp"), "cpu-test"),
         ):
@@ -80,7 +80,7 @@ def driver(port, mode):
     if mode == "lost":
         ready = SimpleNamespace(stdout=BytesIO(f"/tmp 127.0.0.1:{port} unreachable\n".encode()))
         with (
-            patch("mrl_adapter_verl.cluster._owner", return_value=nullcontext(ready)),
+            patch("mrl_adapter_rl_reference.cluster._owner", return_value=nullcontext(ready)),
             pytest.raises(RayConnectionError, match=rf"Ray GCS at 127.0.0.1:{port}.*Link Doctor"),
             cluster(allocation, Path("/tmp"), "cpu-test"),
         ):
@@ -168,7 +168,7 @@ def test_killed_driver_releases_listener(tmp_path):
     script = """
 import sys, time
 from pathlib import Path
-from mrl_adapter_verl.cluster import cluster
+from mrl_adapter_rl_reference.cluster import cluster
 from mrl_runtime.adapter import Allocation
 with cluster(Allocation(), Path(sys.argv[2]), 'crash') as ray:
     import json
@@ -212,8 +212,8 @@ def run_killed_worker(script, marker, scratch):
 
 
 def test_healthy_peer_crosses_watchdog_window(tmp_path):
-    from mrl_adapter_verl import manifest  # noqa: PLC0415
-    from mrl_adapter_verl.engine import VerlEngine  # noqa: PLC0415
+    from mrl_adapter_rl_reference import manifest  # noqa: PLC0415
+    from mrl_adapter_rl_reference.engine import ReferenceRlEngine  # noqa: PLC0415
 
     from mrl_runtime.harness.worker import Harness, HarnessOptions  # noqa: PLC0415
 
@@ -222,7 +222,7 @@ def test_healthy_peer_crosses_watchdog_window(tmp_path):
     control = Completion()
     clock = 0
     harness = Harness(
-        VerlEngine(),
+        ReferenceRlEngine(),
         manifest(),
         "",
         HarnessOptions("pair", "nonce", primary=False, spool_dir=tmp_path),

@@ -1374,49 +1374,69 @@ paths:
       operationId: list_engine_installs
       responses:
         '200':
-          description: Installations for this authority.
+          description: Installed versions of this authority; `id` is the `{ev}` of the approve and disable routes.
           content:
             application/json:
               schema:
                 type: array
                 items:
                   $ref: '#/components/schemas/EngineInstallReceipt'
-  /api/v1/engine-installs/{id}/approve:
+  /api/v1/engine-versions/{ev}:approve:
     post:
       tags:
       - engines
-      operationId: approve_engine_install
+      operationId: approve_engine_version
       parameters:
-      - name: id
+      - name: ev
         in: path
+        description: '`<engine>@<version>` of an installed adapter.'
         required: true
         schema:
           type: string
       responses:
         '200':
-          description: Machine checks requested.
+          description: Machine checks requested (PROBING), or a checked version enabled again.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/EngineInstallReceipt'
-  /api/v1/engine-installs/{id}/disable:
+        '404':
+          description: No installed version with this name.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '409':
+          description: The version was revoked, or it never passed its check after being disabled.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /api/v1/engine-versions/{ev}:disable:
     post:
       tags:
       - engines
-      operationId: disable_engine_install
+      operationId: disable_engine_version
       parameters:
-      - name: id
+      - name: ev
         in: path
+        description: '`<engine>@<version>` of an installed adapter.'
         required: true
         schema:
           type: string
       responses:
         '200':
-          description: New launches blocked.
+          description: 'New launches blocked: DISABLED, or REVOKED for a version never approved.'
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/EngineInstallReceipt'
+        '404':
+          description: No installed version with this name.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/engines:
     get:
       tags:
@@ -1441,7 +1461,7 @@ paths:
         required: true
       responses:
         '200':
-          description: Installation status.
+          description: The registered version, PENDING_APPROVAL until approved.
           content:
             application/json:
               schema:
@@ -10372,10 +10392,12 @@ components:
       properties:
         id:
           type: string
+          description: '`<engine>@<version>`: the `{ev}` of `/engine-versions/{ev}:approve` and `:disable`.'
         name:
           type: string
         status:
           type: string
+          description: 'The engine version''s status: PENDING_APPROVAL, PROBING, ENABLED, DISABLED or REVOKED.'
         version:
           type: string
     EngineInstallRequest:

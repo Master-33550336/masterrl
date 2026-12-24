@@ -15,6 +15,7 @@ overrides:
   cross-spawn: 7.1.1 # GHSA-w3gc-668g-rf8f
   dompurify: 3.5.0 # GHSA-hrxw-jjj6-2g2j
   "tar@<8.0.5": 8.0.5 # GHSA-7c32-79xj-j3jp
+  "vite@>=8.3.0 <8.3.7": 8.3.8 # GHSA-p4f5-76q4-ffq7
 
 minimumReleaseAgeExclude:
   - tar@8.0.5

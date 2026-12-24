@@ -8,10 +8,10 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from mrl_adapter_verl import manifest
-from mrl_adapter_verl.cluster import RayConnectionError
-from mrl_adapter_verl.config import SWITCH, parse, pins
-from mrl_adapter_verl.engine import VerlEngine
+from mrl_adapter_rl_reference import manifest
+from mrl_adapter_rl_reference.cluster import RayConnectionError
+from mrl_adapter_rl_reference.config import SWITCH, parse, pins
+from mrl_adapter_rl_reference.engine import ReferenceRlEngine
 
 from mrl_rewards.exec.testkit import start_local
 from mrl_runtime.adapter import (
@@ -35,7 +35,7 @@ MODEL = Path(__file__).resolve().parents[4] / "tests/fixtures/models/.cache/tiny
 
 def test_driver_connection_error_reaches_exit_report():
     exc = RayConnectionError("Cannot reach Ray GCS at 127.0.0.1:24500.")
-    failure = classify(exc, phase="run", hook=VerlEngine().classify_failure)
+    failure = classify(exc, phase="run", hook=ReferenceRlEngine().classify_failure)
     assert failure.sub_code == "CONNECTION"
     assert failure.retryable_hint
     assert failure.message == str(exc)
@@ -184,27 +184,44 @@ def test_rejects_missing_reward(context):
     req = ValidationRequest(
         replace(context.config, raw={}), context.staged_paths, HardwareProfile()
     )
-    assert not VerlEngine().validate(req).ok
+    assert not ReferenceRlEngine().validate(req).ok
 
 
 @pytest.mark.parametrize("method", sorted(set(SWITCH) - {"ppo"}))
 @pytest.mark.parametrize("mode", ["one_step_off", "async"])
 def test_lag_requires_server_admission(context, method, mode):
     cfg = replace(context.config, algorithm=method, engine={"mode": mode})
-    report = VerlEngine().validate(ValidationRequest(cfg, context.staged_paths, HardwareProfile()))
+    report = ReferenceRlEngine().validate(
+        ValidationRequest(cfg, context.staged_paths, HardwareProfile())
+    )
     assert not report.ok
     assert report.issues[0].code == "MRL-MODEL-471"
 
 
-def test_resolves_aliases_before_schema_defaults(context):
+def test_reads_the_server_resolved_settings(context):
+    # The server moves aliases (x-mrl-alias) and fills schema defaults: the step budget
+    # arrives in common, the learning rate in engine.
     schema = json.loads(
-        (Path(__file__).parents[1] / "src/mrl_adapter_verl/settings.json").read_text()
+        (Path(__file__).parents[1] / "src/mrl_adapter_rl_reference/settings.json").read_text()
     )
-    defaults = {k: v["default"] for k, v in schema["properties"].items() if "default" in v}
+    blocks = schema["properties"]
+    aliases = {
+        f"/{block}/{key}": prop["x-mrl-alias"]
+        for block in ("common", "engine")
+        for key, prop in blocks[block]["properties"].items()
+        if "x-mrl-alias" in prop
+    }
+    assert aliases == {
+        "/common/max_steps": "/engine/max_steps",
+        "/engine/learning_rate": "/common/learning_rate",
+    }
+    defaults = {
+        k: v["default"] for k, v in blocks["engine"]["properties"].items() if "default" in v
+    }
     cfg = replace(
         context.config,
-        engine=defaults,
-        common={"max_steps": 50, "learning_rate": 0.03},
+        engine={**defaults, "learning_rate": 0.03},
+        common={"max_steps": 50},
         raw={"execution": {"mode": "async"}, "rollout": {"sync": {"max_policy_lag": 1}}},
     )
     settings = parse(cfg)
@@ -218,13 +235,13 @@ def test_seed_and_critic_selection(context):
     cfg = context.config
     pin = replace(cfg, raw={**cfg.raw, "inputs": {"critic_model_version_id": "mv_other"}})
     assert (
-        not VerlEngine()
+        not ReferenceRlEngine()
         .validate(ValidationRequest(pin, context.staged_paths, HardwareProfile()))
         .ok
     )
     weights = []
     for seed in (42, 43):
-        engine = VerlEngine()
+        engine = ReferenceRlEngine()
         try:
             engine.prepare(
                 replace(context, config=replace(cfg, raw={**cfg.raw, "seeds": {"global": seed}}))
@@ -259,7 +276,7 @@ def test_final_commit_and_rollback(context):
         ctx = replace(
             context, config=cfg, attempt_id="retry", resume_from=first.path, work_dir=work
         )
-        engine = VerlEngine()
+        engine = ReferenceRlEngine()
         try:
             engine.prepare(ctx)
             assert engine.seed == 42
@@ -283,7 +300,7 @@ def test_final_commit_and_rollback(context):
 
 
 def test_critic_failure_is_reported_before_raise(context):
-    engine = VerlEngine()
+    engine = ReferenceRlEngine()
     try:
         engine.prepare(context)
         engine.trainer.critic.weight.data.fill_(float("nan"))
@@ -296,7 +313,7 @@ def test_critic_failure_is_reported_before_raise(context):
 
 
 def test_masked_sample_does_not_train_or_drop_the_other_samples(context):
-    engine = VerlEngine()
+    engine = ReferenceRlEngine()
     try:
         engine.prepare(context)
         score = engine.client._chunk
@@ -335,7 +352,7 @@ def test_masked_sample_does_not_train_or_drop_the_other_samples(context):
 def test_invalid_seed(context, seed):
     cfg = replace(context.config, raw={**context.config.raw, "seeds": {"global": seed}})
     assert (
-        not VerlEngine()
+        not ReferenceRlEngine()
         .validate(ValidationRequest(cfg, context.staged_paths, HardwareProfile()))
         .ok
     )
@@ -344,14 +361,18 @@ def test_invalid_seed(context, seed):
 def test_largest_seed(context):
     seed = 2**63 - 1 - 16_000_007
     cfg = replace(context.config, raw={**context.config.raw, "seeds": {"global": seed}})
-    assert VerlEngine().validate(ValidationRequest(cfg, context.staged_paths, HardwareProfile())).ok
+    assert (
+        ReferenceRlEngine()
+        .validate(ValidationRequest(cfg, context.staged_paths, HardwareProfile()))
+        .ok
+    )
 
 
 @pytest.mark.parametrize("method", ["grpo", "ppo"])
 @pytest.mark.parametrize("context", ["weighted"], indirect=True)
 def test_reward_detector_evidence(context, method):
     ctx = replace(context, config=replace(context.config, algorithm=method))
-    engine = VerlEngine()
+    engine = ReferenceRlEngine()
     try:
         engine.prepare(ctx)
         batches = [e.values for e in engine.run(ctx) if isinstance(e, Metrics)]

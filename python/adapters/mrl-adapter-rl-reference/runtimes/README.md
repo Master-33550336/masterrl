@@ -3,7 +3,7 @@ mrl-rewards. The lock covers Linux amd64 and Apple Silicon. For local adapter
 tests use Python 3.12 and uv 0.11.28 and run `uv sync --locked` in the package.
 
 Choose one CPU trainer or two explicitly pinned CPU trainers in the same pool.
-For two machines select verl, full updates, FP32 or auto, and the P44 `ddp`
+For two machines select the reference RL trainer, full updates, FP32 or auto, and the P44 `ddp`
 group option. This profile uses Ray to sample on the second member. The first
 member updates the model and writes the verified two-shard HF checkpoint.
 Run Link Doctor with the first member listening. Use P44's private worker

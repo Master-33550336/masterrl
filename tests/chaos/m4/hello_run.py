@@ -83,8 +83,8 @@ package = "mrl-adapter-hello"
         self.up(set())
         install = self.api("POST", "/engines", self.signed)
         assert install["status"] == "PENDING_APPROVAL"
-        path = f"/engine-installs/{install['id']}"
-        self.api("POST", path + "/approve", {})
+        ev = f"/engine-versions/{install['id']}"
+        self.api("POST", ev + ":approve", {})
         self.wait_for_engines({"ext-hello"}, 120)
         project, model, _ = Run(self).seed()
         self.sql(
@@ -113,12 +113,13 @@ package = "mrl-adapter-hello"
         assert Run(self).losses(run)
         print("Scheduled L1 and Hello checkpoint passed", flush=True)
         # A stale catalog cannot authorize a second launch after revocation.
-        self.sql("UPDATE engine_installs SET status='DISABLED'")
+        mine = "WHERE id IN (SELECT id FROM engine_installs)"
+        self.sql(f"UPDATE engine_versions SET status='DISABLED' {mine}")
         before = self.sql("SELECT count(*) FROM agent_commands WHERE kind='LaunchAttempt'")
         check = self.api("POST", runs + ":validate", body)
         assert check["checked"] != "l1" or not check["ok"], check
         assert self.sql("SELECT count(*) FROM agent_commands WHERE kind='LaunchAttempt'") == before
-        self.sql("UPDATE engine_installs SET status='ENABLED'")
+        self.sql(f"UPDATE engine_versions SET status='ENABLED' {mine}")
         # Change only the installed source, keeping the same uv.lock and package version.
         (source,) = self.env.glob("lib/python*/site-packages/adapter_hello/__init__.py")
         self.check_methods(source.parent)
@@ -128,7 +129,7 @@ package = "mrl-adapter-hello"
         assert int(
             self.sql("SELECT count(*) FROM agent_commands WHERE kind='LaunchAttempt'")
         ) > int(before)
-        self.api("POST", path + "/disable", {})
+        self.api("POST", ev + ":disable", {})
         print("Disabled enqueue and changed source were refused", flush=True)
 
 

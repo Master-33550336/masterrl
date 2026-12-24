@@ -38,8 +38,8 @@ jobs:
       - run: |
           .github/scripts/install-postgresql-packages.sh postgresql-17
           export PATH="/usr/lib/postgresql/17/bin:$PATH"
-          cargo build --locked --manifest-path target/previous-source/Cargo.toml --target-dir target -p mrl-server
-          cp target/debug/mrl-server target/previous
+          cargo build --locked --manifest-path target/previous-source/Cargo.toml --target-dir target/previous-build -p mrl-server -p mrl-agent
+          cp target/previous-build/debug/mrl-server target/previous
           cargo build --locked -p mrl-server -p mrl-agent -p mrl-cli --bins
           node tests/upgrade/cores.mjs target/previous target/debug/mrl-server
           cargo test --locked -p mrl-server --lib -- --ignored --exact pgbundle::tests::a_failed_migration_restores_the_backup
@@ -50,7 +50,8 @@ jobs:
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           docker compose -f deploy/local/compose.yaml up -d --wait postgres
           uv run --locked python tools/fixtures/make_fixtures.py
-          uv run --locked python tests/upgrade/training.py target/previous
+          # The core upgrades before its agents: the run starts on the previous agent and core.
+          uv run --locked python tests/upgrade/training.py target/previous target/previous-build/debug/mrl-agent
 
   site-and-examples:
     runs-on: ubuntu-24.04

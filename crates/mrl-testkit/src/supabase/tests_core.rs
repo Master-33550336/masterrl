@@ -1207,7 +1207,7 @@ async fn every_route_answers_by_role_in_team_mode() {
         FROM checkpoints WHERE id='{}'", p46_checkpoint.as_uuid(), ckpt.as_uuid())).await;
     let p46_rounds = format!("/api/v1/projects/{prj}/feedback/rounds");
     // <mrl:roles-seed P47> P47 seed data for the role table goes right below this line.
-    let p47_missing = uuid::Uuid::now_v7();
+    let p47_missing = "ext-missing@0.0.1";
     // <mrl:roles-seed P48> P48 seed data for the role table goes right below this line.
     let gguf = format!("/api/v1/gguf/{p26_adapter}/exports");
     // <mrl:roles-seed P49> P49 seed data for the role table goes right below this line.
@@ -2513,8 +2513,8 @@ async fn every_route_answers_by_role_in_team_mode() {
         // <mrl:roles-routes P47> P47 role-table rows go right below this line.
         row(Method::GET, "/api/v1/engine-installs".into(), Action::ComputeManage, None),
         row(Method::POST, "/api/v1/engines".into(), Action::EnginesManage, Some(json!({"bundle":"{}", "digest":"bad", "signature":"bad"}))),
-        row(Method::POST, format!("/api/v1/engine-installs/{p47_missing}/approve"), Action::ComputeManage, None),
-        row(Method::POST, format!("/api/v1/engine-installs/{p47_missing}/disable"), Action::EnginesManage, None),
+        row(Method::POST, format!("/api/v1/engine-versions/{p47_missing}:approve"), Action::ComputeManage, None),
+        row(Method::POST, format!("/api/v1/engine-versions/{p47_missing}:disable"), Action::EnginesManage, None),
         // <mrl:roles-routes P48> P48 role-table rows go right below this line.
         row(Method::POST, gguf, Action::ModelsExport, Some(json!({"format":"q8_0"}))),
         // <mrl:roles-routes P49> P49 role-table rows go right below this line.
@@ -2726,7 +2726,7 @@ async fn every_route_answers_by_role_in_team_mode() {
             // <mrl:roles-expected P47> P47 expected-status arms go right below this line.
             ("GET", "/api/v1/engine-installs") => &[404],
             ("POST", "/api/v1/engines") => &[404],
-            ("POST", p) if p.starts_with("/api/v1/engine-installs/") => &[404],
+            ("POST", p) if p.starts_with("/api/v1/engine-versions/") => &[404],
             // <mrl:roles-expected P48> P48 expected-status arms go right below this line.
             ("POST", p) if p.starts_with("/api/v1/gguf/") => &[409],
             // <mrl:roles-expected P49> P49 expected-status arms go right below this line.
