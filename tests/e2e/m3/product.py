@@ -128,13 +128,19 @@ def train(api: Api, project: str, body: dict, seconds: float) -> dict:
         raise RuntimeError(f"{body['name']} does not validate: {checked['issues']}")
     run = api("POST", f"/projects/{project}/runs", body, key=f"m3-{uuid.uuid4()}")["id"]
 
+    last: dict = {}
+
     def ended():
-        row = api("GET", f"/runs/{run}")
+        row = last["row"] = api("GET", f"/runs/{run}")
         if row["state"] in ("FAILED", "REJECTED", "CANCELLED", "PAUSED"):
             raise RuntimeError(f"{body['name']} ended {row['state']}: {row.get('state_reason')}")
         return row if row["state"] == "COMPLETED" else None
 
-    row = poll(ended, seconds, f"run {body['name']}", every=3)
+    try:
+        row = poll(ended, seconds, f"run {body['name']}", every=3)
+    except TimeoutError as e:
+        row = last.get("row") or {}
+        raise TimeoutError(f"{e} ({run} is {row.get('state')}: {row.get('state_reason')})") from e
     checkpoint = api("GET", f"/checkpoints/{row['final_checkpoint_id']}")
     if checkpoint["state"] != "COMMITTED":
         raise RuntimeError(f"{body['name']} has no committed final checkpoint: {checkpoint}")

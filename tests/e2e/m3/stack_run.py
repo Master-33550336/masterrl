@@ -66,7 +66,7 @@ def report(stack: Stack) -> None:
     """On failure: what each run, its attempts and the logs say (CI keeps no other trace)."""
     try:
         print("failed jobs and attempts:", json.dumps(stack.failures(), indent=2))
-        ids = stack.sql("SELECT id FROM runs WHERE state <> 'COMPLETED'").split()
+        ids = stack.sql("SELECT id FROM runs WHERE status_summary <> 'COMPLETED'").split()
         for run in (stack.run_state(public_id("run", i)) for i in ids):
             print(f"run {run['id']} {run.get('name')} {run['state']}: {run.get('state_reason')}")
             print(json.dumps(stack.api("GET", f"/runs/{run['id']}/attempts")["items"], indent=2))
@@ -161,6 +161,9 @@ def main() -> None:
             }
             body = run_body(base, prompts, f"m3-{algorithm}", algorithm, config)
             body["reward_version_id"] = reward
+            # The managed scorer adds a 1-core Reward role. The agent counts physical cores, and
+            # a 4-vCPU CI runner has 2: 2 trainer cores + 1 would never be placed.
+            body["resources"]["roles"][0]["cpu_millis"] = 1000
             policies[algorithm] = train(api, project, body, 1200)
             log(f"{algorithm} {policies[algorithm]['id']} completed with {reward}")
         evidence.update({k: v["id"] for k, v in policies.items()})
