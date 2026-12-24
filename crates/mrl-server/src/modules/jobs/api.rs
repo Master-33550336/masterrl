@@ -7,6 +7,7 @@ use super::transitions::{job_cols, JobTransitions};
 use crate::app::AppState;
 use crate::error::{ApiError, ErrorCode, FieldError};
 use crate::http::etag;
+use crate::http::filter::{self, Field, ListQuery};
 use crate::http::pagination::{encode_cursor, Page, PageQuery};
 use crate::seams::RequestContext;
 use axum::extract::{Path, Query, State};
@@ -17,6 +18,14 @@ use axum::Json;
 use mrl_domain::ids::{JobId, ProjectId};
 use mrl_domain::state::{Job as JobMachine, JobState, StateMachine};
 use serde::Deserialize;
+
+/// `?filter=` fields of `GET /jobs`.
+const JOB_FIELDS: &[Field] = &[
+    Field::text("state", "state"),
+    Field::text("kind", "kind"),
+    Field::text("created_by", "created_by"),
+    Field::time("created_at", "created_at"),
+];
 
 /// Filters for `GET /jobs`.
 #[derive(Debug, Default, Deserialize, utoipa::IntoParams)]
@@ -47,9 +56,11 @@ pub fn with_etag<T: serde::Serialize>(version: i64, body: T) -> Response {
 }
 
 /// `GET /jobs`
+///
+/// `filter` fields: `state`, `kind`, `created_by` (text) and `created_at` (time).
 #[utoipa::path(get, path = "/jobs", operation_id = "list_jobs", tag = "jobs",
-    params(PageQuery, JobFilter),
-    responses((status = 200, description = "A page of jobs, newest first.", body = Page<Job>)))]
+    params(PageQuery, JobFilter, ListQuery),
+    responses((status = 200, description = "A page of jobs, newest first unless `order_by` says otherwise.", body = Page<Job>)))]
 pub async fn list(
     State(state): State<AppState>,
     Extension(db): Extension<crate::Db>,
@@ -57,8 +68,11 @@ pub async fn list(
     ctx: RequestContext,
     Query(q): Query<PageQuery>,
     Query(f): Query<JobFilter>,
+    Query(l): Query<ListQuery>,
 ) -> Result<Json<Page<Job>>, JobsError> {
     let page = q.resolve()?;
+    let (cond, newest) = l.resolve(JOB_FIELDS, 7)?;
+    let (cmp, dir) = filter::order(newest);
     let after = scope::after::<JobId>(&page, |j| j.as_uuid())?;
     if let Some(s) = &f.state {
         s.parse::<JobState>().map_err(|_| {
@@ -123,22 +137,30 @@ pub async fn list(
     let mut last_kept = None;
     let mut more = false;
     'scan: loop {
-        let rows = sqlx::query_as::<_, JobRow>(concat!(
-            "SELECT ",
-            job_cols!(),
-            " FROM jobs WHERE ($1::uuid IS NULL OR org_id = $1) AND ($2::text IS NULL OR state = $2) \
-               AND ($3::text IS NULL OR kind = $3) AND ($4::uuid IS NULL OR project_id = $4) \
-               AND ($5::uuid IS NULL OR id < $5) \
-               AND subject_ref->>'kind' IS DISTINCT FROM 'run_probe' ORDER BY id DESC LIMIT $6"
-        ))
-        .bind(org)
-        .bind(&f.state)
-        .bind(&f.kind)
-        .bind(project)
-        .bind(scan_from)
-        .bind(batch)
-        .fetch_all(db.pool())
-        .await?;
+        let sql = format!(
+            concat!(
+                "SELECT ",
+                job_cols!(),
+                " FROM jobs WHERE ($1::uuid IS NULL OR org_id = $1) AND ($2::text IS NULL OR state = $2) \
+                   AND ($3::text IS NULL OR kind = $3) AND ($4::uuid IS NULL OR project_id = $4) \
+                   AND ($5::uuid IS NULL OR id {cmp} $5) AND {cond} \
+                   AND subject_ref->>'kind' IS DISTINCT FROM 'run_probe' ORDER BY id {dir} LIMIT $6"
+            ),
+            cmp = cmp,
+            cond = cond.condition,
+            dir = dir,
+        );
+        let mut query = sqlx::query_as::<_, JobRow>(sqlx::AssertSqlSafe(sql))
+            .bind(org)
+            .bind(&f.state)
+            .bind(&f.kind)
+            .bind(project)
+            .bind(scan_from)
+            .bind(batch);
+        for b in &cond.binds {
+            query = query.bind(b);
+        }
+        let rows = query.fetch_all(db.pool()).await?;
         let exhausted = rows.len() < page.fetch();
         for r in rows {
             scan_from = Some(r.id);

@@ -134,6 +134,7 @@ PATCH /api/v1/experiments/{exp}
 PATCH /api/v1/jobs/{job}
 PATCH /api/v1/orgs/{org}/settings
 POST /api/v1/alerts/{alr}:ack
+POST /api/v1/alerts/{alr}:replay
 POST /api/v1/alerts/{alr}:resolve
 POST /api/v1/artifacts
 POST /api/v1/artifacts/{art}:download

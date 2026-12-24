@@ -14,6 +14,7 @@ use crate::modules::lineage::{LineageWriter, NodeRef, Relation};
 use crate::seams::{AuditEvent, AuditOutcome, AuditSink, SeamError};
 use axum::http::StatusCode;
 use mrl_domain::ids::{DatasetVersionId, ProjectId};
+use mrl_domain::state::{DatasetVersion, DatasetVersionEvent, DatasetVersionState, StateMachine};
 use mrl_storage::{ArtifactManifest, StorageError, Store};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
@@ -680,7 +681,8 @@ pub(super) async fn is_local_lineage_org<'e>(
     .await
 }
 
-/// Writes the decision for version `id` (which must still be INGESTING or VALIDATING).
+/// Writes the decision for version `id` as the `DatasetVersion` machine allows it (READY only
+/// from VALIDATING, INVALID from INGESTING or VALIDATING).
 /// Returns false, changing nothing, when it was already decided.
 pub async fn record_version(
     tx: &mut Tx,
@@ -700,9 +702,19 @@ pub async fn record_version(
     let Some((org, project, state, parent)) = row else {
         return Ok(false);
     };
-    if !matches!(state.as_str(), "INGESTING" | "VALIDATING") {
+    // The domain machine decides which step is allowed (INGESTING or VALIDATING → INVALID,
+    // VALIDATING → READY) and names the event.
+    let step = match checked {
+        Checked::Ready { .. } => DatasetVersionEvent::PassValidation,
+        Checked::Invalid { .. } => DatasetVersionEvent::FailValidation,
+    };
+    let Some(to) = state
+        .parse::<DatasetVersionState>()
+        .ok()
+        .and_then(|from| DatasetVersion::can_transition(from, step).ok())
+    else {
         return Ok(false);
-    }
+    };
     let dsv = DatasetVersionId::from_uuid(id).to_string();
     let action = match checked {
         Checked::Ready {
@@ -719,7 +731,7 @@ pub async fn record_version(
             insert_files(tx, org, id, files).await?;
             let key = |p: &str| files.iter().find(|f| f.path == p).map(|f| f.key.clone());
             sqlx::query(
-                "UPDATE dataset_versions SET state = 'READY', state_reason = NULL, row_count = $2, \
+                "UPDATE dataset_versions SET state = $12, state_reason = NULL, row_count = $2, \
                    byte_size = $3, content_sha256 = $4, summary = $5, validation = $6, stats = $7, \
                    splits = $8, validation_report_key = $9, stats_key = $10, artifact_id = $11, \
                    ready_at = now() WHERE id = $1",
@@ -735,6 +747,7 @@ pub async fn record_version(
             .bind(key("validation_report.json"))
             .bind(key("stats.json"))
             .bind(artifact_id)
+            .bind(to.as_str())
             .execute(&mut **tx)
             .await?;
             for (eval, records, ratio, method) in leakage {
@@ -778,11 +791,11 @@ pub async fn record_version(
                 tx,
                 org,
                 id,
-                "dataset_version.ready",
+                step.event_type(),
                 json!({"dataset_version_id": dsv, "rows": rows}),
             )
             .await?;
-            "dataset_version.ready"
+            step.event_type()
         }
         Checked::Invalid {
             code,
@@ -792,7 +805,7 @@ pub async fn record_version(
             artifact_id,
         } => {
             sqlx::query(
-                "UPDATE dataset_versions SET state = 'INVALID', state_reason = $2, summary = $3, \
+                "UPDATE dataset_versions SET state = $6, state_reason = $2, summary = $3, \
                    validation = $4, artifact_id = COALESCE($5, artifact_id) WHERE id = $1",
             )
             .bind(id)
@@ -800,17 +813,18 @@ pub async fn record_version(
             .bind(summary)
             .bind(validation)
             .bind(artifact_id)
+            .bind(to.as_str())
             .execute(&mut **tx)
             .await?;
             event(
                 tx,
                 org,
                 id,
-                "dataset_version.invalid",
+                step.event_type(),
                 json!({"dataset_version_id": dsv, "code": code}),
             )
             .await?;
-            "dataset_version.invalid"
+            step.event_type()
         }
     };
     audit

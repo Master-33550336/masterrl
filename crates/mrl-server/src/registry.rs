@@ -7,7 +7,7 @@
 use crate::app::ServerModule;
 use crate::db::Db;
 use crate::modules::audit::PgAuditSink;
-use crate::modules::events::{EventConsumer, EventsModule};
+use crate::modules::events::{Dispatcher, EventConsumer, EventsModule};
 use crate::seams::AuditSink;
 use std::sync::Arc;
 
@@ -87,11 +87,16 @@ pub fn modules_with_audit(
     config: &crate::Config,
     audit: Arc<dyn AuditSink>,
 ) -> Vec<Box<dyn ServerModule>> {
+    // One dispatcher: the events module runs it, the alerts module replays parked events.
+    let dispatcher = Arc::new(Dispatcher::new(
+        db.clone(),
+        consumers_with_audit(db, audit.clone()),
+    ));
     vec![
         // <mrl:register>
-        Box::new(EventsModule::new(
+        Box::new(EventsModule::with_dispatcher(
             db.clone(),
-            consumers_with_audit(db, audit.clone()),
+            dispatcher.clone(),
         )),
         Box::new(crate::modules::builtin::BuiltinModule::new(
             db.clone(),
@@ -135,7 +140,7 @@ pub fn modules_with_audit(
             db.clone(),
             config.live.clone(),
         )),
-        Box::new(crate::modules::alerts::AlertsModule::new(db.clone())),
+        Box::new(crate::modules::alerts::AlertsModule::new(db.clone()).with_replay(dispatcher)),
         // <mrl:register P23> P23 modules go right below this line.
         Box::new(crate::modules::checkpoints::CheckpointsModule::new(
             db.clone(),

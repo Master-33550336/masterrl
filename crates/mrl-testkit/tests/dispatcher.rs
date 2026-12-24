@@ -8,10 +8,11 @@ use async_trait::async_trait;
 use mrl_server::db::Tx;
 use mrl_server::modules::events::OutboxWriter;
 use mrl_server::modules::events::{
-    sweep, ConsumerError, Dispatcher, DispatcherOptions, Event, EventConsumer, Quarantined,
+    dismiss_parked, sweep, ConsumerError, Dispatcher, DispatcherOptions, Event, EventConsumer,
+    Quarantined,
 };
 use mrl_testkit::pg::{event, TestDb};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use std::time::Instant;
@@ -436,4 +437,171 @@ async fn consumers_skip_types_they_do_not_accept() {
     task.await.unwrap();
     assert_eq!(t.count("effects").await, 1);
     assert_eq!(t.count("processed_events").await, 1);
+}
+
+/// Fails every event while `broken` is set, then records like [`Recorder`].
+struct Flaky {
+    broken: AtomicBool,
+    rec: Recorder,
+}
+
+#[async_trait]
+impl EventConsumer for Flaky {
+    fn name(&self) -> &'static str {
+        self.rec.name
+    }
+
+    async fn handle(&self, tx: &mut Tx, e: &Event) -> Result<(), ConsumerError> {
+        if self.broken.load(Ordering::SeqCst) {
+            return Err("the disk is still full".into());
+        }
+        // Slow enough for two replays to overlap.
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        self.rec.handle(tx, e).await
+    }
+}
+
+async fn parked_alert(t: &TestDb) -> (String, String, i32, Option<String>) {
+    sqlx::query_as(
+        "SELECT state, details->>'consumer', fire_count, resolved_by FROM alerts
+          WHERE code = 'events.parked' AND dedup_key = 'events:parked:flaky' AND scope_kind = 'system'
+          ORDER BY fired_at DESC LIMIT 1",
+    )
+    .fetch_one(t.pool())
+    .await
+    .unwrap()
+}
+
+async fn park_one(t: &TestDb, c: &Arc<Flaky>) {
+    let (_, cancel, task) =
+        start(Dispatcher::new(t.replica(), vec![c.clone()]).with_options(fast()));
+    wait_rows(
+        t,
+        "SELECT count(*) FROM outbox_failures WHERE quarantined_at IS NOT NULL",
+        1,
+        Duration::from_secs(10),
+    )
+    .await;
+    cancel.cancel();
+    task.await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "needs DATABASE_URL"]
+async fn a_parked_event_raises_an_alert_stays_kept_and_replays_after_the_fix() {
+    let _one = one_at_a_time().await;
+    let t = TestDb::new().await;
+    t.seed(EFFECTS).await;
+    let agg = Uuid::now_v7();
+    t.write_events(&[event("job", agg, 1)]).await;
+    let c = Arc::new(Flaky {
+        broken: AtomicBool::new(true),
+        rec: Recorder::new("flaky"),
+    });
+    park_one(&t, &c).await;
+    let (state, consumer, fires, _) = parked_alert(&t).await;
+    assert_eq!(
+        (state.as_str(), consumer.as_str(), fires),
+        ("OPEN", "flaky", 1)
+    );
+
+    // Retention keeps a parked event, even a week later with the cursor past it.
+    t.seed("UPDATE outbox_events SET created_at = now() - interval '8 days'")
+        .await;
+    assert_eq!(sweep(t.db(), &["flaky"]).await.unwrap().outbox, 0);
+
+    // Replaying before the fix fails again; the alert stays live with the new error.
+    let d = Dispatcher::new(t.replica(), vec![c.clone()]);
+    let again = d.replay("flaky", Uuid::nil(), "usr_tester").await.unwrap();
+    assert_eq!((again.delivered, again.left), (0, 1));
+    assert!(again.error.unwrap().contains("still full"));
+    let (state, _, fires, _) = parked_alert(&t).await;
+    assert_eq!((state.as_str(), fires), ("OPEN", 2));
+
+    // After the fix the event is delivered once and the alert resolves.
+    c.broken.store(false, Ordering::SeqCst);
+    let done = d.replay("flaky", Uuid::nil(), "usr_tester").await.unwrap();
+    assert_eq!((done.delivered, done.left, done.error), (1, 0, None));
+    assert_eq!(effects(&t, "flaky").await, vec![(agg, 1)]);
+    let (state, _, _, by) = parked_alert(&t).await;
+    assert_eq!(
+        (state.as_str(), by.as_deref()),
+        ("RESOLVED", Some("usr_tester"))
+    );
+    assert_eq!(t.count("outbox_failures").await, 0);
+    assert_eq!(sweep(t.db(), &["flaky"]).await.unwrap().outbox, 1);
+
+    // A dismissed event is never delivered and retention may delete it.
+    c.broken.store(true, Ordering::SeqCst);
+    t.write_events(&[event("job", agg, 2)]).await;
+    park_one(&t, &c).await;
+    let (state, _, _, _) = parked_alert(&t).await;
+    assert_eq!(state, "OPEN", "a new alert after the old one resolved");
+    let mut tx = t.db().begin().await.unwrap();
+    assert_eq!(
+        dismiss_parked(&mut tx, "flaky", Uuid::nil()).await.unwrap(),
+        1
+    );
+    tx.commit().await.unwrap();
+    t.seed("UPDATE outbox_events SET created_at = now() - interval '8 days'")
+        .await;
+    assert_eq!(sweep(t.db(), &["flaky"]).await.unwrap().outbox, 1);
+    assert_eq!(effects(&t, "flaky").await.len(), 1);
+}
+
+#[tokio::test]
+#[ignore = "needs DATABASE_URL"]
+async fn overlapping_replays_deliver_once_and_a_dismiss_wins_over_a_running_replay() {
+    let _one = one_at_a_time().await;
+    let t = TestDb::new().await;
+    t.seed(EFFECTS).await;
+    let agg = Uuid::now_v7();
+    t.write_events(&[event("job", agg, 1)]).await;
+    let c = Arc::new(Flaky {
+        broken: AtomicBool::new(true),
+        rec: Recorder::new("flaky"),
+    });
+    park_one(&t, &c).await;
+    c.broken.store(false, Ordering::SeqCst);
+
+    // Two replays at once (two server replicas): the handler runs once.
+    let a = Dispatcher::new(t.replica(), vec![c.clone()]);
+    let b = Dispatcher::new(t.replica(), vec![c.clone()]);
+    let (ra, rb) = tokio::join!(
+        a.replay("flaky", Uuid::nil(), "usr_a"),
+        b.replay("flaky", Uuid::nil(), "usr_b")
+    );
+    let (ra, rb) = (ra.unwrap(), rb.unwrap());
+    assert_eq!(ra.delivered + rb.delivered, 1);
+    assert_eq!((ra.left, rb.left), (0, 0));
+    assert_eq!(c.rec.calls.load(Ordering::SeqCst), 1);
+    assert_eq!(effects(&t, "flaky").await, vec![(agg, 1)]);
+
+    // A dismiss that commits after a replay read its list: nothing is delivered.
+    c.broken.store(true, Ordering::SeqCst);
+    t.write_events(&[event("job", agg, 2)]).await;
+    park_one(&t, &c).await;
+    c.broken.store(false, Ordering::SeqCst);
+    let calls = c.rec.calls.load(Ordering::SeqCst);
+    let mut dismiss = t.db().begin().await.unwrap();
+    assert_eq!(
+        dismiss_parked(&mut dismiss, "flaky", Uuid::nil())
+            .await
+            .unwrap(),
+        1
+    );
+    let replay = tokio::spawn({
+        let d = Dispatcher::new(t.replica(), vec![c.clone()]);
+        async move { d.replay("flaky", Uuid::nil(), "usr_a").await.unwrap() }
+    });
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    dismiss.commit().await.unwrap();
+    let r = replay.await.unwrap();
+    assert_eq!((r.delivered, r.left), (0, 0));
+    assert_eq!(
+        c.rec.calls.load(Ordering::SeqCst),
+        calls,
+        "the handler never ran"
+    );
+    assert_eq!(effects(&t, "flaky").await.len(), 1);
 }

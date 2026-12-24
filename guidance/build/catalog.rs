@@ -3773,8 +3773,9 @@ pub static CATALOG: Value = Value::Map(&[
             ("why", Value::Str("A part of the server could not handle this event. The server kept going with the next events.")),
             ("what_to_do", Value::Map(&[
                 ("steps", Value::List(&[
-                    Value::Str("Check the server log for the event id and the last error."),
-                    Value::Str("Send them to support so they can fix the cause and replay the event."),
+                    Value::Str("Open the `events.parked` alert. It names the failing step, the event and the last error."),
+                    Value::Str("Fix the cause (often a machine, a disk or a setting), then replay the alert with `POST /api/v1/alerts/<id>:replay`."),
+                    Value::Str("If the events are no longer needed, resolve the alert instead. They are then not delivered again."),
                 ])),
             ])),
         ]),
@@ -5380,6 +5381,17 @@ pub static CATALOG: Value = Value::Map(&[
                 ("steps", Value::List(&[
                     Value::Str("Collect more answers or resolve the disputed items, then export again."),
                     Value::Str("A maintainer can export anyway with an override, which is recorded."),
+                ])),
+            ])),
+        ]),
+        Value::Map(&[
+            ("code", Value::Str("MRL-STATE-984")),
+            ("title", Value::Str("Only alerts about set-aside events can be replayed.")),
+            ("why", Value::Str("Replay delivers events that the server set aside after they failed many times. This alert is about something else.")),
+            ("what_to_do", Value::Map(&[
+                ("steps", Value::List(&[
+                    Value::Str("Use Acknowledge or Resolve for this alert."),
+                    Value::Str("To replay events, open an alert with the code `events.parked`."),
                 ])),
             ])),
         ]),
