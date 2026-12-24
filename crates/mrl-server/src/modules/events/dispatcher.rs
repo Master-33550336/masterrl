@@ -400,16 +400,31 @@ impl Dispatcher {
         .await?)
     }
 
-    /// One delivery: dedup row and handler in one transaction. A replay first drops the
-    /// dedup row the quarantine wrote and, once handled, the parked row.
+    /// One delivery: dedup row and handler in one transaction. Returns whether the handler
+    /// ran. A replay first claims the parked row (a concurrent replay, or a dismiss, leaves
+    /// nothing to claim, so the handler doesn't run), then drops the dedup row the quarantine
+    /// wrote. A failed replay rolls back, so the event stays parked.
     async fn deliver(
         &self,
         c: &dyn EventConsumer,
         e: &Event,
         replay: bool,
-    ) -> Result<(), ConsumerError> {
+    ) -> Result<bool, ConsumerError> {
         let mut tx = self.db.begin().await?;
         if replay {
+            let claimed = sqlx::query(
+                "DELETE FROM outbox_failures
+                  WHERE consumer = $1 AND event_id = $2 AND quarantined_at IS NOT NULL",
+            )
+            .bind(c.name())
+            .bind(e.event_id)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected()
+                == 1;
+            if !claimed {
+                return Ok(false);
+            }
             sqlx::query("DELETE FROM processed_events WHERE consumer = $1 AND event_id = $2")
                 .bind(c.name())
                 .bind(e.event_id)
@@ -427,23 +442,16 @@ impl Dispatcher {
         .rows_affected()
             == 1;
         if !fresh {
-            return Ok(());
+            return Ok(false);
         }
         // A panicking handler counts as a failure instead of stopping the dispatcher.
         match AssertUnwindSafe(c.handle(&mut tx, e)).catch_unwind().await {
             Ok(result) => result?,
             Err(_) => return Err("the handler panicked".into()),
         }
-        if replay {
-            sqlx::query("DELETE FROM outbox_failures WHERE consumer = $1 AND event_id = $2")
-                .bind(c.name())
-                .bind(e.event_id)
-                .execute(&mut *tx)
-                .await?;
-        }
         tx.commit().await?;
         self.metrics.delivered(c.name());
-        Ok(())
+        Ok(true)
     }
 
     /// Records a failure. `Some(delay)`: retry later. `None`: quarantined, go on.
@@ -532,7 +540,7 @@ impl Dispatcher {
         let mut last = None;
         for e in &parked {
             match self.deliver(c.as_ref(), e, true).await {
-                Ok(()) => out.delivered += 1,
+                Ok(ran) => out.delivered += u32::from(ran),
                 Err(err) => {
                     let text: String = err.to_string().chars().take(2000).collect();
                     let attempts: i32 = sqlx::query_scalar(

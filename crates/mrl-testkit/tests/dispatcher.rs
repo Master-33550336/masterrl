@@ -455,6 +455,8 @@ impl EventConsumer for Flaky {
         if self.broken.load(Ordering::SeqCst) {
             return Err("the disk is still full".into());
         }
+        // Slow enough for two replays to overlap.
+        tokio::time::sleep(Duration::from_millis(200)).await;
         self.rec.handle(tx, e).await
     }
 }
@@ -544,5 +546,62 @@ async fn a_parked_event_raises_an_alert_stays_kept_and_replays_after_the_fix() {
     t.seed("UPDATE outbox_events SET created_at = now() - interval '8 days'")
         .await;
     assert_eq!(sweep(t.db(), &["flaky"]).await.unwrap().outbox, 1);
+    assert_eq!(effects(&t, "flaky").await.len(), 1);
+}
+
+#[tokio::test]
+#[ignore = "needs DATABASE_URL"]
+async fn overlapping_replays_deliver_once_and_a_dismiss_wins_over_a_running_replay() {
+    let _one = one_at_a_time().await;
+    let t = TestDb::new().await;
+    t.seed(EFFECTS).await;
+    let agg = Uuid::now_v7();
+    t.write_events(&[event("job", agg, 1)]).await;
+    let c = Arc::new(Flaky {
+        broken: AtomicBool::new(true),
+        rec: Recorder::new("flaky"),
+    });
+    park_one(&t, &c).await;
+    c.broken.store(false, Ordering::SeqCst);
+
+    // Two replays at once (two server replicas): the handler runs once.
+    let a = Dispatcher::new(t.replica(), vec![c.clone()]);
+    let b = Dispatcher::new(t.replica(), vec![c.clone()]);
+    let (ra, rb) = tokio::join!(
+        a.replay("flaky", Uuid::nil(), "usr_a"),
+        b.replay("flaky", Uuid::nil(), "usr_b")
+    );
+    let (ra, rb) = (ra.unwrap(), rb.unwrap());
+    assert_eq!(ra.delivered + rb.delivered, 1);
+    assert_eq!((ra.left, rb.left), (0, 0));
+    assert_eq!(c.rec.calls.load(Ordering::SeqCst), 1);
+    assert_eq!(effects(&t, "flaky").await, vec![(agg, 1)]);
+
+    // A dismiss that commits after a replay read its list: nothing is delivered.
+    c.broken.store(true, Ordering::SeqCst);
+    t.write_events(&[event("job", agg, 2)]).await;
+    park_one(&t, &c).await;
+    c.broken.store(false, Ordering::SeqCst);
+    let calls = c.rec.calls.load(Ordering::SeqCst);
+    let mut dismiss = t.db().begin().await.unwrap();
+    assert_eq!(
+        dismiss_parked(&mut dismiss, "flaky", Uuid::nil())
+            .await
+            .unwrap(),
+        1
+    );
+    let replay = tokio::spawn({
+        let d = Dispatcher::new(t.replica(), vec![c.clone()]);
+        async move { d.replay("flaky", Uuid::nil(), "usr_a").await.unwrap() }
+    });
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    dismiss.commit().await.unwrap();
+    let r = replay.await.unwrap();
+    assert_eq!((r.delivered, r.left), (0, 0));
+    assert_eq!(
+        c.rec.calls.load(Ordering::SeqCst),
+        calls,
+        "the handler never ran"
+    );
     assert_eq!(effects(&t, "flaky").await.len(), 1);
 }
