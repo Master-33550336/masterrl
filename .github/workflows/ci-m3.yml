@@ -87,3 +87,9 @@ jobs:
           uv run --locked python tools/fixtures/make_fixtures.py
       - name: Feedback, DPO, reward model, GRPO and RLOO with it, evaluation, promotion, lineage
         run: uv run --no-project python tests/e2e/m3/stack_run.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: failure()
+        with:
+          name: m3-stack
+          path: target/m1/m3-*
+          retention-days: 7

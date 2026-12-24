@@ -436,13 +436,23 @@ async fn managed_start(
         exec.work_dir = bundle.clone();
         exec.staging_dir = dir.clone();
         let exec = scorer_spec(backend.as_ref(), !provider.is_null(), exec, &paths)?;
+        // The scorer's errors land beside the worker logs; it is our own code, not the user's.
+        let logs = runner.job_dir.join("logs");
+        let log = std::fs::create_dir_all(&logs)
+            .and_then(|()| {
+                std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(logs.join(format!("managed-{slot}.log")))
+            })
+            .map_err(|e| crate::AgentError::state(&logs, e))?;
         let mut command = tokio::process::Command::new(&exec.program);
         command
             .env_clear()
             .kill_on_drop(true)
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stderr(log)
             .env("CUDA_VISIBLE_DEVICES", "")
             .env("OMP_NUM_THREADS", "1")
             .env("HF_HUB_OFFLINE", "1")
