@@ -30,6 +30,9 @@ pub(super) struct TeamInstall {
     name: String,
     address: String,
     transport: String,
+    /// The owner confirmed this address in the app.
+    #[serde(default)]
+    trust: bool,
 }
 fn failed() -> JobsError {
     JobsError::domain(codes::COMMAND_FAILED,StatusCode::SERVICE_UNAVAILABLE,"The team service could not start. Check the machine’s SSH connection, user service, certificate and installation package.")
@@ -81,13 +84,9 @@ pub(super) async fn install(
     Caller(ctx): Caller,
     Json(b): Json<TeamInstall>,
 ) -> Result<Json<TeamReply>, JobsError> {
-    let (_, account) = desktop::access(&db, &state, &ctx).await?;
+    let (owner, account) = desktop::access(&db, &state, &ctx).await?;
     let node = scope::parse_id::<NodeId>(&b.node, "machine")?;
-    if !state.config.team.trusted_cores.contains(&b.address) {
-        return Err(bad(
-            "Add this address to team.trusted_cores before installing the team server.",
-        ));
-    }
+    desktop::trust(&db, &state, &ctx, owner, &b.address, b.trust).await?;
     if !super::valid_name(&b.name) || !super::origin(&b.address) || !super::transport(&b.transport)
     {
         return Err(bad("Check the team name, transport and server address."));

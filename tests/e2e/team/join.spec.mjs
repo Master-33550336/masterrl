@@ -66,10 +66,13 @@ test('an owner creates a team and invites a second desktop to the shared queue a
   await page.getByLabel('Team name').fill('Lab');
   await page.getByRole('combobox', { name: /Connection/ }).selectOption('ssh');
   await page.getByLabel('Team server address').fill(address);
+  await page.getByLabel(/Trust it on this computer/).check();
   await accessible(page);
   await page.getByRole('button', { name: 'Install team server' }).click();
   await expect(page.getByText('Your role is owner.')).toBeVisible();
-  expect(calls).toEqual([{ name: 'Lab', address, transport: 'ssh', node: 'node_lab' }]);
+  expect(calls).toEqual([
+    { name: 'Lab', address, transport: 'ssh', node: 'node_lab', trust: true },
+  ]);
   await page.getByRole('button', { name: 'Create invite' }).click();
   const invite = await page.getByLabel('Single-use invite link').inputValue();
   expect(invite.startsWith('masterrl://team/join?invite=')).toBeTruthy();

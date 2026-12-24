@@ -89,6 +89,13 @@ export const stateMachines = {
     RELEASED: ['Released', 'stopped'],
     QUARANTINED: ['Quarantined', 'bad'],
   },
+  experimentStep: {
+    pending: ['Waiting for review', 'wait'],
+    reserved: ['Running', 'progress'],
+    done: ['Done', 'ok'],
+    declined: ['Declined', 'stopped'],
+    failed: ['Failed', 'bad'],
+  },
   modelVersionStage: {
     EXPERIMENTAL: ['Experimental', 'new'],
     CANDIDATE: ['Candidate', 'wait'],

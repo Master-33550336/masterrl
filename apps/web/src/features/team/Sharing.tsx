@@ -12,7 +12,13 @@ export const box = 'grid gap-3 rounded-lg border border-border p-4';
 type Overview = Schemas['TeamOverview'];
 type Change = Schemas['TeamChange'];
 
-export function Transport({ initial = 'tailscale' }: { initial?: string }) {
+export function Transport({
+  initial = 'tailscale',
+  onChange,
+}: {
+  initial?: string;
+  onChange?: (value: string) => void;
+}) {
   const [value, setValue] = useState(initial);
   const advice: Record<string, string> = {
     lan: 'On the same network, use the machine’s HTTPS address.',
@@ -30,6 +36,7 @@ export function Transport({ initial = 'tailscale' }: { initial?: string }) {
         value={value}
         onChange={(e) => {
           setValue(e.target.value);
+          onChange?.(e.target.value);
         }}
       >
         <option value="lan">Same network (LAN)</option>
@@ -249,6 +256,7 @@ export function Sharing({
     queryFn: () => soloClient().GET('/api/v1/me/scopes'),
   });
   const [chosen, choose] = useState('');
+  const [bound, setBound] = useState('');
   const projects = local.data?.orgs.flatMap((o) => o.workspaces.flatMap((w) => w.projects)) ?? [];
   const project =
     projects.find((p) => p.id === chosen) ?? resolveScope(local.data, scope).project ?? projects[0];
@@ -264,15 +272,22 @@ export function Sharing({
             onSubmit={(e) => {
               e.preventDefault();
               const f = new FormData(e.currentTarget);
+              const email = formValue(f, 'email').trim();
+              setBound(email);
               change({
                 action: 'invite',
                 role: formValue(f, 'role'),
                 hours: Number(f.get('hours')),
+                email: email || null,
               });
             }}
           >
-            <div className="grid items-end gap-2 sm:grid-cols-3">
+            <div className="grid items-end gap-2 sm:grid-cols-4">
               <Role />
+              <label>
+                For email (optional)
+                <input className={control} type="email" name="email" maxLength={320} />
+              </label>
               <label>
                 Valid for (hours)
                 <input
@@ -299,11 +314,39 @@ export function Sharing({
                   }}
                 />
                 <span className="text-sm text-fg-muted">
-                  Share privately. Anyone with this link can join once.
+                  {bound
+                    ? 'Share privately. Only ' + bound + ' can join with this link, once.'
+                    : 'Share privately. Anyone with this link can join once.'}
                 </span>
               </label>
             )}
           </form>
+        )}
+        {owner && (data.invites ?? []).length > 0 && (
+          <div>
+            <h3 className="font-medium">Open invites</h3>
+            <ul>
+              {(data.invites ?? []).map((i) => (
+                <li
+                  className="flex flex-wrap items-center justify-between gap-2 border-t border-border py-2"
+                  key={i.id}
+                >
+                  <span>
+                    {i.role ?? 'researcher'} · {i.email ?? 'anyone with the link'} · until{' '}
+                    {new Date(i.expires * 1000).toLocaleString()}
+                  </span>
+                  <Button
+                    type="button"
+                    onClick={() => {
+                      change({ action: 'withdraw', invite: i.id });
+                    }}
+                  >
+                    Withdraw invite
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          </div>
         )}
         <ul>
           {data.members.map((m) => (

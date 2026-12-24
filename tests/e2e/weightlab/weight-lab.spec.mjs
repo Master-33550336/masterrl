@@ -193,7 +193,7 @@ test('inspect, compare the new version in Playground and approve a trial', async
   expect(new Set(attempts).size).toBe(2);
   await accessible(page);
   await button('Approve').click();
-  await expect(page.getByText('apply weight control · done')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'apply weight control Done' })).toBeVisible();
   for (const [action, start, fresh] of [
     ['advance', 'Run best trial at full size', 'Start a fresh full-size run'],
     ['start_eval', 'Start evaluation', 'Start a fresh evaluation'],

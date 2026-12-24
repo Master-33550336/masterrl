@@ -2,7 +2,9 @@
 //! newest `keep` kept, restorable in one step.
 
 use super::cluster::{run, Target};
-use super::{BundleError, PgBinaries, DATABASE};
+use super::{BundleError, PgBinaries};
+use crate::seams::Secret;
+use sqlx::postgres::PgConnectOptions;
 use sqlx::{Connection, PgConnection};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -29,6 +31,67 @@ impl Backups {
         }
     }
 
+    /// Backups of the PostgreSQL a team core runs itself (Doc 23 §6), at `url`: the
+    /// password-less local socket address the team service passes.
+    pub fn for_url(
+        bins: PgBinaries,
+        url: &str,
+        dir: PathBuf,
+        keep: usize,
+    ) -> Result<Self, BundleError> {
+        let bad = |why: &str| BundleError::Backup(format!("database.url: {why}"));
+        // Never echo the value: it may hold a password.
+        let o: PgConnectOptions = url.parse().map_err(|_| bad("not a PostgreSQL address"))?;
+        if url::Url::parse(url).is_ok_and(|u| u.password().is_some()) {
+            return Err(bad(
+                "backups need the team service's local address without a password",
+            ));
+        }
+        let database = o.get_database().unwrap_or(o.get_username()).to_owned();
+        if database.is_empty()
+            || !database
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+        {
+            return Err(bad(
+                "use a database name of lowercase letters, digits and _",
+            ));
+        }
+        let target = Target {
+            host: o.get_socket().map_or_else(
+                || o.get_host().to_owned(),
+                |s| s.to_string_lossy().into_owned(),
+            ),
+            port: o.get_port(),
+            password: Secret::new(""),
+            user: o.get_username().to_owned(),
+            database,
+        };
+        Ok(Self::new(bins, target, dir, keep))
+    }
+
+    /// The team core's backups (Doc 22 §10, Doc 23 §6): the team package's PostgreSQL
+    /// programs, `<pgbundle data folder>/backups`, and any interrupted restore finished.
+    pub async fn for_team(
+        config: &crate::config::PgBundleConfig,
+        url: &str,
+    ) -> Result<Self, BundleError> {
+        let bins = PgBinaries::locate(config.bin_dir.as_deref()).await?;
+        let dir = super::data_dir(config)?.join("backups");
+        let keep = usize::try_from(config.backups_keep).unwrap_or(7);
+        let backups = Self::for_url(bins, url, dir, keep)?;
+        backups.recover_interrupted().await?;
+        Ok(backups)
+    }
+
+    /// Finishes or undoes a restore a crash interrupted. Call before opening the database.
+    pub async fn recover_interrupted(&self) -> Result<(), BundleError> {
+        let mut conn = admin(&self.target).await?;
+        recover(&mut conn, &self.target.database).await?;
+        let _ = conn.close().await;
+        Ok(())
+    }
+
     /// The folder backups go to.
     pub fn dir(&self) -> &Path {
         &self.dir
@@ -52,8 +115,9 @@ impl Backups {
         let partial = path.with_extension("partial");
         let mut cmd = self.target.client(self.bins.tool("pg_dump"));
         cmd.arg("-d")
-            .arg(DATABASE)
-            .args(["-Fc", "-f"])
+            .arg(&self.target.database)
+            // A lock held by a stuck session must fail the backup, not hang it.
+            .args(["-Fc", "--lock-wait-timeout=60s", "-f"])
             .arg(&partial);
         if let Err(e) = run(cmd, "pg_dump").await {
             let _ = std::fs::remove_file(&partial);
@@ -76,13 +140,18 @@ impl Backups {
     /// which [`recover`] puts back under the app name when the server next starts.
     pub async fn restore(&self, file: &Path) -> Result<(), BundleError> {
         let _one_at_a_time = self.busy.lock().await;
+        let db = self.target.database.as_str();
         let mut conn = admin(&self.target).await?;
         exec(
             &mut conn,
             &format!("DROP DATABASE IF EXISTS {RESTORING} WITH (FORCE)"),
         )
         .await?;
-        exec(&mut conn, &format!("CREATE DATABASE {RESTORING}")).await?;
+        exec(
+            &mut conn,
+            &format!("CREATE DATABASE {RESTORING} TEMPLATE template0"),
+        )
+        .await?;
         let mut cmd = self.target.client(self.bins.tool("pg_restore"));
         cmd.arg("-d")
             .arg(RESTORING)
@@ -100,21 +169,21 @@ impl Backups {
         // No new sessions, then end the open ones, so the rename can run.
         exec(
             &mut conn,
-            &format!("ALTER DATABASE {DATABASE} WITH ALLOW_CONNECTIONS false"),
+            &format!("ALTER DATABASE {db} WITH ALLOW_CONNECTIONS false"),
         )
         .await?;
-        let renamed = rename_when_idle(&mut conn, DATABASE, REPLACED).await;
+        let renamed = rename_when_idle(&mut conn, db, REPLACED).await;
         if let Err(e) = renamed {
             let _ = exec(
                 &mut conn,
-                &format!("ALTER DATABASE {DATABASE} WITH ALLOW_CONNECTIONS true"),
+                &format!("ALTER DATABASE {db} WITH ALLOW_CONNECTIONS true"),
             )
             .await;
             return Err(e);
         }
         exec(
             &mut conn,
-            &format!("ALTER DATABASE {RESTORING} RENAME TO {DATABASE}"),
+            &format!("ALTER DATABASE {RESTORING} RENAME TO {db}"),
         )
         .await?;
         exec(&mut conn, &format!("DROP DATABASE {REPLACED} WITH (FORCE)")).await?;
@@ -164,21 +233,21 @@ const RESTORING: &str = "masterrl_restoring";
 const REPLACED: &str = "masterrl_replaced";
 
 /// Finishes or undoes a restore that a crash stopped (see [`Backups::restore`]); `conn` is to
-/// the `postgres` database. Runs before the app database is opened.
-pub(super) async fn recover(conn: &mut PgConnection) -> Result<(), BundleError> {
+/// the admin database. Runs before the app database `db` is opened.
+pub(super) async fn recover(conn: &mut PgConnection, db: &str) -> Result<(), BundleError> {
     let names: Vec<String> =
         sqlx::query_scalar("SELECT datname::text FROM pg_database WHERE datname = ANY($1)")
-            .bind([DATABASE, RESTORING, REPLACED])
+            .bind([db, RESTORING, REPLACED])
             .fetch_all(&mut *conn)
             .await
             .map_err(reset_failed)?;
     let has = |n: &str| names.iter().any(|x| x == n);
-    if !has(DATABASE) {
+    if !has(db) {
         // Only between a restore's two renames, when the restored data is complete.
         let back = if has(RESTORING) { RESTORING } else { REPLACED };
         if has(back) {
             tracing::warn!(from = back, "finishing a restore that was interrupted");
-            exec(conn, &format!("ALTER DATABASE {back} RENAME TO {DATABASE}")).await?;
+            exec(conn, &format!("ALTER DATABASE {back} RENAME TO {db}")).await?;
         }
     } else if has(RESTORING) {
         tracing::warn!("dropping a restore that was interrupted before it was complete");
@@ -193,10 +262,10 @@ pub(super) async fn recover(conn: &mut PgConnection) -> Result<(), BundleError> 
         &format!("DROP DATABASE IF EXISTS {REPLACED} WITH (FORCE)"),
     )
     .await?;
-    if has(DATABASE) || has(RESTORING) || has(REPLACED) {
+    if has(db) || has(RESTORING) || has(REPLACED) {
         exec(
             conn,
-            &format!("ALTER DATABASE {DATABASE} WITH ALLOW_CONNECTIONS true"),
+            &format!("ALTER DATABASE {db} WITH ALLOW_CONNECTIONS true"),
         )
         .await?;
     }
@@ -204,7 +273,7 @@ pub(super) async fn recover(conn: &mut PgConnection) -> Result<(), BundleError> 
 }
 
 async fn admin(target: &Target) -> Result<PgConnection, BundleError> {
-    PgConnection::connect_with(&target.options("postgres"))
+    PgConnection::connect_with(&target.options(target.admin_database()))
         .await
         .map_err(reset_failed)
 }

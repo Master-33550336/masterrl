@@ -446,6 +446,13 @@ impl Config {
                     "server.listeners: api, grpc and internal need different addresses".to_owned(),
                 );
             }
+            // Doc 11 §8: TLS is required off loopback (tunnelled team cores bind 127.0.0.1).
+            if self.has_role(Role::Api) && !l.api.ip().is_loopback() && s.tls.is_none() {
+                problems.push(
+                    "server.listeners.api: team mode on a non-loopback address needs server.tls"
+                        .to_owned(),
+                );
+            }
         }
         if let Some(transfer) = &s.solo_transfer {
             if s.mode != Mode::Solo || s.tls.is_none() || !self.has_role(Role::Api) {
@@ -784,7 +791,10 @@ mod tests {
     #[test]
     fn mode_values() {
         assert_eq!(
-            parse("[server]\nmode = \"team\"").unwrap().server.mode,
+            parse("[server]\nmode = \"team\"\n[server.listeners]\napi = \"127.0.0.1:8443\"")
+                .unwrap()
+                .server
+                .mode,
             Mode::Team
         );
         assert_eq!(
@@ -813,10 +823,22 @@ mod tests {
 
     #[test]
     fn listeners_values() {
-        let ok = "[server]\nmode = \"team\"\n[server.listeners]\napi = \"10.0.0.1:8443\"";
+        let ok = "[server]\nmode = \"team\"\n[server.listeners]\napi = \"127.0.0.1:8443\"";
         assert_eq!(
             parse(ok).unwrap().server.listeners.api.to_string(),
-            "10.0.0.1:8443"
+            "127.0.0.1:8443"
+        );
+        // Doc 11 §8: plain HTTP off loopback is refused in team mode.
+        let plain = "[server]\nmode = \"team\"\n[server.listeners]\napi = \"10.0.0.1:8443\"";
+        let err = parse(plain).unwrap_err();
+        assert_eq!(err.code, ErrorCode::ConfigValue);
+        assert!(err.detail.contains("server.tls"), "{}", err.detail);
+        let file = std::env::temp_dir().join(format!("mrl-team-tls-{}.pem", std::process::id()));
+        std::fs::write(&file, "x").unwrap();
+        let tls = format!("{plain}\n[server.tls]\ncert_path = {file:?}\nkey_path = {file:?}");
+        assert!(parse(&tls).is_ok());
+        assert!(
+            parse("[server]\nmode = \"solo\"\n[server.listeners]\napi = \"10.0.0.1:8443\"").is_ok()
         );
         assert_eq!(
             code(parse("[server.listeners]\napi = \"nope\"")),

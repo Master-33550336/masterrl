@@ -1013,6 +1013,13 @@ CATALOG: dict[str, Any] = {'schema_version': 1,
              'why': 'The link has changed, expired, been used or been withdrawn.',
              'what_to_do': {'steps': ['Ask a team owner for a new invite and check the server '
                                       'address with them.']}},
+            {'code': 'MRL-AUTH-950',
+             'title': 'This team invite is for a different email.',
+             'why': 'The owner made this invite for one email address, and you are signed in with '
+                    'another.',
+             'what_to_do': {'steps': ['Sign in with the account the owner invited, then open the '
+                                      'link again.',
+                                      'Or ask the owner for a new invite for the email you use.']}},
             {'code': 'MRL-CAP-001',
              'title': 'No engine here supports this method.',
              'why': "The training engines on this machine can't run the method you picked.",
@@ -2078,6 +2085,12 @@ CATALOG: dict[str, Any] = {'schema_version': 1,
              'what_to_do': {'steps': ['Your running jobs are safe. Check the server address and '
                                       'your network, then try again.',
                                       'For SSH or Cloudflare, make sure your tunnel is running.']}},
+            {'code': 'MRL-LINK-951',
+             'title': 'Confirm you trust this team server.',
+             'why': 'The app sends your sign-in to a team server only after you confirm its '
+                    'address.',
+             'what_to_do': {'steps': ['Check the address with the team owner. If it matches, '
+                                      'choose Trust this server.']}},
             {'code': 'MRL-MODEL-001',
              'title': "The app did not load this model's files, to keep your computer safe.",
              'why': 'The weights use the pickle format, which can run hidden code. The app allows '

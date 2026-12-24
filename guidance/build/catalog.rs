@@ -2076,6 +2076,17 @@ pub static CATALOG: Value = Value::Map(&[
             ])),
         ]),
         Value::Map(&[
+            ("code", Value::Str("MRL-AUTH-950")),
+            ("title", Value::Str("This team invite is for a different email.")),
+            ("why", Value::Str("The owner made this invite for one email address, and you are signed in with another.")),
+            ("what_to_do", Value::Map(&[
+                ("steps", Value::List(&[
+                    Value::Str("Sign in with the account the owner invited, then open the link again."),
+                    Value::Str("Or ask the owner for a new invite for the email you use."),
+                ])),
+            ])),
+        ]),
+        Value::Map(&[
             ("code", Value::Str("MRL-CAP-001")),
             ("title", Value::Str("No engine here supports this method.")),
             ("why", Value::Str("The training engines on this machine can't run the method you picked.")),
@@ -3880,6 +3891,16 @@ pub static CATALOG: Value = Value::Map(&[
                 ("steps", Value::List(&[
                     Value::Str("Your running jobs are safe. Check the server address and your network, then try again."),
                     Value::Str("For SSH or Cloudflare, make sure your tunnel is running."),
+                ])),
+            ])),
+        ]),
+        Value::Map(&[
+            ("code", Value::Str("MRL-LINK-951")),
+            ("title", Value::Str("Confirm you trust this team server.")),
+            ("why", Value::Str("The app sends your sign-in to a team server only after you confirm its address.")),
+            ("what_to_do", Value::Map(&[
+                ("steps", Value::List(&[
+                    Value::Str("Check the address with the team owner. If it matches, choose Trust this server."),
                 ])),
             ])),
         ]),

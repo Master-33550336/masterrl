@@ -284,7 +284,19 @@ async fn open_database(
         Ok(Db::connect_lazy(&config.database, options))
     };
     if let Some(url) = &config.database.url {
-        return Ok((lazy(url)?, None));
+        let mut db = lazy(url)?;
+        if config.server.mode == Mode::Team {
+            // Doc 22 §10, Doc 23 §6: the team core backs up before migrations and daily.
+            match pgbundle::Backups::for_team(&config.pgbundle, url).await {
+                Ok(b) => db = db.with_backups(Arc::new(b)),
+                Err(e) => tracing::error!(
+                    code = e.code(),
+                    error = %e,
+                    "team database backups are off"
+                ),
+            }
+        }
+        return Ok((db, None));
     }
     if config.server.mode == Mode::Team {
         return Err(ServerError::new(

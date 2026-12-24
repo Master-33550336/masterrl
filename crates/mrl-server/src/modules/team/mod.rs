@@ -62,6 +62,19 @@ fn origin(v: &str) -> bool {
         && u.origin().ascii_serialization() == v
         && u.host().is_some()
 }
+/// Whether this desktop may send its sign-in to `address`: listed in `team.trusted_cores`,
+/// or confirmed by this computer's owner in the app.
+async fn trusted(db: &Db, config: &TeamConfig, address: &str) -> Result<bool, crate::db::DbError> {
+    if config.trusted_cores.iter().any(|a| a == address) {
+        return Ok(true);
+    }
+    Ok(
+        sqlx::query_scalar("SELECT EXISTS(SELECT FROM team_trusted_cores WHERE address=$1)")
+            .bind(address)
+            .fetch_one(db.pool())
+            .await?,
+    )
+}
 fn valid_name(v: &str) -> bool {
     !v.trim().is_empty()
         && v.chars().count() <= 100
@@ -244,10 +257,10 @@ impl StartupStep for FirstBoot {
 }
 
 #[derive(OpenApi)]
-#[openapi(paths(api::join,api::manage,api::overview,api::history,desktop::connect,desktop::workspace,desktop::upload_part,install::install,projects::import),
+#[openapi(paths(api::join,api::manage,api::overview,api::history,desktop::connect,desktop::check,desktop::workspace,desktop::upload_part,install::install,projects::import),
 components(schemas(api::TeamJoin,api::TeamChange,api::TeamReply,api::TeamMember,api::TeamMachine,
 api::TeamOverview,api::TeamHistory,api::TeamIdentity,crate::modules::usage::TeamUsage,crate::modules::usage::TeamWaiting,
-crate::modules::quotas::TeamLimits,desktop::TeamConnect,desktop::TeamRequest,install::TeamInstall,projects::TeamProject,projects::TeamExperiment,projects::TeamRun)),
+crate::modules::quotas::TeamLimits,desktop::TeamConnect,desktop::TeamCheckRequest,desktop::TeamCheck,api::TeamInvite,desktop::TeamRequest,install::TeamInstall,projects::TeamProject,projects::TeamExperiment,projects::TeamRun)),
 tags((name="team",description="Team access, machines and GPU sharing.")))]
 struct Doc;
 impl ServerModule for TeamModule {
@@ -270,6 +283,7 @@ impl ServerModule for TeamModule {
                 axum::routing::put(desktop::upload_part),
             )
             .route("/team/desktop", post(desktop::connect))
+            .route("/team/check", post(desktop::check))
             .route(
                 "/team/workspace",
                 post(desktop::workspace).layer(axum::extract::DefaultBodyLimit::max(32 << 20)),
@@ -291,13 +305,34 @@ impl ServerModule for TeamModule {
         steps
     }
     fn background_tasks(&self) -> Vec<crate::app::Task> {
-        if self.config.server.mode == Mode::Team {
-            vec![crate::modules::policy::maintenance(
-                self.db.clone(),
-                &self.config,
-            )]
-        } else {
-            vec![]
+        if self.config.server.mode != Mode::Team {
+            return vec![];
         }
+        let mut tasks = vec![crate::modules::policy::maintenance(
+            self.db.clone(),
+            &self.config,
+        )];
+        // Doc 23 §6: the team core database is backed up daily on its machine.
+        if let Some(backups) = self.db.backups().cloned() {
+            tasks.push(crate::app::Task::new(
+                "team.backups",
+                crate::config::Role::Background,
+                move |cancel| async move {
+                    let mut tick = tokio::time::interval(std::time::Duration::from_secs(3600));
+                    loop {
+                        tokio::select! {
+                            () = cancel.cancelled() => return Ok(()),
+                            _ = tick.tick() => {}
+                        }
+                        if backups.due(crate::pgbundle::DAILY) {
+                            if let Err(e) = backups.create("daily").await {
+                                tracing::error!(code = e.code(), error = %e, "daily team database backup failed");
+                            }
+                        }
+                    }
+                },
+            ));
+        }
+        tasks
     }
 }

@@ -2088,6 +2088,14 @@ OPERATIONS: dict[str, Operation] = {
         ("Idempotency-Key",),
         True,
     ),
+    "team_check": Operation(
+        "POST",
+        "/api/v1/team/check",
+        (),
+        (),
+        (),
+        True,
+    ),
     "team_desktop": Operation(
         "POST",
         "/api/v1/team/desktop",
