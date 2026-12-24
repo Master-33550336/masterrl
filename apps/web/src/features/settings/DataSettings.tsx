@@ -10,7 +10,13 @@ import {
   KeyValueList,
   PlainError,
 } from '@mrl/ui';
-import { getSession, mrl, useDesktopState, type Schemas } from '../../app/session';
+import {
+  DESKTOP_STATE_KEY,
+  getSession,
+  mrl,
+  useDesktopState,
+  type Schemas,
+} from '../../app/session';
 import { DesktopOnly } from './DesktopOnly';
 import { pendingOperation } from './pending-operation';
 
@@ -161,6 +167,240 @@ function Backups() {
   );
 }
 
+/**
+ * "Move data folder": the person picks a folder (a bigger drive), the app copies its data
+ * there and starts again on the copy. Also offered at first run (onboarding Welcome).
+ */
+export function MoveDataFolder({ label = 'Move data folder' }: { label?: string }) {
+  const bridge = getSession().desktop;
+  const queryClient = useQueryClient();
+  const [asking, setAsking] = useState(false);
+  const move = useMutation({
+    mutationFn: async () => {
+      if (!bridge) throw new Error('Moving the data folder needs the desktop app.');
+      return bridge.data.move();
+    },
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: DESKTOP_STATE_KEY });
+      await queryClient.invalidateQueries({ queryKey: DATA_FOLDER_KEY });
+    },
+  });
+  const done = move.data;
+  return (
+    <div className="flex flex-col gap-2">
+      <div>
+        <Button
+          size="sm"
+          disabled={move.isPending}
+          onClick={() => {
+            setAsking(true);
+          }}
+        >
+          {move.isPending ? 'Moving the data…' : label}
+        </Button>
+      </div>
+      <p role="status" className="text-sm">
+        {move.isPending
+          ? 'Copying the data. The app is paused until the copy is checked; this can take a while.'
+          : done?.status === 'moved'
+            ? `Moved. The app now keeps its data in ${done.folder}.`
+            : ''}
+      </p>
+      {done?.status === 'failed' && (
+        <PlainError headingLevel={3} code={done.code} detail={done.detail} />
+      )}
+      {move.error && <PlainError headingLevel={3} detail={move.error.message} />}
+      <ConfirmDialog
+        open={asking}
+        title="Move the data folder?"
+        description={
+          <>
+            Choose a folder, for example on a bigger drive. The app stops its core, copies
+            everything it keeps (database, models, checkpoints, backups) into a MasterRL folder
+            there, checks the copy and starts again from it. The old folder is kept until you remove
+            it here. If anything fails, the app keeps using the old folder. Training on your
+            machines keeps running.
+          </>
+        }
+        actionLabel="Choose a folder"
+        onCancel={() => {
+          setAsking(false);
+        }}
+        onConfirm={() => {
+          setAsking(false);
+          move.mutate();
+        }}
+      />
+    </div>
+  );
+}
+
+/** Query key of the desktop app's data-folder status (`window.mrl.data.status`). */
+const DATA_FOLDER_KEY = ['desktop', 'data-folder'] as const;
+
+/**
+ * A chosen data folder that went missing (its drive is disconnected): locate it, or go back
+ * to the default folder. And the copy a move left behind, removed only when asked.
+ */
+function DataFolderActions() {
+  const bridge = getSession().desktop;
+  const queryClient = useQueryClient();
+  const [asking, setAsking] = useState<'default' | 'remove' | null>(null);
+  const status = useQuery({
+    queryKey: DATA_FOLDER_KEY,
+    queryFn: () => bridge?.data.status() ?? null,
+    enabled: bridge !== null,
+  });
+  const refresh = async () => {
+    await queryClient.invalidateQueries({ queryKey: DATA_FOLDER_KEY });
+    await queryClient.invalidateQueries({ queryKey: DESKTOP_STATE_KEY });
+  };
+  const change = useMutation({
+    mutationFn: async (how: 'locate' | 'default') => {
+      if (!bridge) throw new Error('This needs the desktop app.');
+      return how === 'locate' ? bridge.data.locate() : bridge.data.useDefault();
+    },
+    onSuccess: refresh,
+  });
+  const remove = useMutation({
+    mutationFn: async () => {
+      if (!bridge) throw new Error('This needs the desktop app.');
+      return bridge.data.removeOldCopy();
+    },
+    onSuccess: refresh,
+  });
+  const keep = useMutation({
+    mutationFn: async () => {
+      if (!bridge) throw new Error('This needs the desktop app.');
+      return bridge.data.keepOldCopy();
+    },
+    onSuccess: refresh,
+  });
+  const data = status.data;
+  if (!data) return null;
+  const changed = change.data;
+  const removed = remove.data;
+  return (
+    <div className="flex flex-col gap-2">
+      {data.missing && (
+        <PlainError
+          headingLevel={3}
+          code="MRL-ENV-996"
+          detail={`The data folder ${data.folder ?? ''} can't be found.`}
+        />
+      )}
+      <div className="flex flex-wrap gap-2">
+        <Button
+          size="sm"
+          disabled={change.isPending}
+          onClick={() => {
+            change.mutate('locate');
+          }}
+        >
+          {data.missing ? 'Locate the folder' : 'Use another data folder'}
+        </Button>
+        {data.missing && (
+          <Button
+            size="sm"
+            disabled={change.isPending}
+            onClick={() => {
+              setAsking('default');
+            }}
+          >
+            Use the default folder
+          </Button>
+        )}
+      </div>
+      <p role="status" className="text-sm">
+        {change.isPending
+          ? 'Starting the app on that folder…'
+          : changed?.status === 'moved'
+            ? `The app now keeps its data in ${changed.folder}.`
+            : removed?.status === 'removed'
+              ? 'The old copy was removed.'
+              : ''}
+      </p>
+      {changed?.status === 'failed' && (
+        <PlainError headingLevel={3} code={changed.code} detail={changed.detail} />
+      )}
+      {data.oldCopy && (
+        <div className="flex flex-col gap-2">
+          <p className="max-w-prose text-sm">
+            The data from before the move is still in {data.oldCopy.folder} (
+            {formatBytes(data.oldCopy.bytes)}). The app no longer uses it.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              size="sm"
+              disabled={remove.isPending || keep.isPending}
+              onClick={() => {
+                setAsking('remove');
+              }}
+            >
+              {remove.isPending ? 'Removing…' : 'Remove the old copy'}
+            </Button>
+            <Button
+              size="sm"
+              disabled={remove.isPending || keep.isPending}
+              onClick={() => {
+                keep.mutate();
+              }}
+            >
+              Keep it
+            </Button>
+          </div>
+        </div>
+      )}
+      {removed?.status === 'failed' && <PlainError headingLevel={3} detail={removed.detail} />}
+      {(change.error ?? remove.error ?? keep.error) && (
+        <PlainError
+          headingLevel={3}
+          detail={(change.error ?? remove.error ?? keep.error)?.message}
+        />
+      )}
+      <ConfirmDialog
+        open={asking === 'default'}
+        title="Use the default folder?"
+        description={
+          <>
+            {data.defaultIsOldCopy
+              ? 'The default folder holds the copy from before the move. Anything done since the move (runs, models, settings) is only in the missing folder and is not shown until you locate it again.'
+              : 'The app starts on its default data folder. If nothing is kept there, it starts with no projects, runs or models.'}{' '}
+            The data in the missing folder is not changed; you can locate it later with Use another
+            data folder.
+          </>
+        }
+        actionLabel="Use the default folder"
+        onCancel={() => {
+          setAsking(null);
+        }}
+        onConfirm={() => {
+          setAsking(null);
+          change.mutate('default');
+        }}
+      />
+      <ConfirmDialog
+        open={asking === 'remove'}
+        title="Remove the old copy?"
+        description={
+          <>
+            This permanently deletes {data.oldCopy?.folder} ({formatBytes(data.oldCopy?.bytes ?? 0)}
+            ). It can't be undone. The data the app uses now is not touched.
+          </>
+        }
+        actionLabel="Remove the old copy"
+        onCancel={() => {
+          setAsking(null);
+        }}
+        onConfirm={() => {
+          setAsking(null);
+          remove.mutate();
+        }}
+      />
+    </div>
+  );
+}
+
 /** Where the app keeps its data, and its database backups. */
 export default function DataSettings() {
   const bridge = getSession().desktop;
@@ -184,9 +424,6 @@ export default function DataSettings() {
                 { key: 'Core version', value: data.version },
               ]}
             />
-            <p className="max-w-prose text-sm text-fg-muted">
-              The folder is fixed for this install, because its database password is tied to it.
-            </p>
             <div>
               <Button size="sm" onClick={() => void bridge.app.showFolder('data')}>
                 Show the data folder
@@ -195,6 +432,9 @@ export default function DataSettings() {
           </div>
         )}
       </AsyncView>
+      {/* Outside the state view: the core is stopped (or can't start) during these. */}
+      <DataFolderActions />
+      <MoveDataFolder />
       <section aria-labelledby="backups-title">
         <h3 id="backups-title" className="mb-2 font-semibold">
           Backups

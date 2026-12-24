@@ -10,6 +10,7 @@ import {
   useDesktopState,
   type Schemas,
 } from '../../app/session';
+import { MoveDataFolder } from '../settings/DataSettings';
 import { CheckStep } from './CheckStep';
 import { RestoreStep } from './RestoreStep';
 import { SignInStep } from './SignInStep';
@@ -30,6 +31,21 @@ function stepFrom(saved: string): StepId {
   return STEPS.find((s) => s.id === saved)?.id ?? 'welcome';
 }
 
+/** First run: the data can go on another drive right away (Doc 22 §10). */
+function DataFolderChoice() {
+  const folder = useDesktopState().data?.data_dir;
+  if (!folder) return null;
+  return (
+    <div className="mt-4 flex max-w-prose flex-col gap-2">
+      <p className="text-fg-muted">
+        The app keeps its data in {folder}. Training can need a lot of space; you can keep it on
+        another drive instead.
+      </p>
+      <MoveDataFolder label="Keep the data on another drive" />
+    </div>
+  );
+}
+
 function WelcomeStep({ onNext }: StepProps) {
   return (
     <>
@@ -41,6 +57,7 @@ function WelcomeStep({ onNext }: StepProps) {
         Setting up takes about two minutes: sign in, bring back a setup you saved on another
         computer, and see what this computer can do.
       </p>
+      <DataFolderChoice />
       <StepFooter onNext={onNext} nextLabel="Get started" />
     </>
   );

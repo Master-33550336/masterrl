@@ -1,6 +1,6 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { setPrefs } from '../../app/prefs';
 import { resetSession, setDesktopBridge } from '../../app/session';
 import { fakeBridge } from '../../app/session/fake-bridge';
@@ -211,6 +211,93 @@ describe('settings', () => {
     ).toBe(true);
     await user.click(within(data).getByRole('button', { name: 'Show the data folder' }));
     expect(fake.bridge.app.showFolder).toHaveBeenCalledWith('data');
+  });
+
+  it('moves the data folder to another drive after asking, and explains a failed move', async () => {
+    const user = userEvent.setup();
+    const { fake } = await renderDesktop('/settings', { core: done() });
+    const data = await section('Data and backups');
+    await user.click(await within(data).findByRole('button', { name: 'Move data folder' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Move the data folder?' });
+    expect(within(dialog).getByText(/keeps using the old folder/)).toBeDefined();
+    await user.click(within(dialog).getByRole('button', { name: 'Choose a folder' }));
+    expect(fake.bridge.data.move).toHaveBeenCalledTimes(1);
+    expect(
+      await within(data).findByText(/now keeps its data in \/Volumes\/Big\/MasterRL/),
+    ).toBeDefined();
+
+    vi.mocked(fake.bridge.data.move).mockResolvedValueOnce({
+      status: 'failed',
+      code: 'MRL-ENV-997',
+      detail: 'The chosen drive has too little free space.',
+    });
+    await user.click(within(data).getByRole('button', { name: 'Move data folder' }));
+    await user.click(
+      within(await screen.findByRole('dialog', { name: 'Move the data folder?' })).getByRole(
+        'button',
+        { name: 'Choose a folder' },
+      ),
+    );
+    expect(await within(data).findByText('The data folder could not be moved.')).toBeDefined();
+  });
+
+  it('offers to remove the copy a move left behind, only after asking', async () => {
+    const user = userEvent.setup();
+    const fake = fakeBridge();
+    vi.mocked(fake.bridge.data.status).mockResolvedValue({
+      folder: '/Volumes/Big/MasterRL',
+      missing: false,
+      oldCopy: { folder: '/Users/someone/MasterRL/postgres', bytes: 2 * 1024 ** 3 },
+      defaultIsOldCopy: true,
+    });
+    await renderDesktop('/settings', { core: done(), bridge: fake });
+    const data = await section('Data and backups');
+    expect(
+      await within(data).findByText(/still in \/Users\/someone\/MasterRL\/postgres/),
+    ).toBeDefined();
+    await user.click(within(data).getByRole('button', { name: 'Remove the old copy' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Remove the old copy?' });
+    expect(within(dialog).getByText(/can't be undone/)).toBeDefined();
+    expect(fake.bridge.data.removeOldCopy).not.toHaveBeenCalled();
+    vi.mocked(fake.bridge.data.removeOldCopy).mockResolvedValueOnce({
+      status: 'failed',
+      detail: 'Only part of /Users/someone/MasterRL/postgres was removed (10 bytes are left).',
+    });
+    await user.click(within(dialog).getByRole('button', { name: 'Remove the old copy' }));
+    expect(await within(data).findByText(/10 bytes are left/)).toBeDefined();
+    await user.click(within(data).getByRole('button', { name: 'Keep it' }));
+    expect(fake.bridge.data.keepOldCopy).toHaveBeenCalledTimes(1);
+  });
+
+  it('can switch to another data folder that is not missing', async () => {
+    const user = userEvent.setup();
+    const { fake } = await renderDesktop('/settings', { core: done() });
+    const data = await section('Data and backups');
+    await user.click(await within(data).findByRole('button', { name: 'Use another data folder' }));
+    expect(fake.bridge.data.locate).toHaveBeenCalledTimes(1);
+  });
+
+  it('a missing data folder can be located, or given up for the default after asking', async () => {
+    const user = userEvent.setup();
+    const fake = fakeBridge();
+    vi.mocked(fake.bridge.data.status).mockResolvedValue({
+      folder: '/Volumes/Gone/MasterRL',
+      missing: true,
+      oldCopy: null,
+      defaultIsOldCopy: true,
+    });
+    await renderDesktop('/settings', { core: done(), bridge: fake });
+    const data = await section('Data and backups');
+    expect(await within(data).findByText('The data folder is missing.')).toBeDefined();
+    await user.click(within(data).getByRole('button', { name: 'Locate the folder' }));
+    expect(fake.bridge.data.locate).toHaveBeenCalledTimes(1);
+    expect(await within(data).findByText(/now keeps its data in \/Volumes\/Big/)).toBeDefined();
+    await user.click(within(data).getByRole('button', { name: 'Use the default folder' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Use the default folder?' });
+    // The default folder is the copy from before the move: say what is not in it.
+    expect(within(dialog).getByText(/copy from before the move/)).toBeDefined();
+    await user.click(within(dialog).getByRole('button', { name: 'Use the default folder' }));
+    expect(fake.bridge.data.useDefault).toHaveBeenCalledTimes(1);
   });
 
   it('lists crash reports kept on this computer and deletes one', async () => {

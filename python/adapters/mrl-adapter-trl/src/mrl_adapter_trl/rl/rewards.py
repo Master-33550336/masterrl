@@ -8,7 +8,13 @@ from typing import Any
 
 from mrl_adapter_trl.failures import ConfigError
 from mrl_runtime._generated.mrl.worker.v1 import worker_control_pb2 as pb
-from mrl_runtime.adapter.events import Metrics, RolloutBatch, RolloutSample, Samples
+from mrl_runtime.adapter.events import (
+    EngineWarning,
+    Metrics,
+    RolloutBatch,
+    RolloutSample,
+    Samples,
+)
 from mrl_runtime.errors import MrlError
 from mrl_runtime.rewards_client import (
     RewardClient,
@@ -24,6 +30,7 @@ from mrl_runtime.rl import (
     RewardStats,
     reward_policy_requirements,
 )
+from mrl_runtime.rl.archive import RolloutArchive
 
 REWARD_POLICY_ERROR = "MRL-CAP-383"
 
@@ -73,7 +80,7 @@ class Rewards:
         sync: PolicySync,
         group_size: int,
         max_tokens: int,
-        emit: Callable[[Metrics | RolloutBatch | RewardStats | Samples], None],
+        emit: Callable[[Metrics | RolloutBatch | RewardStats | Samples | EngineWarning], None],
     ) -> None:
         self.client = client
         self.sync = sync
@@ -81,6 +88,7 @@ class Rewards:
         self.max_tokens = max_tokens
         self.emit = emit
         self.allow_samples = False
+        self.archive: RolloutArchive | None = None  # set when the core allows archiving
         self.batch = 0
         self.optimizer_batch_size: int | None = None
         self.components: tuple[RewardComponent, ...] = ()
@@ -228,10 +236,25 @@ class Rewards:
                     tokens_generated=sum(s.completion_token_count for s in samples),
                     truncated_frac=sum(s.finish_reason == "length" for s in samples) / len(samples),
                     reward_version_id=self.client.version,
+                    staged_archive=self._archive(samples, outcomes, version),
                 )
             )
         )
         return values
+
+    def _archive(
+        self, samples: list[Sample], outcomes: list[RewardOutcome], version: int
+    ) -> pb.RolloutArchiveStaged | None:
+        """Stage this batch's sampled rollouts for the agent to upload (Doc 06 §2.4)."""
+        if self.archive is None:
+            return None
+        try:
+            return self.archive.stage(
+                samples, outcomes, policy_version=version, batch_no=self.batch
+            )
+        except ValueError as e:
+            self.emit(EngineWarning(f"Rollout batch {self.batch} was not archived: {e}."))
+            return None
 
     def _emit_samples(
         self,

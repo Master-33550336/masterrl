@@ -3,6 +3,7 @@
 //!
 //! Layout of the data folder:
 //! - `mrl-server.lock`: held while a server uses the folder (one server per folder).
+//! - `data-id`: the folder's stable id ([`data_id`]), which names its database password.
 //! - `pgdata/`: the cluster. `initdb` makes it on first start with a random superuser
 //!   password kept in the `SecretStore`.
 //! - `backups/`: `pg_dump` files, daily and before every migration, newest 7 kept.
@@ -389,6 +390,37 @@ pub fn default_data_dir() -> Option<PathBuf> {
             .map(|d| d.join("masterrl"))
     };
     base.map(|b| b.join("postgres"))
+}
+
+/// The data folder's stable id, which names its database password in the keychain. It is
+/// kept in `<data>/data-id`, so it moves with the folder (the desktop app's "Move data
+/// folder"). A folder without one gets the id it had before ids existed (the first 8 bytes
+/// of the sha256 of its path, in hex), so its saved password keeps working.
+pub fn data_id(data_dir: &Path) -> std::io::Result<String> {
+    use sha2::{Digest, Sha256};
+    let file = data_dir.join("data-id");
+    match std::fs::read_to_string(&file) {
+        Ok(id) => {
+            let id = id.trim();
+            let ok = (1..=64).contains(&id.len())
+                && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
+            return if ok {
+                Ok(id.to_owned())
+            } else {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    format!("{} is damaged", file.display()),
+                ))
+            };
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
+    let digest = Sha256::digest(data_dir.to_string_lossy().as_bytes());
+    let id: String = digest[..8].iter().map(|b| format!("{b:02x}")).collect();
+    create_private_dir(data_dir)?;
+    write_private(&file, id.as_bytes())?;
+    Ok(id)
 }
 
 /// Holds an exclusive lock on `<dir>/mrl-server.lock` for as long as the file stays open.

@@ -3559,6 +3559,29 @@ pub static CATALOG: Value = Value::Map(&[
             ])),
         ]),
         Value::Map(&[
+            ("code", Value::Str("MRL-ENV-996")),
+            ("title", Value::Str("The data folder is missing.")),
+            ("why", Value::Str("The app keeps its data in a folder you chose, and that folder can't be found. The drive it is on may be disconnected, or the folder was moved or renamed.")),
+            ("what_to_do", Value::Map(&[
+                ("steps", Value::List(&[
+                    Value::Str("Connect the drive with the data folder, then choose Try again."),
+                    Value::Str("If the folder is somewhere else now, open Settings, then Data, and choose Locate the folder."),
+                    Value::Str("To start without it, choose Use the default folder there. The data on the missing drive is not changed."),
+                ])),
+            ])),
+        ]),
+        Value::Map(&[
+            ("code", Value::Str("MRL-ENV-997")),
+            ("title", Value::Str("The data folder could not be moved.")),
+            ("why", Value::Str("The new place is inside the current folder, already has a MasterRL folder, or is too small. Your data stays in the current folder, and the app keeps using it.")),
+            ("what_to_do", Value::Map(&[
+                ("steps", Value::List(&[
+                    Value::Str("Choose an empty folder on a drive with enough free space."),
+                    Value::Str("Make sure the drive stays connected while the data is copied."),
+                ])),
+            ])),
+        ]),
+        Value::Map(&[
             ("code", Value::Str("MRL-IDEM-001")),
             ("title", Value::Str("This request is already running.")),
             ("why", Value::Str("A request with the same request key started earlier and has not finished.")),

@@ -110,6 +110,22 @@ export function fakeBridge(): FakeBridge {
       openIssue: vi.fn(() => Promise.resolve(true)),
     },
     workspace: { open: vi.fn(() => Promise.resolve(true)) },
+    data: {
+      move: vi.fn(() =>
+        Promise.resolve({ status: 'moved' as const, folder: '/Volumes/Big/MasterRL' }),
+      ),
+      status: vi.fn(() =>
+        Promise.resolve({ folder: null, missing: false, oldCopy: null, defaultIsOldCopy: false }),
+      ),
+      locate: vi.fn(() =>
+        Promise.resolve({ status: 'moved' as const, folder: '/Volumes/Big/MasterRL' }),
+      ),
+      useDefault: vi.fn(() =>
+        Promise.resolve({ status: 'moved' as const, folder: '/default/MasterRL/postgres' }),
+      ),
+      removeOldCopy: vi.fn(() => Promise.resolve({ status: 'removed' as const })),
+      keepOldCopy: vi.fn(() => Promise.resolve(true)),
+    },
     update: {
       status: vi.fn(() => Promise.resolve(update)),
       check: vi.fn(() => Promise.resolve({ phase: 'available' as const, version: '1.1.0' })),

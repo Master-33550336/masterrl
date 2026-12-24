@@ -379,6 +379,7 @@ def write_rounds(events):
     assert batches[0].step < batches[1].step
     if destination := os.environ.get("MRL_M3_RESULT"):
         root = Path(destination)
-        emitter = SampleEmitter(root, Redactor([]), 1_000_000)
+        emitter = SampleEmitter(Redactor([]), 1_000_000)
         for i, batch in enumerate(batches[:2]):
-            (root / f"round-{i}.pb").write_bytes(emitter.batch(batch).SerializeToString())
+            (message,) = emitter.batches(batch)
+            (root / f"round-{i}.pb").write_bytes(message.SerializeToString())
