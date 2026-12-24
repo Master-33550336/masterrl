@@ -116,7 +116,7 @@ test('Guided training through the saved model, with axe on every screen', async 
   await page.getByRole('button', { name: 'Review and start' }).click();
   await accessible(page);
   await page.getByRole('button', { name: 'Start training' }).click();
-  await expect(page.getByRole('status').filter({ hasText: /^Learning/ })).toBeVisible({
+  await expect(page.getByRole('status').filter({ hasText: /^Running/ })).toBeVisible({
     timeout: 120_000,
   });
   await accessible(page);
@@ -260,7 +260,7 @@ test('Advanced refusal, training, live loss, pause, resume, promotion and restar
   const checkpoint = (await paused.json()).latest_committed_checkpoint_id;
   expect(checkpoint).toMatch(/^ckpt_/);
   await page.getByRole('button', { name: 'Resume', exact: true }).click();
-  await expect(page.getByRole('status').filter({ hasText: /^Learning/ })).toBeVisible({
+  await expect(page.getByRole('status').filter({ hasText: /^Running/ })).toBeVisible({
     timeout: 120_000,
   });
   const pinned = await request.post(origin + '/check-test-resume', {
@@ -416,7 +416,7 @@ test('Advanced refusal, training, live loss, pause, resume, promotion and restar
   await retryStop.click();
   expect((await replayedStop).status()).toBe(200);
   await expect(page.getByRole('dialog')).toBeHidden();
-  await expect(page.getByRole('status').filter({ hasText: /^Stopped$/ })).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: /^Cancelled$/ })).toBeVisible();
   await page.unroute(cancelRoute);
   const stopped = await (await api(request, 'GET', runPath)).json();
   expect(stopped.latest_committed_checkpoint_id).toBe(currentCheckpoint);
@@ -434,7 +434,7 @@ test('Advanced refusal, training, live loss, pause, resume, promotion and restar
     .getByRole('dialog')
     .getByRole('button', { name: /^Stop (run|without saving)$/ })
     .click();
-  await expect(page.getByRole('status').filter({ hasText: /^Stopped$/ })).toBeVisible({
+  await expect(page.getByRole('status').filter({ hasText: /^Cancelled$/ })).toBeVisible({
     timeout: 120_000,
   });
 

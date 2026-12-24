@@ -107,5 +107,5 @@ export function progressLine(
     minutes > 0
       ? ', about ' + String(minutes) + (minutes === 1 ? ' minute left' : ' minutes left')
       : '';
-  return 'Learning… ' + String(done) + '%' + remaining;
+  return statusWords(run.state) + '… ' + String(done) + '%' + remaining;
 }
