@@ -253,7 +253,7 @@ impl Service {
             ],
             &self.folder,
         );
-        spec.gpus = self.spec.roles[0].gpus.iter().map(u32::to_string).collect();
+        spec.gpus = crate::hw::visible_devices(&self.ctx.inventory(), &self.spec.roles[0].gpus);
         #[cfg(unix)]
         if self.spec.engine == "llama_cpp" {
             // Only this short, private subdirectory is writable under bubblewrap.

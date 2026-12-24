@@ -30,10 +30,6 @@ ALLOWED = {
     "modules/serving/mod.rs",
     "modules/serving/openai.rs",
     "modules/serving/source.rs",
-    # Known offenders outside ADR-041, frozen 2026-12-23: the engines area must move them
-    # through the agent (P47 install probes) or record them in an ADR.
-    "modules/engines/install/mod.rs",
-    "modules/engines/install/probes.rs",
 }
 
 

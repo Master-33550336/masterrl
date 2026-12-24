@@ -1482,7 +1482,10 @@ pub async fn caller_orgs(ctx: &RequestContext, db: &Db) -> Result<Vec<String>, E
             .fetch_all(db.pool())
             .await?;
     let mut orgs = vec![own];
-    orgs.extend(ids.into_iter().filter_map(crate::modules::jobs::scope::org_text));
+    orgs.extend(
+        ids.into_iter()
+            .filter_map(crate::modules::jobs::scope::org_text),
+    );
     Ok(orgs)
 }
 

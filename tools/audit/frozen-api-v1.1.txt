@@ -102,6 +102,7 @@ GET /api/v1/runs/{run}/attempts
 GET /api/v1/runs/{run}/checkpoint-retention
 GET /api/v1/runs/{run}/checkpoints
 GET /api/v1/runs/{run}/config
+GET /api/v1/runs/{run}/isolation
 GET /api/v1/runs/{run}/logs
 GET /api/v1/runs/{run}/logs:download
 GET /api/v1/runs/{run}/metrics
@@ -217,6 +218,7 @@ POST /api/v1/promotions/{prm}:reject
 POST /api/v1/providers/{p}/notice:acknowledge
 POST /api/v1/providers/{p}:generate
 POST /api/v1/providers/{p}:test
+POST /api/v1/reward-versions/{rwdv}:calibrate
 POST /api/v1/reward-versions/{rwdv}:deprecate
 POST /api/v1/reward-versions/{rwdv}:preview
 POST /api/v1/reward-versions/{rwdv}:publish
@@ -235,6 +237,7 @@ POST /api/v1/secrets
 POST /api/v1/sync/push
 POST /api/v1/sync/restore
 POST /api/v1/sync/setup
+POST /api/v1/team/check
 POST /api/v1/team/desktop
 POST /api/v1/team/install
 POST /api/v1/team/join

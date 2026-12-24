@@ -73,7 +73,12 @@ async fn solo_owner_reads_lineage_of_orgs_made_with_post_orgs() {
     ];
     for root in &roots {
         let got = core
-            .call(Method::GET, &format!("/api/v1/lineage/{root}"), &Auth::Launch, None)
+            .call(
+                Method::GET,
+                &format!("/api/v1/lineage/{root}"),
+                &Auth::Launch,
+                None,
+            )
             .await;
         assert_eq!(got.status, 200, "{root}: {}", got.text());
         let graph: Value = got.json();
@@ -84,11 +89,19 @@ async fn solo_owner_reads_lineage_of_orgs_made_with_post_orgs() {
             .map(|n| n["id"].as_str().unwrap())
             .collect();
         assert!(ids.contains(&run.as_str()), "{root}: {graph}");
-        assert!(!graph["edges"].as_array().unwrap().is_empty(), "{root}: {graph}");
+        assert!(
+            !graph["edges"].as_array().unwrap().is_empty(),
+            "{root}: {graph}"
+        );
     }
     let art = ArtifactId::from_uuid(art);
     let got = core
-        .call(Method::GET, &format!("/api/v1/artifacts/{art}"), &Auth::Launch, None)
+        .call(
+            Method::GET,
+            &format!("/api/v1/artifacts/{art}"),
+            &Auth::Launch,
+            None,
+        )
         .await;
     assert_eq!(got.status, 200, "{}", got.text());
     core.stop().await;

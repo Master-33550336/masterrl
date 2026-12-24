@@ -1,6 +1,6 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
-import { Button, StateChip, type StateOf } from '@mrl/ui';
+import { Button, StateChip } from '@mrl/ui';
 import { mrl, type Schemas } from '../../app/session';
 import { usePrefs } from '../../app/prefs';
 import { formValue, Failure, linkClass, panel, recordHref } from '../models/registry-ui';
@@ -459,8 +459,7 @@ function Journal({
           return (
             <article key={j.id} className="border-t border-border pt-3">
               <h3 className="font-medium">
-                {j.tool.replaceAll('_', ' ')}{' '}
-                <StateChip machine="experimentStep" state={j.state as StateOf<'experimentStep'>} />
+                {j.tool.replaceAll('_', ' ')} <StateChip machine="experimentStep" state={j.state} />
               </h3>
               <time dateTime={j.at}>{new Date(j.at).toLocaleString()}</time>
               <p>{j.reason}</p>
