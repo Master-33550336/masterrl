@@ -519,6 +519,8 @@ async fn every_route_answers_by_role_in_team_mode() {
     };
     cfg.server.rate_limit.principal = bucket;
     cfg.server.rate_limit.org = bucket;
+    cfg.server.rate_limit.submit = bucket;
+    cfg.server.rate_limit.upload = bucket;
     let core = match CoreServer::try_start(cfg, TestDb::new().await, Arc::default()).await {
         Ok(c) => c,
         Err(e) => panic!("test core did not start: {}", e.explain()),
