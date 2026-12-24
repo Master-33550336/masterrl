@@ -11,7 +11,7 @@ use tokio_util::sync::CancellationToken;
 
 /// Operator-selected Doctor task for one signed adapter bundle.
 pub fn task(hash: &str) -> String {
-    format!("adapter-{hash}")
+    mrl_proto::adapter_task(hash)
 }
 
 /// The Python inside the runtime prepared by Environment Doctor.

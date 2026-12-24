@@ -6,7 +6,8 @@ from typing import Literal
 
 from mrl_runtime.estimate.units import GB, Range
 
-type Tier = Literal["supported", "experimental", "rejected"]
+# "slow": allowed, but the gang plan warns that the link makes training slow (ADR-032).
+type Tier = Literal["supported", "experimental", "slow"]
 
 # Effective bandwidth per interconnect class in GB/s, order of magnitude only (Doc 07 §5.7:
 # 100 GbE ≈ 12 GB/s ideal). NVLink and PCIe figures are typical per-GPU rates.
@@ -119,7 +120,7 @@ def trainer_link(
         classes = {"nvlink": "supported", "pcie": "experimental" if sharded else "supported"}
         preferred = "nvlink" if sharded else None
     elif sharded or moved >= LORA_SIZED_GB:
-        classes = {"rdma_100g": "supported", "eth_25g": "experimental", "eth_slow": "rejected"}
+        classes = {"rdma_100g": "supported", "eth_25g": "experimental", "eth_slow": "slow"}
         preferred = "rdma_100g"
     else:
         classes = {"rdma_100g": "supported", "eth_25g": "supported", "eth_slow": "experimental"}

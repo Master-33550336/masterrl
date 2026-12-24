@@ -10,12 +10,13 @@ include!(concat!(env!("OUT_DIR"), "/builtin_runtime.rs"));
 
 const LOCK: &[u8] = include_bytes!("../../../../python/builtin-env/uv.lock");
 const TRL_LOCK: &[u8] = include_bytes!("../../../../python/adapters/mrl-adapter-trl/uv.lock");
-const VERL_LOCK: &[u8] = include_bytes!("../../../../python/adapters/mrl-adapter-verl/uv.lock");
-const VERL_PREFIX: &str = ".mrl-verl-";
-pub(crate) const EMBEDDED_VERL_VERSION: &str = "0.1.0";
+const RL_REFERENCE_LOCK: &[u8] =
+    include_bytes!("../../../../python/adapters/mrl-adapter-rl-reference/uv.lock");
+const RL_REFERENCE_PREFIX: &str = ".mrl-rl-reference-";
+pub(crate) const EMBEDDED_RL_REFERENCE_VERSION: &str = "0.1.0";
 const PREFIX: &str = ".mrl-builtin-";
 const TRL_PREFIX: &str = ".mrl-trl-";
-pub(crate) const EMBEDDED_TRL_VERSION: &str = "0.2.4";
+pub(crate) const EMBEDDED_TRL_VERSION: &str = "0.2.5";
 
 fn digest(files: &[(&str, &[u8])]) -> String {
     let mut manifest = String::new();
@@ -121,20 +122,20 @@ pub(crate) fn trl_project(
     .map(Some)
 }
 
-pub(crate) fn verl_project(
+pub(crate) fn rl_reference_project(
     state: &Path,
     lock_sha256: &str,
 ) -> Result<Option<PathBuf>, AttemptError> {
-    if lock_sha256 != mrl_storage::sha256_hex(VERL_LOCK) {
+    if lock_sha256 != mrl_storage::sha256_hex(RL_REFERENCE_LOCK) {
         return Ok(None);
     }
     static DIGEST: OnceLock<String> = OnceLock::new();
     materialize_project(
         state,
-        VERL_PREFIX,
-        DIGEST.get_or_init(|| digest(VERL_FILES)),
-        VERL_FILES,
-        "adapters/mrl-adapter-verl",
+        RL_REFERENCE_PREFIX,
+        DIGEST.get_or_init(|| digest(RL_REFERENCE_FILES)),
+        RL_REFERENCE_FILES,
+        "adapters/mrl-adapter-rl-reference",
     )
     .map(Some)
 }
@@ -165,7 +166,7 @@ fn materialize_project(
 pub(crate) fn cache_suffix(project: &Path) -> Option<&str> {
     let (root, prefix) = match project.file_name()?.to_str()? {
         "builtin-env" => (project.parent()?, PREFIX),
-        "mrl-adapter-verl" => (project.parent()?.parent()?, VERL_PREFIX),
+        "mrl-adapter-rl-reference" => (project.parent()?.parent()?, RL_REFERENCE_PREFIX),
         "mrl-adapter-trl" => (project.parent()?.parent()?, TRL_PREFIX),
         _ => return None,
     };
@@ -178,21 +179,26 @@ mod tests {
     use super::*;
 
     #[test]
-    fn verl_stages_the_exact_lock_adapter_and_shared_runtime() {
+    fn rl_reference_stages_the_exact_lock_adapter_and_shared_runtime() {
         let state = tempfile::tempdir().unwrap();
-        let hash = mrl_storage::sha256_hex(VERL_LOCK);
-        let project = verl_project(state.path(), &hash).unwrap().unwrap();
+        let hash = mrl_storage::sha256_hex(RL_REFERENCE_LOCK);
+        let project = rl_reference_project(state.path(), &hash).unwrap().unwrap();
         assert!(cache_suffix(&project).is_some());
-        assert_eq!(std::fs::read(project.join("uv.lock")).unwrap(), VERL_LOCK);
+        assert_eq!(
+            std::fs::read(project.join("uv.lock")).unwrap(),
+            RL_REFERENCE_LOCK
+        );
         for file in [
-            "src/mrl_adapter_verl/engine.py",
-            "src/mrl_adapter_verl/mrl-engine.yaml",
+            "src/mrl_adapter_rl_reference/engine.py",
+            "src/mrl_adapter_rl_reference/mrl-engine.yaml",
             "../../mrl-runtime/pyproject.toml",
             "../../mrl-rewards/pyproject.toml",
         ] {
             assert!(project.join(file).is_file());
         }
-        assert!(verl_project(state.path(), &lock_hash()).unwrap().is_none());
+        assert!(rl_reference_project(state.path(), &lock_hash())
+            .unwrap()
+            .is_none());
     }
 
     #[test]

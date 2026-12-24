@@ -1,6 +1,6 @@
 ---
 import Layout from '../Layout.astro';
-import {hardware,fixture} from '../catalog.mjs';
+import {hardware} from '../catalog.mjs';
 const base=import.meta.env.BASE_URL;
 const steps=[
  ['Choose a goal','Start in Guided training. Pick a task, bring examples and review the suggested model and memory estimate.'],
@@ -31,6 +31,6 @@ const steps=[
 <p>Teach a writing style with supervised fine-tuning. Use pairs of answers to teach a preference. For reinforcement learning, test a reward against known answers before training. Use Weight Lab to inspect saved weights and compare a checkpoint with the original model.</p>
 <a href={base+'guides/#examples'}>Try the example datasets</a></section>
 <section id="hardware"><h2>Where you can train</h2>
-{fixture && <p>Preliminary guide. Run Environment Doctor to check your exact setup.</p>}
+<p>Preliminary guide. Run Environment Doctor to check your exact setup.</p>
 <dl>{hardware.map(row=><div><dt>{row.platform}</dt><dd>{row.training}</dd></div>)}</dl></section>
 </Layout>

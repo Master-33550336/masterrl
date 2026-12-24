@@ -420,7 +420,7 @@ async fn startup_preserves_earlier_trl_versions() {
                 "0.2.2".into(),
                 "mrl_adapter_trl.preference:TrlEngine".into()
             ),
-            ("0.2.4".into(), "mrl_adapter_trl.advanced:TrlEngine".into()),
+            ("0.2.5".into(), "mrl_adapter_trl.advanced:TrlEngine".into()),
         ],
     );
 }
@@ -459,8 +459,8 @@ async fn startup_registers_bundles_once_and_lists_dev_engines_only_when_asked() 
             "lmeval",
             "mlx",
             "mrl-builtin",
-            "trl",
-            "verl"
+            "mrl-rl-reference",
+            "trl"
         ]
     );
     assert!(rows.iter().all(|r| r.2 == "PROBING"), "{rows:?}");
@@ -537,7 +537,10 @@ async fn startup_registers_bundles_once_and_lists_dev_engines_only_when_asked() 
         .iter()
         .map(|e| e["name"].as_str().unwrap().to_owned())
         .collect();
-    assert_eq!(names, ["lmeval", "mlx", "mrl-builtin", "trl", "verl"]);
+    assert_eq!(
+        names,
+        ["lmeval", "mlx", "mrl-builtin", "mrl-rl-reference", "trl"]
+    );
     assert_eq!(
         get(&s, "/api/v1/engines/fake/versions/0.1.0").await.status,
         404

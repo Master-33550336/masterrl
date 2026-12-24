@@ -41,7 +41,7 @@ pub enum Refusal {
     Method,
     /// The CPU Ray profile uses one trainer and one remote sampler.
     #[error(
-        "For verl, choose two CPU machines, full updates, DDP and automatic or FP32 precision."
+        "For the reference RL trainer, choose two CPU machines, full updates, DDP and automatic or FP32 precision."
     )]
     Ray,
     /// CPU runs have no FP16 scaler.
@@ -103,7 +103,7 @@ fn check(spec: &JobSpec) -> Result<(), Refusal> {
         return Err(Refusal::Topology);
     }
     let common = &spec.resolved["common"];
-    if common["engine"].as_str().and_then(|e| e.split('@').next()) == Some("verl") {
+    if common["engine"].as_str().and_then(|e| e.split('@').next()) == Some("mrl-rl-reference") {
         if spec.kind != "TRAIN"
             || !matches!(
                 spec.algorithm_id.as_str(),

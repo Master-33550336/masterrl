@@ -1,75 +1,36 @@
-"""Owner session only, after upstream and GPU profile verification."""
+"""M4 on laptop day: TRL multi-machine training (P44) on both laptops' GPUs, through MasterRL.
 
-import argparse
-import json
-import time
-from urllib.parse import urlsplit
+M4 for 1.0 is TRL across two machines, run through the product (API), never by calling TRL
+directly. The reference RL trainer is CPU-only and is not part of M4. This runs the P44
+two-laptop test (single vs DDP vs FSDP loss parity, then unplug-and-branch recovery) with the
+engine pinned to TRL and one NVIDIA GPU per machine. Same setup and arguments as
+tests/gpu/distributed/laptops.py (--project --model --dataset --a --b [--mode]).
+"""
 
-from mrl_sdk import Client
+import importlib.util
+from pathlib import Path
+
+_spec = importlib.util.spec_from_file_location(
+    "p44_laptops", Path(__file__).resolve().parents[1] / "distributed" / "laptops.py"
+)
+assert _spec
+assert _spec.loader
+p44 = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(p44)
+_p44_submission = p44.submission
 
 
-def submit(client, args, method, nodes):
-    request = {
-        "name": f"L1 verl {method}",
-        "algorithm_id": method,
-        "base_model_version_id": args.model,
-        "dataset_version_ids": [args.dataset],
-        "reward_version_id": args.reward,
-        "seeds": {"global": 47},
-        "config": {
-            "common": {
-                "engine": "verl",
-                "parallelism": "ddp",
-                "seed": 47,
-                "update": {"strategy": "full"},
-            },
-            "engine": {"max_steps": 50, "num_generations": 4, "max_completion_length": 32},
-            "rollout": {"mode": "hf"},
-        },
-        "resources": {
-            "roles": [
-                {
-                    "role": "trainer",
-                    "node_ids": nodes,
-                    "replicas": len(nodes),
-                    "gpu_count": 1,
-                    "gpu": {"vendor": "nvidia", "min_vram_bytes": 4 << 30},
-                    "cpu_millis": 2000,
-                    "mem_bytes": 8 << 30,
-                }
-            ]
-        },
-        "max_runtime_seconds": 3600,
-    }
-    validation = client.call("validate_run", path={"prj": args.project}, body=request)
-    if not validation["ok"]:
-        raise RuntimeError(validation["issues"])
-    run = client.submit_run(args.project, request)["id"]
-    deadline = time.monotonic() + 3660
-    while time.monotonic() < deadline:
-        row = client.get_run(run)
-        if row["state"] == "COMPLETED":
-            checkpoint = client.call("get_checkpoint", path={"ckpt": row["final_checkpoint_id"]})
-            if checkpoint["state"] != "COMMITTED" or checkpoint["step"] != 50:
-                raise RuntimeError("The final save could not be confirmed.")
-            metrics = client.call(
-                "query_run_metrics", path={"run": run}, query={"series": "rl/reward/mean"}
-            )
-            print(json.dumps({"run": run, "method": method, "reward": metrics}))
-            return
-        if row["state"] in ("FAILED", "REJECTED", "CANCELLED"):
-            raise RuntimeError(row)
-        time.sleep(3)
-    raise TimeoutError(run)
+def submission(args, strategy, interrupt=False):
+    body = _p44_submission(args, strategy, interrupt)
+    body["name"] = f"M4 {body['name']}"
+    body["config"]["common"]["engine"] = "trl"
+    for role in body["resources"]["roles"]:
+        assert role["gpu_count"] == 1, role
+        assert role["gpu"]["vendor"] == "nvidia", role
+    return body
 
+
+vars(p44)["submission"] = submission  # main() calls the module-level name
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    for arg in ("project", "model", "dataset", "reward", "a", "b"):
-        parser.add_argument("--" + arg, required=True)
-    args = parser.parse_args()
-    client = Client.from_env()
-    if args.a == args.b or urlsplit(client.server).scheme != "https":
-        parser.error("Use a secure controller and two different machines.")
-    for method in ("ppo", "grpo"):
-        submit(client, args, method, [args.a, args.b])
+    p44.main()

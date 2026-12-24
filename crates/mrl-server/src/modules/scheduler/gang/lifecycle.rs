@@ -104,7 +104,7 @@ impl Plan {
             VALUES ($1,$2,$3,$4,now()+make_interval(secs=>$5),$6,
                 CASE WHEN EXISTS (SELECT FROM runs r JOIN engine_versions v ON v.id=r.engine_version_id
                   JOIN training_engines e ON e.id=v.engine_id
-                  WHERE r.id=$7 AND r.org_id=$8 AND e.name='verl' AND e.origin='first_party')
+                  WHERE r.id=$7 AND r.org_id=$8 AND e.name='mrl-rl-reference' AND e.origin='first_party')
                 THEN replace(gen_random_uuid()::text || gen_random_uuid()::text,'-','') END)",
         )
         .bind(attempt.id)
@@ -306,7 +306,7 @@ impl LaunchContributor for Launch {
             .iter()
             .position(|m| m.node.as_uuid() == p.node_id)
             .ok_or_else(missing)?;
-        let ray = plan.launch.engine_name == "verl";
+        let ray = plan.launch.engine_name == "mrl-rl-reference";
         if ray {
             if members.len() != 2
                 || precision != "fp32"

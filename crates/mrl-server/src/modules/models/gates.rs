@@ -416,6 +416,7 @@ pub async fn compatibility(db: &Db, version: &VersionRow) -> Result<Value, SeamE
                     manifest: &c.manifest,
                     schemas: &c.schemas,
                     enabled: &enabled,
+                    nodes: None,
                 },
                 &req,
             )

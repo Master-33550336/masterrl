@@ -1,16 +1,16 @@
 apiVersion: mrl.dev/engine/v1
 kind: EngineManifest
 metadata:
-  name: verl
+  name: mrl-rl-reference
   version: 0.1.0
-  displayName: verl (experimental CPU profile)
+  displayName: Reference RL trainer (CPU, experimental)
   description: >-
-    Ray and Hugging Face conformance runs. Upstream verl and 4–6 GB GPUs are
-    unverified on owner hardware until the laptop memory and runtime checks.
+    Small MasterRL-written RL losses with Hugging Face generation on CPU, for
+    conformance tests and tiny runs. Not an upstream engine and no GPU support.
   license: Apache-2.0
 spec:
   adapter:
-    entrypoint: mrl_adapter_verl.engine:VerlEngine
+    entrypoint: mrl_adapter_rl_reference.engine:ReferenceRlEngine
     adapterApi: ">=1.0,<2"
     workerProtocol: ">=1.0,<2"
   upstream:
@@ -22,7 +22,7 @@ spec:
       - id: cpu
         kind: uv
         lockfile: uv.lock
-        lockSha256: 7e61653307ef73da29fa776933486bc4a3fff5ecd10b965b63708d791096624d
+        lockSha256: eb79b99a78c18d98fa279c10f5771944419b59533b0b74c0cc08c9ba2c34ec87
         python: "3.12"
         platform: linux/amd64
         accelerator: { vendor: cpu }
@@ -30,7 +30,7 @@ spec:
       - id: mac
         kind: uv
         lockfile: uv.lock
-        lockSha256: 7e61653307ef73da29fa776933486bc4a3fff5ecd10b965b63708d791096624d
+        lockSha256: eb79b99a78c18d98fa279c10f5771944419b59533b0b74c0cc08c9ba2c34ec87
         python: "3.12"
         platform: darwin/arm64
         accelerator: { vendor: cpu }
@@ -66,12 +66,12 @@ spec:
     - id: grpo
       displayName: GRPO
       summary: GRPO with a CPU rollout worker.
-      parent: mrl_adapter_verl.engine.VerlEngine
+      parent: mrl_adapter_rl_reference.engine.ReferenceRlEngine
       switch: { adv_estimator: grpo, loss_mode: vanilla }
       upstreamStatus: experimental
       maturity: experimental
       fidelity: partial
-      fidelityNote: CPU reference loss with HF generation. Upstream verl parity is unverified.
+      fidelityNote: MasterRL reference loss on CPU with HF generation. Not checked against an upstream engine.
       requires:
         datasetSchemas: { train: [rl.prompt.v1] }
         signals: { reward: required, reference: none, critic: none, rolloutEngine: optional, teacher: none }
@@ -105,12 +105,12 @@ spec:
     - id: dr_grpo
       displayName: Dr. GRPO
       summary: Dr. GRPO with a CPU rollout worker.
-      parent: mrl_adapter_verl.engine.VerlEngine
+      parent: mrl_adapter_rl_reference.engine.ReferenceRlEngine
       switch: { adv_estimator: grpo, loss_mode: dr_grpo }
       upstreamStatus: experimental
       maturity: experimental
       fidelity: partial
-      fidelityNote: CPU reference loss with HF generation. Upstream verl parity is unverified.
+      fidelityNote: MasterRL reference loss on CPU with HF generation. Not checked against an upstream engine.
       requires:
         datasetSchemas: { train: [rl.prompt.v1] }
         signals: { reward: required, reference: none, critic: none, rolloutEngine: optional, teacher: none }
@@ -122,12 +122,12 @@ spec:
     - id: dapo
       displayName: DAPO
       summary: DAPO with a CPU rollout worker.
-      parent: mrl_adapter_verl.engine.VerlEngine
+      parent: mrl_adapter_rl_reference.engine.ReferenceRlEngine
       switch: { adv_estimator: grpo, loss_mode: dapo }
       upstreamStatus: experimental
       maturity: experimental
       fidelity: partial
-      fidelityNote: CPU reference loss with HF generation. Upstream verl parity is unverified.
+      fidelityNote: MasterRL reference loss on CPU with HF generation. Not checked against an upstream engine.
       requires:
         datasetSchemas: { train: [rl.prompt.v1] }
         signals: { reward: required, reference: none, critic: none, rolloutEngine: optional, teacher: none }
@@ -139,12 +139,12 @@ spec:
     - id: gspo
       displayName: GSPO
       summary: GSPO with a CPU rollout worker.
-      parent: mrl_adapter_verl.engine.VerlEngine
+      parent: mrl_adapter_rl_reference.engine.ReferenceRlEngine
       switch: { adv_estimator: grpo, loss_mode: gspo }
       upstreamStatus: experimental
       maturity: experimental
       fidelity: partial
-      fidelityNote: CPU reference loss with HF generation. Upstream verl parity is unverified.
+      fidelityNote: MasterRL reference loss on CPU with HF generation. Not checked against an upstream engine.
       requires:
         datasetSchemas: { train: [rl.prompt.v1] }
         signals: { reward: required, reference: none, critic: none, rolloutEngine: optional, teacher: none }
@@ -156,12 +156,12 @@ spec:
     - id: rloo
       displayName: RLOO
       summary: RLOO with a CPU rollout worker.
-      parent: mrl_adapter_verl.engine.VerlEngine
+      parent: mrl_adapter_rl_reference.engine.ReferenceRlEngine
       switch: { adv_estimator: rloo, loss_mode: vanilla }
       upstreamStatus: experimental
       maturity: experimental
       fidelity: partial
-      fidelityNote: CPU reference loss with HF generation. Upstream verl parity is unverified.
+      fidelityNote: MasterRL reference loss on CPU with HF generation. Not checked against an upstream engine.
       requires:
         datasetSchemas: { train: [rl.prompt.v1] }
         signals: { reward: required, reference: none, critic: none, rolloutEngine: optional, teacher: none }
@@ -173,12 +173,12 @@ spec:
     - id: reinforce_pp
       displayName: REINFORCE++
       summary: REINFORCE++ with a CPU rollout worker.
-      parent: mrl_adapter_verl.engine.VerlEngine
+      parent: mrl_adapter_rl_reference.engine.ReferenceRlEngine
       switch: { adv_estimator: reinforce_plus_plus, loss_mode: vanilla }
       upstreamStatus: experimental
       maturity: experimental
       fidelity: partial
-      fidelityNote: CPU reference loss with HF generation. Upstream verl parity is unverified.
+      fidelityNote: MasterRL reference loss on CPU with HF generation. Not checked against an upstream engine.
       requires:
         datasetSchemas: { train: [rl.prompt.v1] }
         signals: { reward: required, reference: none, critic: none, rolloutEngine: optional, teacher: none }
@@ -190,12 +190,12 @@ spec:
     - id: ppo
       displayName: PPO
       summary: PPO with a CPU rollout worker.
-      parent: mrl_adapter_verl.engine.VerlEngine
+      parent: mrl_adapter_rl_reference.engine.ReferenceRlEngine
       switch: { adv_estimator: gae, loss_mode: vanilla }
       upstreamStatus: experimental
       maturity: experimental
       fidelity: partial
-      fidelityNote: CPU reference loss with HF generation. Upstream verl parity is unverified.
+      fidelityNote: MasterRL reference loss on CPU with HF generation. Not checked against an upstream engine.
       requires:
         datasetSchemas: { train: [rl.prompt.v1] }
         signals: { reward: required, reference: none, critic: required, rolloutEngine: optional, teacher: none }

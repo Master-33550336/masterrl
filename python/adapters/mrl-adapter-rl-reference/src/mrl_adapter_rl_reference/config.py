@@ -64,7 +64,7 @@ class LagError(ValueError):
 
 def parse(cfg: ResolvedConfig) -> Settings:  # noqa: PLR0912
     if cfg.algorithm not in SWITCH:
-        raise ValueError("Choose an available verl training method.")
+        raise ValueError("Choose a method this reference trainer offers.")
     expected = pins(cfg.algorithm)
     if cfg.switch and dict(cfg.switch) != expected:
         raise ValueError("Restore the method's pinned settings.")

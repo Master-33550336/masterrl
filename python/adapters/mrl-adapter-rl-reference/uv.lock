@@ -295,7 +295,7 @@ wheels = [
 ]
 
 [[package]]
-name = "mrl-adapter-verl"
+name = "mrl-adapter-rl-reference"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
