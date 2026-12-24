@@ -300,10 +300,13 @@ pub async fn get(
 }
 
 /// `POST /checkpoints/{ckpt}:verify` (axum sees `/checkpoints/{ckpt}` with the action in the
-/// segment): re-reads every stored byte (`full_rehash`).
+/// segment): re-reads every stored byte (`full_rehash`) in the background. 200 when it finished
+/// within a few seconds; 202 while it still runs (poll `GET /checkpoints/{ckpt}` until
+/// `verified_at` changes or the state is CORRUPT).
 #[utoipa::path(post, path = "/checkpoints/{ckpt}:verify", operation_id = "verify_checkpoint", tag = "checkpoints",
     params(("ckpt" = String, Path, description = "Checkpoint id, `ckpt_…`.")),
     responses((status = 200, description = "The checkpoint afterwards: COMMITTED at `full_rehash`, or CORRUPT with the reason.", body = CheckpointInfo),
+              (status = 202, description = "Still re-reading the files in the background: the checkpoint as it is now.", body = CheckpointInfo),
               (status = 409, description = "The checkpoint is not COMMITTED (MRL-STATE-230).", body = crate::error::Problem)))]
 pub async fn action(
     State(state): State<AppState>,
@@ -311,12 +314,28 @@ pub async fn action(
     ctx: RequestContext,
     Path(segment): Path<String>,
     headers: axum::http::HeaderMap,
+    body: axum::body::Bytes,
 ) -> Result<Response, JobsError> {
     // <mrl:checkpoint-actions P26> P26 actions (`:promote`) go right below this line.
     if let Some(ckpt) = segment.strip_suffix(":promote") {
         let (row, scope) = read(&state, &service, &ctx, ckpt, "checkpoints.read").await?;
-        return crate::modules::models::jobs::promote(&state, &ctx, &service, row, scope, &headers)
-            .await;
+        // An empty body is the default target; anything else must be JSON.
+        let body = if body.iter().all(u8::is_ascii_whitespace) {
+            None
+        } else {
+            Some(serde_json::from_slice(&body).map_err(|e| {
+                ApiError::validation(vec![crate::error::FieldError::new(
+                    "/",
+                    ErrorCode::FieldValue,
+                    format!("The request body is not JSON: {e}."),
+                    "Send a JSON object, or no body.",
+                )])
+            })?)
+        };
+        return crate::modules::models::jobs::promote(
+            &state, &ctx, &service, row, scope, &headers, body,
+        )
+        .await;
     }
     // <mrl:checkpoint-actions P31> P31 actions go right below this line.
     // <mrl:checkpoint-actions P32> P32 actions go right below this line.
@@ -347,10 +366,7 @@ pub async fn action(
     };
     let (row, scope) = read(&state, &service, &ctx, ckpt, "checkpoints.write").await?;
     let row = service.committed(row.id).await?;
-    let bad = service.check_hashes(&row).await?;
     let mut tx = service.db().begin().await?;
-    lock_run(&mut tx, row.run_id).await?;
-    let row = CheckpointService::record_verification(&mut tx, &row, bad.as_deref()).await?;
     scope::audit(
         &mut tx,
         &state,
@@ -361,7 +377,26 @@ pub async fn action(
     )
     .await?;
     tx.commit().await.map_err(crate::db::DbError::from)?;
-    Ok(Json(view(&row, None)).into_response())
+    // GB-4: the re-hash runs in the background; a short one answers here. A mismatch is
+    // still a 200 with the CORRUPT checkpoint; other failures answer with their error.
+    let done = match service
+        .verify_in_background(&row, super::service::VERIFY_WAIT)
+        .await
+    {
+        Ok(done) => done,
+        Err(e) if e.code() == super::codes::FILES_MISMATCH.to_string() => true,
+        Err(e) => return Err(e),
+    };
+    let after = service
+        .find(row.id)
+        .await?
+        .ok_or_else(|| JobsError::not_found("checkpoint"))?;
+    let status = if done {
+        StatusCode::OK
+    } else {
+        StatusCode::ACCEPTED
+    };
+    Ok((status, Json(view(&after, None))).into_response())
 }
 
 /// `DELETE /checkpoints/{ckpt}`: TOMBSTONED, objects deleted in the background. Refused while

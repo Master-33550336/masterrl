@@ -1819,7 +1819,7 @@ OPERATIONS: dict[str, Operation] = {
         ("ckpt",),
         (),
         (),
-        False,
+        True,
     ),
     "publish_reward_version": Operation(
         "POST",

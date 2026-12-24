@@ -1612,17 +1612,40 @@ async fn resume_at_budget_adopts_only_the_reported_committed_resume_checkpoint()
     use mrl_domain::failure::{FailureClass, FailureCode};
 
     let env = Env::start().await;
-    for (step, report_resume, expected) in [
-        (9, true, "FAILED"),
-        (10, false, "FAILED"),
-        (10, true, "COMPLETED"),
-        (11, true, "COMPLETED"),
+    // GB-2: TRL keeps the budget at `engine.max_steps`; a run budgeted in epochs has the
+    // engine's own count (its progress reports). `final`: the lost attempt had already
+    // committed its final checkpoint, so the retry trains nothing.
+    let common = json!({"common": {"max_steps": 10}});
+    let trl = json!({"engine": {"max_steps": 10}});
+    let epochs = json!({"engine": {"max_steps": null, "num_train_epochs": 1.0}});
+    for (config, progress, step, is_final, report_resume, expected) in [
+        (&common, false, 9, false, true, "FAILED"),
+        (&common, false, 10, false, false, "FAILED"),
+        (&common, false, 10, false, true, "COMPLETED"),
+        (&common, false, 11, false, true, "COMPLETED"),
+        (&trl, false, 9, false, true, "FAILED"),
+        (&trl, false, 10, true, true, "COMPLETED"),
+        (&epochs, false, 10, true, true, "FAILED"),
+        (&epochs, true, 10, true, true, "COMPLETED"),
     ] {
-        let (run, job) = env
-            .running_run(json!({"common": {"max_steps": 10}, "metrics": {"required": ["loss"]}}))
-            .await;
-        let checkpoint = env.engine.checkpoint(step, false, &[("loss", 0.5)]);
+        let mut config = config.clone();
+        config["metrics"] = json!({"required": ["loss"]});
+        let (run, job) = env.running_run(config.clone()).await;
+        let checkpoint = env.engine.checkpoint(step, is_final, &[("loss", 0.5)]);
         env.wait_state(checkpoint, "COMMITTED").await;
+        if progress {
+            sqlx::query(
+                "INSERT INTO run_progress (run_id, org_id, attempt_id, attempt_no, worker_seq, step,
+                   total_steps, epoch, phase, tokens_seen, eta_seconds)
+                 SELECT run_id, org_id, attempt_id, 1, 1, $2, 10, 1.0, 'train', 0, 0
+                   FROM checkpoints WHERE id = $1",
+            )
+            .bind(checkpoint)
+            .bind(step as i64)
+            .execute(env.db.pool())
+            .await
+            .unwrap();
+        }
 
         let mut tx = env.db.db().begin().await.unwrap();
         let row = env.lock(&mut tx, job).await;
@@ -1705,7 +1728,7 @@ async fn resume_at_budget_adopts_only_the_reported_committed_resume_checkpoint()
         let (state, failure) = env.job_state(job).await;
         assert_eq!(
             state, expected,
-            "step {step}, reported resume {report_resume}"
+            "{config}: step {step}, final {is_final}, reported resume {report_resume}"
         );
         if expected == "FAILED" {
             assert_eq!(failure.as_deref(), Some("VERIFICATION_FAILED"));
@@ -1716,9 +1739,12 @@ async fn resume_at_budget_adopts_only_the_reported_committed_resume_checkpoint()
                 .fetch_one(env.db.pool())
                 .await
                 .unwrap();
-        assert_eq!(final_id, (expected == "COMPLETED").then_some(checkpoint));
+        assert_eq!(
+            final_id,
+            (is_final || expected == "COMPLETED").then_some(checkpoint)
+        );
         let saved = env.service.find(checkpoint).await.unwrap().unwrap();
-        assert_eq!(saved.is_final, expected == "COMPLETED");
+        assert_eq!(saved.is_final, is_final || expected == "COMPLETED");
         assert_eq!(saved.attempt_id, first.id);
     }
     env.stop().await;
@@ -3024,3 +3050,125 @@ async fn p37_mlx_wrong_tensor_keys_and_shapes_cannot_displace_a_verified_save() 
 
 #[path = "../serving/engines/llama_cpp/recovery_tests.rs"]
 mod p48_recovery;
+
+/// GB-4: the full re-hash runs in the background, never inside the request. Held up (here by
+/// the run lock it records under), `:verify` answers 202 and a use answers MRL-STATE-988; once
+/// it is done, uses take the "verified and unchanged" shortcut without reading a byte.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL (just test-integration)"]
+async fn a_slow_rehash_runs_in_the_background() {
+    let env = Env::start().await;
+    let (run, _) = env.running_run(json!({})).await;
+    let ckpt = env.engine.checkpoint(10, false, &[]);
+    env.wait_state(ckpt, "COMMITTED").await;
+    let id = CheckpointId::from_uuid(ckpt).to_string();
+    let mut hold = env.db.db().begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM runs WHERE id = $1 FOR UPDATE")
+        .bind(run)
+        .execute(&mut *hold)
+        .await
+        .unwrap();
+    let r = env
+        .post(&format!("/api/v1/checkpoints/{id}:verify"), json!({}))
+        .await;
+    assert_eq!(r.status, 202, "{}", r.text());
+    assert_eq!(r.json()["verification_level"], "manifest_head");
+    let e = env
+        .service
+        .require_full_verification(ckpt)
+        .await
+        .unwrap_err();
+    assert_eq!(e.code(), "MRL-STATE-988");
+    // The checkpoint changes while the held re-hash waits: a waiter gets that error, not 988.
+    let release = async {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        sqlx::query(
+            "UPDATE checkpoints SET manifest_sha256 = decode(repeat('ab', 32), 'hex') WHERE id = $1",
+        )
+        .bind(ckpt)
+        .execute(&mut *hold)
+        .await
+        .unwrap();
+        hold.commit().await.unwrap();
+    };
+    let (waited, ()) = tokio::join!(env.service.require_full_verification(ckpt), release);
+    assert_eq!(waited.unwrap_err().code(), "MRL-CONFLICT-170");
+    // The next use starts a new re-hash of the current files.
+    env.until("re-hashed", || async {
+        let _ = env.service.require_full_verification(ckpt).await;
+        env.service
+            .find(ckpt)
+            .await
+            .unwrap()
+            .unwrap()
+            .verification_level
+            .as_deref()
+            == Some("full_rehash")
+    })
+    .await;
+    let verified = env.service.find(ckpt).await.unwrap().unwrap().verified_at;
+    let unset: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM checkpoint_files WHERE checkpoint_id = $1 AND verified_etag IS NULL",
+    )
+    .bind(ckpt)
+    .fetch_one(env.db.pool())
+    .await
+    .unwrap();
+    assert_eq!(unset, 0, "every file keeps the entity tag it was hashed at");
+    let row = env.service.require_full_verification(ckpt).await.unwrap();
+    assert_eq!(row.verified_at, verified, "the shortcut read no bytes");
+    // A changed object is re-hashed (in the background) and found CORRUPT.
+    let store = env.store.org_store("local").await.unwrap();
+    let key = env.object(ckpt, "weights").await;
+    let mut bytes = store.get(&key).await.unwrap().to_vec();
+    bytes[0] ^= 1;
+    store.put(&key, bytes.into()).await.unwrap();
+    let e = env
+        .service
+        .require_full_verification(ckpt)
+        .await
+        .unwrap_err();
+    assert_eq!(e.code(), "MRL-STORE-011");
+    assert_eq!(env.state(ckpt).await, "CORRUPT");
+    env.stop().await;
+}
+
+/// GB-4 (review B): a re-hash that fails for a storage reason answers with that error, and
+/// for `FAILED_FOR` every use (the scheduler's admission polls) gets it again without a new
+/// read, instead of 988 and a fresh full read each time.
+#[cfg(unix)] // file permissions make the store fail
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL (just test-integration)"]
+async fn a_failing_store_is_reported_not_rehashed_again() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let env = Env::start().await;
+    env.running_run(json!({})).await;
+    let ckpt = env.engine.checkpoint(10, false, &[]);
+    env.wait_state(ckpt, "COMMITTED").await;
+    let key = env.object(ckpt, "weights").await;
+    let file = env._dirs.path().join("objects").join(&key);
+    assert!(file.is_file(), "{}", file.display());
+    let mode = |m| std::fs::set_permissions(&file, std::fs::Permissions::from_mode(m)).unwrap();
+    // The bytes can't be read (a storage error, not a missing file).
+    mode(0o000);
+    let e = env
+        .service
+        .require_full_verification(ckpt)
+        .await
+        .unwrap_err();
+    assert_ne!(e.code(), "MRL-STATE-988", "{e}");
+    assert_ne!(e.code(), "MRL-STORE-011", "{e}");
+    // Readable again, but the failure answers for itself for a while: no new read.
+    mode(0o644);
+    let again = env
+        .service
+        .require_verified_within(ckpt, Duration::ZERO)
+        .await
+        .unwrap_err();
+    assert_eq!(again.to_string(), e.to_string());
+    let row = env.service.find(ckpt).await.unwrap().unwrap();
+    assert_eq!(row.state, "COMMITTED");
+    assert_ne!(row.verification_level.as_deref(), Some("full_rehash"));
+    env.stop().await;
+}
