@@ -149,7 +149,7 @@ pub struct CreatePool {
     /// `agent` (default), `kubernetes`, `slurm` or `cloud_vm`.
     #[serde(default)]
     pub provider_kind: Option<String>,
-    /// Attempt lease length, 10–3600 s (default 90).
+    /// Attempt lease length, 10–3600 s (default 120; 600 for cloud_vm pools, Doc 20 item 12).
     #[serde(default)]
     pub attempt_lease_ttl_seconds: Option<u32>,
     /// Flags.
@@ -386,7 +386,9 @@ async fn create_pool(
             "Use agent, kubernetes, slurm or cloud_vm.",
         ));
     }
-    let ttl = body.attempt_lease_ttl_seconds.unwrap_or(90);
+    let ttl = body
+        .attempt_lease_ttl_seconds
+        .unwrap_or(if kind == "cloud_vm" { 600 } else { 120 });
     if !(10..=3600).contains(&ttl) {
         return Err(field("/attempt_lease_ttl_seconds", "Use 10–3600 seconds."));
     }

@@ -4333,7 +4333,7 @@ export interface components {
     CreatePool: {
       /**
        * Format: int32
-       * @description Attempt lease length, 10–3600 s (default 90).
+       * @description Attempt lease length, 10–3600 s (default 120; 600 for cloud_vm pools, Doc 20 item 12).
        */
       attempt_lease_ttl_seconds?: number | null;
       /** @description Flags. */

@@ -486,6 +486,13 @@ message Inventory {
   string cuda_runtime = 12;
   // WSL2 networkingMode=mirrored (needed for multi-machine jobs from Windows).
   bool wsl2_mirrored_networking = 13;
+  // When the computer started (Unix seconds); a change means it restarted.
+  uint64 boot_time_unix_s = 14;
+  // Private trainer networks an admin set up for multi-machine training
+  // (`mrl-trainers-<digest>` with user and net namespace handles under /run).
+  repeated string trainer_networks = 15;
+  // The root-owned rollout network helper and its peer policy are installed.
+  bool rollout_network_helper = 16;
 }
 
 enum Platform {
@@ -517,6 +524,32 @@ message NodeTelemetry {
   double memory_pressure = 6;
   bool on_battery = 7;
   uint32 battery_percent = 8;
+  // GPU health events since the last reading (Doc 07 §3.3, §4.6).
+  repeated GpuEvent gpu_events = 9;
+}
+
+message GpuEvent {
+  // Device uuid, as in Inventory.gpus.
+  string uuid = 1;
+  GpuEventKind kind = 2;
+  // The XID number (GPU_EVENT_KIND_XID).
+  uint64 xid = 3;
+  // Memory still in use after an attempt ended (GPU_EVENT_KIND_MEMORY_NOT_FREED).
+  uint64 memory_used_bytes = 4;
+  google.protobuf.Timestamp time = 5;
+  // Memory in use on the device before that attempt started (GPU_EVENT_KIND_MEMORY_NOT_FREED).
+  uint64 memory_baseline_bytes = 6;
+}
+
+enum GpuEventKind {
+  GPU_EVENT_KIND_UNSPECIFIED = 0;
+  // An NVIDIA XID error.
+  GPU_EVENT_KIND_XID = 1;
+  // The device stopped answering or fell off the bus (fatal XIDs come with this too).
+  GPU_EVENT_KIND_LOST = 2;
+  GPU_EVENT_KIND_OUT_OF_MEMORY = 3;
+  // The device kept memory after an attempt on it ended and was cleaned up.
+  GPU_EVENT_KIND_MEMORY_NOT_FREED = 4;
 }
 
 message GpuSample {

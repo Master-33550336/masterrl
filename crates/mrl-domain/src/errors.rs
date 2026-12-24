@@ -1224,6 +1224,27 @@ pub const REGISTRY: &[(ErrorCode, &str)] = &[
         code(ErrorFamily::Rwd, 923),
         "This judge reward version was made before judges were pinned.",
     ),
+    // Architecture fix pass, agent workstream (930-934).
+    (
+        code(ErrorFamily::Node, 930),
+        "A GPU stopped responding and is set aside.",
+    ),
+    (
+        code(ErrorFamily::Node, 931),
+        "A GPU kept memory after a job ended.",
+    ),
+    (
+        code(ErrorFamily::Link, 932),
+        "These machines need a private trainer network first.",
+    ),
+    (
+        code(ErrorFamily::Link, 933),
+        "Separate rollout machines need the rollout network helper.",
+    ),
+    (
+        code(ErrorFamily::Link, 934),
+        "The link between these machines will slow training.",
+    ),
 ];
 
 /// Every code with its title: the registry plus every capability rejection.

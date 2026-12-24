@@ -34,6 +34,11 @@ pub trait HwBackend: Send + Sync {
     fn sample(&self) -> Result<Vec<GpuSample>>;
     /// Hardware events (XID errors, out-of-memory, device loss) since the last call.
     fn drain_events(&self) -> Vec<HwEvent>;
+    /// True when the GPU shares the system's memory (Apple): its "used" reading is the whole
+    /// computer's, so it says nothing about what an attempt left behind.
+    fn unified_memory(&self) -> bool {
+        false
+    }
 }
 
 /// What one backend found.
@@ -165,6 +170,14 @@ pub enum HwEventKind {
     OutOfMemory,
     /// The device stopped answering.
     DeviceLost,
+    /// Memory still in use on the device after an attempt on it ended and its processes were
+    /// stopped (Doc 07 §4.6). The core quarantines the GPU.
+    MemoryNotFreed {
+        /// Bytes still in use.
+        used_bytes: u64,
+        /// Bytes in use before the attempt started.
+        baseline_bytes: u64,
+    },
 }
 
 /// A hardware event.
@@ -186,6 +199,111 @@ impl HwEvent {
             uuid: uuid.into(),
             kind,
             at_unix_ms: unix_ms(),
+        }
+    }
+}
+
+/// What `CUDA_VISIBLE_DEVICES` gets for these inventory indexes: NVIDIA GPUs by uuid (Doc 07
+/// §4.3: never indexes); other vendors' runtimes take the index. An index the inventory no
+/// longer has stays an index (the launch then fails on the missing GPU, as before).
+pub fn visible_devices(inventory: &Inventory, indexes: &[u32]) -> Vec<String> {
+    indexes
+        .iter()
+        .map(|i| {
+            inventory
+                .gpus
+                .iter()
+                .find(|g| g.index == *i && g.vendor == GpuVendor::Nvidia)
+                .map_or_else(|| i.to_string(), |g| g.uuid.clone())
+        })
+        .collect()
+}
+
+/// Most events [`GpuEvents`] keeps for the core; older ones go first.
+const MAX_PENDING_EVENTS: usize = 256;
+
+/// The agent's GPU events: queued for the core (sent with the next telemetry reading) and
+/// passed live to the attempts ([`GpuEvents::subscribe`]).
+#[derive(Debug)]
+pub struct GpuEvents {
+    pending: std::sync::Mutex<std::collections::VecDeque<HwEvent>>,
+    live: tokio::sync::broadcast::Sender<HwEvent>,
+}
+
+impl Default for GpuEvents {
+    fn default() -> Self {
+        Self {
+            pending: std::sync::Mutex::default(),
+            live: tokio::sync::broadcast::channel(MAX_PENDING_EVENTS).0,
+        }
+    }
+}
+
+impl GpuEvents {
+    /// Reads every backend's new events: queued for the core and sent to the subscribers.
+    /// Whoever calls it first (the attempts service or the telemetry reader) gets them to both.
+    pub fn pump(&self, backends: &[Arc<dyn HwBackend>]) {
+        for e in backends.iter().flat_map(|b| b.drain_events()) {
+            let _ = self.live.send(e.clone());
+            self.queue(e);
+        }
+    }
+
+    /// Queues an event for the core only (like a GPU that kept its memory after cleanup).
+    pub fn queue(&self, e: HwEvent) {
+        let mut q = self
+            .pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if q.len() == MAX_PENDING_EVENTS {
+            q.pop_front();
+        }
+        q.push_back(e);
+    }
+
+    /// Takes the events queued for the core.
+    pub fn take(&self) -> Vec<HwEvent> {
+        self.pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .drain(..)
+            .collect()
+    }
+
+    /// New events as they are pumped.
+    pub fn subscribe(&self) -> tokio::sync::broadcast::Receiver<HwEvent> {
+        self.live.subscribe()
+    }
+}
+
+impl HwEvent {
+    /// The `mrl.agent.v1.GpuEvent` message.
+    pub fn to_proto(&self) -> mrl_proto::agent::v1::GpuEvent {
+        use mrl_proto::agent::v1 as pb;
+        let (kind, xid, used, baseline) = match self.kind {
+            HwEventKind::Xid { code } => (pb::GpuEventKind::Xid, code, 0, 0),
+            HwEventKind::OutOfMemory => (pb::GpuEventKind::OutOfMemory, 0, 0, 0),
+            HwEventKind::DeviceLost => (pb::GpuEventKind::Lost, 0, 0, 0),
+            HwEventKind::MemoryNotFreed {
+                used_bytes,
+                baseline_bytes,
+            } => (
+                pb::GpuEventKind::MemoryNotFreed,
+                0,
+                used_bytes,
+                baseline_bytes,
+            ),
+        };
+        pb::GpuEvent {
+            uuid: self.uuid.clone(),
+            kind: kind as i32,
+            xid,
+            memory_used_bytes: used,
+            memory_baseline_bytes: baseline,
+            time: Some(prost_types::Timestamp {
+                seconds: self.at_unix_ms.div_euclid(1000),
+                nanos: (self.at_unix_ms.rem_euclid(1000) * 1_000_000) as i32,
+            }),
         }
     }
 }
@@ -341,7 +459,7 @@ pub struct Telemetry {
     pub disk_free_bytes: u64,
     /// Apple memory pressure, 0..1.
     pub memory_pressure: Option<f64>,
-    /// Hardware events since the last reading.
+    /// GPU events for the core: the caller sets them from [`GpuEvents::take`].
     pub events: Vec<HwEvent>,
     /// Backends that failed to sample, with their error.
     pub errors: Vec<String>,
@@ -361,7 +479,6 @@ pub fn collect_telemetry(
         .collect();
     let mut next = inventory.gpus.len() as u32;
     let mut gpus = Vec::new();
-    let mut events = Vec::new();
     let mut errors = Vec::new();
     for b in backends {
         match b.sample() {
@@ -376,7 +493,6 @@ pub fn collect_telemetry(
             }
             Err(e) => errors.push(e.explain()),
         }
-        events.extend(b.drain_events());
     }
     let mem = cpu::memory();
     Telemetry {
@@ -386,7 +502,7 @@ pub fn collect_telemetry(
         swap_used_bytes: mem.swap_used_bytes,
         disk_free_bytes: cpu::volume_of(state_dir).map_or(0, |(_, free)| free),
         memory_pressure: apple::memory_pressure(),
-        events,
+        events: Vec::new(),
         errors,
     }
 }
@@ -432,6 +548,9 @@ impl Inventory {
                 .map_or(0, |a| a.unified_memory_total_bytes),
             cuda_runtime: cuda.unwrap_or_default(),
             wsl2_mirrored_networking: self.wsl.as_ref().is_some_and(wsl::WslInfo::mirrored),
+            boot_time_unix_s: sysinfo::System::boot_time().unwrap_or(0),
+            trainer_networks: crate::distributed::network::provisioned(),
+            rollout_network_helper: crate::roles::network::helper_installed(),
         }
     }
 }
@@ -462,6 +581,7 @@ impl Telemetry {
             memory_pressure: self.memory_pressure.unwrap_or(0.0),
             on_battery: false,
             battery_percent: 0,
+            gpu_events: self.events.iter().map(HwEvent::to_proto).collect(),
         }
     }
 }
@@ -520,11 +640,57 @@ mod tests {
         let t = collect_telemetry(&backends, &inv, Path::new("."));
         assert_eq!(t.gpus.iter().map(|s| s.index).collect::<Vec<_>>(), [0, 2]);
         assert_eq!(t.errors.len(), 1);
-        assert_eq!(t.events.len(), 1);
-        assert_eq!(t.events[0].kind, HwEventKind::DeviceLost);
         let pb = t.to_proto();
         assert_eq!(pb.gpus.len(), 2);
         assert!(pb.time.is_some());
+    }
+
+    #[test]
+    fn gpu_events_reach_the_core_and_the_attempts_once() {
+        let a = Arc::new(FakeHw::with_gpus(1, "Fake A100", 80 << 30));
+        let backends: Vec<Arc<dyn HwBackend>> = vec![a.clone()];
+        let events = GpuEvents::default();
+        let mut live = events.subscribe();
+        a.inject(Fault::DeviceLost { index: 0 });
+        events.pump(&backends);
+        events.pump(&backends);
+        events.queue(HwEvent::now(
+            "GPU-x",
+            HwEventKind::MemoryNotFreed {
+                used_bytes: 7,
+                baseline_bytes: 1,
+            },
+        ));
+        assert_eq!(live.try_recv().unwrap().kind, HwEventKind::DeviceLost);
+        assert!(
+            live.try_recv().is_err(),
+            "cleanup events stay with the core"
+        );
+        let mut t = collect_telemetry(&backends, &collect_inventory(&backends), Path::new("."));
+        t.events = events.take();
+        let pb = t.to_proto();
+        let kinds: Vec<_> = pb
+            .gpu_events
+            .iter()
+            .map(|e| (e.kind(), e.memory_used_bytes))
+            .collect();
+        use mrl_proto::agent::v1::GpuEventKind;
+        assert_eq!(
+            kinds,
+            [(GpuEventKind::Lost, 0), (GpuEventKind::MemoryNotFreed, 7)]
+        );
+        assert!(events.take().is_empty(), "taken once");
+    }
+
+    #[test]
+    fn nvidia_gpus_are_bound_by_uuid() {
+        let a: Arc<dyn HwBackend> = Arc::new(FakeHw::with_gpus(2, "Fake A100", 80 << 30));
+        let mut inv = collect_inventory(&[a]);
+        inv.gpus[0].vendor = GpuVendor::Amd;
+        assert_eq!(
+            visible_devices(&inv, &[1, 0, 9]),
+            ["GPU-fake-Fake-A100-1", "0", "9"]
+        );
     }
 
     #[test]

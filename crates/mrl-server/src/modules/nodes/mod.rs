@@ -95,8 +95,9 @@ impl Default for GatewayConfig {
             ssh_config: None,
             tailscale_program: PathBuf::from("tailscale"),
             cloudflared_program: PathBuf::from("cloudflared"),
-            heartbeat_interval_seconds: 10,
-            degraded_after_seconds: 30,
+            // Doc 07 §4.5: a 5 s heartbeat; three missed (15 s) make the machine DEGRADED.
+            heartbeat_interval_seconds: 5,
+            degraded_after_seconds: 15,
             offline_after_seconds: 60,
             health_check_seconds: 5,
             revocation_check_seconds: 15,

@@ -775,8 +775,8 @@ impl Link {
                 }
                 _ => spool.set_aside(m.seq)?,
             };
-            eprintln!(
-                "mrl-agent: CONTROL message {} is {size} bytes, over the {MAX_MESSAGE_BYTES}-byte limit; it was not sent and is kept at {}",
+            tracing::warn!(
+                "CONTROL message {} is {size} bytes, over the {MAX_MESSAGE_BYTES}-byte limit; it was not sent and is kept at {}",
                 m.seq,
                 kept.display()
             );
@@ -859,8 +859,8 @@ impl Link {
             while let Err(e) = link.save_outcome(generation, seq, &id, &outcome) {
                 failures = failures.saturating_add(1);
                 if failures == 1 || failures.is_multiple_of(20) {
-                    eprintln!(
-                        "mrl-agent: the result of command {id} is not saved yet (trying again): {}",
+                    tracing::warn!(
+                        "the result of command {id} is not saved yet (trying again): {}",
                         e.explain()
                     );
                 }
@@ -868,8 +868,8 @@ impl Link {
             }
             if let Err(e) = link.report_results() {
                 // Saved in the journal: the next heartbeat or ack spools it.
-                eprintln!(
-                    "mrl-agent: the result of command {id} is not sent yet: {}",
+                tracing::warn!(
+                    "the result of command {id} is not sent yet: {}",
                     e.explain()
                 );
             }
@@ -1231,9 +1231,16 @@ async fn control_lane(
         l,
         &out,
         &mut last,
-        Some(agent_message::Body::Inventory(inventory)),
+        Some(agent_message::Body::Inventory(inventory.clone())),
     )
     .await?;
+    let mut sent_inventory = inventory;
+    // A changed inventory (an admin set up a trainer network, a GPU came back) is sent again,
+    // so Link Doctor and placement see it without a reconnect.
+    let mut inventory_tick = tokio::time::interval_at(
+        tokio::time::Instant::now() + INVENTORY_EVERY,
+        INVENTORY_EVERY,
+    );
     let mut heartbeat = tokio::time::interval(Duration::from_secs(u64::from(
         core.heartbeat_interval_s.max(1),
     )));
@@ -1285,7 +1292,7 @@ async fn control_lane(
                             }
                             _ => {
                                 let why = r.failure.map(|f| f.message).unwrap_or_default();
-                                eprintln!("mrl-agent: certificate renewal failed ({why}); trying again in an hour");
+                                tracing::warn!("certificate renewal failed ({why}); trying again in an hour");
                                 renew.as_mut().reset(tokio::time::Instant::now() + Duration::from_secs(3600));
                             }
                         }
@@ -1312,6 +1319,16 @@ async fn control_lane(
                     h.push_back((seq, at));
                 }
             }
+            _ = inventory_tick.tick() => {
+                let ctx = l.ctx.clone();
+                let now = tokio::task::spawn_blocking(move || ctx.inventory().to_proto(ctx.state.root()))
+                    .await
+                    .map_err(|e| LinkError::Protocol(e.to_string()))?;
+                if inventory_changed(&sent_inventory, &now) {
+                    flush(l, &out, &mut last, Some(agent_message::Body::Inventory(now.clone()))).await?;
+                    sent_inventory = now;
+                }
+            }
             () = &mut renew, if pending_key.is_none() => {
                 let (key, csr) = crate::enroll::new_key()?;
                 pending_key = Some(key);
@@ -1320,6 +1337,20 @@ async fn control_lane(
             }
         }
     }
+}
+
+/// How often the CONTROL lane checks whether the inventory changed.
+const INVENTORY_EVERY: Duration = Duration::from_secs(300);
+
+/// True when `now` differs from `sent` in more than the free disk space (which moves all the
+/// time and is in every telemetry reading anyway).
+fn inventory_changed(
+    sent: &mrl_proto::agent::v1::Inventory,
+    now: &mrl_proto::agent::v1::Inventory,
+) -> bool {
+    let mut now = now.clone();
+    now.disk_free_bytes = sent.disk_free_bytes;
+    &now != sent
 }
 
 async fn data_lane(
@@ -1370,7 +1401,9 @@ async fn data_lane(
             () = stop.cancelled() => return Ok(Outcome::Stopped),
             m = next(&mut inbound) => { m?; }
             _ = tick.tick(), if lane == Lane::Telemetry => {
-                let t = crate::hw::collect_telemetry(&l.ctx.hw, &inventory, l.ctx.state.root());
+                let mut t = crate::hw::collect_telemetry(&l.ctx.hw, &inventory, l.ctx.state.root());
+                l.ctx.gpu_events.pump(&l.ctx.hw);
+                t.events = l.ctx.gpu_events.take();
                 batch.push(AgentMessage { body: Some(agent_message::Body::Telemetry(t.to_proto())), ..AgentMessage::default() });
             }
             () = wake.notified() => {}
@@ -1579,8 +1612,8 @@ pub async fn accept_tls(
             Some(done) = handshakes.join_next(), if !handshakes.is_empty() => {
                 match done {
                     Ok(Ok(tls_io)) if check(tls_io.get_ref().1) => return Ok(Some(tls_io)),
-                    Ok(Ok(_)) => eprintln!("mrl-agent: dropped a connection that is not from the MasterRL core"),
-                    Ok(Err(e)) => eprintln!("mrl-agent: {}", e.explain()),
+                    Ok(Ok(_)) => tracing::warn!("dropped a connection that is not from the MasterRL core"),
+                    Ok(Err(e)) => tracing::warn!("{}", e.explain()),
                     Err(_) => {}
                 }
             }
@@ -1699,8 +1732,8 @@ impl crate::registry::AgentService for GatewayService {
                 Ok(Some(id)) => id,
                 Ok(None) => {
                     if !warned {
-                        eprintln!(
-                            "mrl-agent: {} this machine has not joined the app yet; run `mrl-agent enroll --server <host:port> --token <token>`",
+                        tracing::warn!(
+                            "{} this machine has not joined the app yet; run `mrl-agent enroll --server <host:port> --token <token>`",
                             codes::NOT_ENROLLED
                         );
                         warned = true;
@@ -1728,7 +1761,7 @@ impl crate::registry::AgentService for GatewayService {
             // never mistaken for an interrupted one.
             if !reported {
                 if let Err(e) = link.report_interrupted() {
-                    eprintln!("mrl-agent: {}", e.explain());
+                    tracing::warn!("{}", e.explain());
                     failures = failures.saturating_add(1);
                     tokio::select! {
                         () = shutdown.cancelled() => break,
@@ -1787,7 +1820,7 @@ impl crate::registry::AgentService for GatewayService {
             let _ = watch.await;
             match outcome {
                 Ok(Outcome::Stopped) if moved => {
-                    eprintln!("mrl-agent: the core's address changed; connecting again");
+                    tracing::info!("the core's address changed; connecting again");
                     failures = 0;
                     continue;
                 }
@@ -1797,7 +1830,7 @@ impl crate::registry::AgentService for GatewayService {
                     continue;
                 }
                 Ok(Outcome::Closed) => {}
-                Err(e) => eprintln!("mrl-agent: link to the core: {}", e.explain()),
+                Err(e) => tracing::warn!("link to the core: {}", e.explain()),
             }
             failures = if started.elapsed() > Duration::from_secs(30) {
                 0
@@ -1816,6 +1849,19 @@ impl crate::registry::AgentService for GatewayService {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inventory_is_sent_again_when_setup_changes_not_when_disk_space_moves() {
+        let sent = mrl_proto::agent::v1::Inventory {
+            disk_free_bytes: 10,
+            ..Default::default()
+        };
+        let mut now = sent.clone();
+        now.disk_free_bytes = 9;
+        assert!(!inventory_changed(&sent, &now));
+        now.trainer_networks = vec!["mrl-trainers-ab".into()];
+        assert!(inventory_changed(&sent, &now));
+    }
 
     fn relay(n: u8) -> AgentMessage {
         AgentMessage {

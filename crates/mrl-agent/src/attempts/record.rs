@@ -86,6 +86,10 @@ pub struct AttemptRecord {
     /// saved so a re-adopted attempt (or one that ended while no agent ran) still has it.
     #[serde(default)]
     pub hw_events: Vec<crate::hw::HwEvent>,
+    /// GPU memory in use (bytes, by device uuid) just before the attempt started; cleanup
+    /// checks the GPUs return to it (Doc 07 §4.6).
+    #[serde(default)]
+    pub gpu_baseline: BTreeMap<String, u64>,
 }
 
 /// The tickets for one checkpoint.

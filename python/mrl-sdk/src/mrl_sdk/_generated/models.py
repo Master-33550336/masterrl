@@ -729,7 +729,7 @@ class CreatePool(TypedDict):
     """`POST /pools`."""
 
     attempt_lease_ttl_seconds: NotRequired[int | None]
-    """Attempt lease length, 10-3600 s (default 90)."""
+    """Attempt lease length, 10-3600 s (default 120; 600 for cloud_vm pools, Doc 20 item 12)."""
 
     flags: NotRequired[list[str]]
     """Flags."""

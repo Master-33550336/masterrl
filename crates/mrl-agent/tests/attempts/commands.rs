@@ -881,6 +881,7 @@ async fn windows_reports_a_surviving_worker_lost() {
         adhoc_uploads: Default::default(),
         peer_network: None,
         hw_events: Vec::new(),
+        gpu_baseline: Default::default(),
     };
     let job = ctx.state.job_dir("att_win");
     std::fs::create_dir_all(&job).unwrap();

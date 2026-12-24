@@ -143,6 +143,9 @@ fn main() -> ExitCode {
         eprintln!("{NAME}: choose a command; run `{NAME} --help` to see them");
         return ExitCode::from(2);
     };
+    if !matches!(command, Command::Run) {
+        mrl_agent::logging::init_cli();
+    }
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -190,6 +193,7 @@ async fn dispatch(config: Option<PathBuf>, command: Command) -> Result<ExitCode,
         }
         Command::Run => {
             let (cfg, _) = AgentConfig::load(config.as_deref())?;
+            mrl_agent::logging::init(&cfg.state_dir);
             // One agent per state folder, claimed before the cache opens or the PID file is
             // written, and held until the agent stops.
             let _writer = mrl_agent::envs::lock_state(&cfg.state_dir)?;

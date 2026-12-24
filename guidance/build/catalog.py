@@ -2085,6 +2085,31 @@ CATALOG: dict[str, Any] = {'schema_version': 1,
              'what_to_do': {'steps': ['Your running jobs are safe. Check the server address and '
                                       'your network, then try again.',
                                       'For SSH or Cloudflare, make sure your tunnel is running.']}},
+            {'code': 'MRL-LINK-932',
+             'title': 'These machines need a private trainer network first.',
+             'why': 'Training across machines on Linux or WSL2 runs inside a private network that '
+                    'an admin sets up once. The app does not run admin steps.',
+             'what_to_do': {'steps': ['Ask an admin of the named machine to create the private '
+                                      'trainer network that Link Doctor names.',
+                                      'Run Link Doctor again to confirm.'],
+                            'linux': ['The admin pins a user and a network namespace at '
+                                      '`/run/<name>/user` and `/run/<name>/net`. They reach the '
+                                      'other machine.']}},
+            {'code': 'MRL-LINK-933',
+             'title': 'Separate rollout machines need the rollout network helper.',
+             'why': 'Using one machine for rollouts and another for training needs a small helper '
+                    'that an admin installs once. The app does not run admin steps.',
+             'what_to_do': {'steps': ['Ask an admin of the named machine to install the rollout '
+                                      'network helper with a rule for both machine addresses.',
+                                      'Run Link Doctor again to confirm.']}},
+            {'code': 'MRL-LINK-934',
+             'title': 'The link between these machines will slow training.',
+             'why': "Each training step sends the model's changes between machines. On this link, "
+                    'sending takes as long as the computing or longer.',
+             'what_to_do': {'steps': ['Connect the machines with network cables instead of Wi-Fi.',
+                                      'Train a smaller model or use an adapter like LoRA, which '
+                                      'sends much less data.',
+                                      'Or train on one machine.']}},
             {'code': 'MRL-LINK-951',
              'title': 'Confirm you trust this team server.',
              'why': 'The app sends your sign-in to a team server only after you confirm its '
@@ -2362,6 +2387,22 @@ CATALOG: dict[str, Any] = {'schema_version': 1,
              'why': 'The machine stopped and the run could not restart safely on its own.',
              'what_to_do': {'steps': ['Open the run and check the last committed checkpoint before '
                                       'resuming.']}},
+            {'code': 'MRL-NODE-930',
+             'title': 'A GPU stopped responding and is set aside.',
+             'why': 'The GPU failed or vanished from the driver, so new work skips it until the '
+                    'machine restarts.',
+             'what_to_do': {'steps': ['Save your work on that machine, then restart it.',
+                                      'If the GPU fails again, check its power cables, cooling and '
+                                      'driver.'],
+                            'linux': ['Run `nvidia-smi -q` and look for errors on that GPU.']}},
+            {'code': 'MRL-NODE-931',
+             'title': 'A GPU kept memory after a job ended.',
+             'why': 'A finished job left memory in use on the GPU, so new work skips it until that '
+                    'memory is free.',
+             'what_to_do': {'steps': ['Stop any leftover program that still uses the GPU. The GPU '
+                                      'returns on its own once its memory is free.',
+                                      'If the memory stays in use, restart the machine.'],
+                            'linux': ['Run `nvidia-smi` to see which programs use the GPU.']}},
             {'code': 'MRL-PERM-001',
              'title': "Your role doesn't allow this action.",
              'why': 'Each project role can do a set list of things. This action needs a different '

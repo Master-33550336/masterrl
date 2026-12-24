@@ -250,7 +250,7 @@ impl PlacementStrategy for SingleNodePacking {
     fn place(&self, demand: &Demand, nodes: &[NodeCapacity], hints: &PlacementHints) -> Fit {
         if let Some(r) = demand.roles.iter().find(|r| r.replicas > 1) {
             return Fit::Never(format!(
-                "The `{}` role asks for {} machines, but MasterRL runs a job on one machine for now. Ask for 1 machine with more GPUs.",
+                "The `{}` role asks for {} machines, but this job runs on one machine. Ask for 1 machine.",
                 r.role, r.replicas
             ));
         }

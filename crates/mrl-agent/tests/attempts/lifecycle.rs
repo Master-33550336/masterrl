@@ -896,6 +896,7 @@ async fn orphaned_job(
         adhoc_uploads: Default::default(),
         peer_network: None,
         hw_events: Vec::new(),
+        gpu_baseline: Default::default(),
     };
     (rec, orphan)
 }
@@ -1230,6 +1231,7 @@ fn old_record(
         adhoc_uploads: Default::default(),
         peer_network: None,
         hw_events: Vec::new(),
+        gpu_baseline: Default::default(),
     }
 }
 

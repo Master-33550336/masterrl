@@ -324,9 +324,13 @@ async fn leases(core: &Core) -> Result<(), SchedError> {
     .await?;
     let grace = core.cfg.lease_grace_seconds as f64;
     let expired: Vec<(Uuid, Uuid)> = sqlx::query_as(
-        "SELECT org_id, id FROM job_attempts WHERE state IN ('LAUNCHING','RUNNING')
-           AND lease_expires_at < now() - make_interval(secs => $1)
-         ORDER BY lease_expires_at LIMIT 200",
+        // ε = max(grace, 2 % of the pool's lease) (Doc 07 §4.5), so long WAN leases tolerate
+        // clock-rate drift too.
+        "SELECT a.org_id, a.id FROM job_attempts a WHERE a.state IN ('LAUNCHING','RUNNING')
+           AND a.lease_expires_at < now() - make_interval(secs => GREATEST($1, 0.02 * COALESCE(
+             (SELECT max(extract(epoch from p.attempt_lease_ttl)) FROM resource_reservations r
+                JOIN compute_pools p ON p.id = r.pool_id WHERE r.attempt_id = a.id), 0)::float8))
+         ORDER BY a.lease_expires_at LIMIT 200",
     )
     .bind(grace)
     .fetch_all(core.db.pool())
@@ -1200,12 +1204,16 @@ async fn hold_and_launch(
     if row.job_state()? != JobState::Queued || row.state_version != snapshot.state_version {
         return Ok(None);
     }
+    // A slow link is allowed but explained (ADR-032): the reason stays on the job's timeline.
     let placed = JobTransitions::apply(
         &mut tx,
         &row,
         JobEvent::Place,
         Owner::Scheduler,
-        JobChange::default(),
+        JobChange {
+            reason: gang.and_then(crate::modules::gang::Plan::link_warning),
+            ..JobChange::default()
+        },
     )
     .await?;
     sqlx::query("UPDATE jobs SET pool_id = $3 WHERE id = $1 AND org_id = $2")
