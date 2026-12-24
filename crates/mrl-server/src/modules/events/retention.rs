@@ -1,4 +1,6 @@
-//! Retention: outbox rows older than 7 days once every consumer is past them;
+//! Retention: outbox rows older than 7 days once every consumer is past them, except the
+//! job and attempt events of a run that still exists (the run timeline reads them) and events
+//! parked for some consumer (kept until replayed or dismissed through their alert);
 //! `processed_events` older than 14 days once their consumer's cursor is past the event
 //! (an event delivered early for aggregate order keeps its dedup row until then); recovered
 //! failure rows older than 14 days; expired idempotency keys.
@@ -31,7 +33,18 @@ pub async fn sweep(db: &Db, consumers: &[&str]) -> Result<Swept, DbError> {
          WHERE o.created_at < now() - interval '7 days'
            AND (NOT EXISTS (SELECT 1 FROM slowest)
                 OR (o.xid, o.id) <= ((SELECT (xid::text)::xid8 FROM slowest),
-                                     (SELECT id FROM slowest)))",
+                                     (SELECT id FROM slowest)))
+           -- ponytail: a run's job events stay in the outbox for the run's life (Doc 20
+           -- item 11); a few rows per attempt. Copy them to a run table if the outbox grows.
+           AND NOT EXISTS (
+             SELECT 1 FROM jobs j JOIN runs r ON r.id = j.run_id
+             WHERE j.id = CASE o.aggregate_kind
+               WHEN 'job' THEN o.aggregate_id
+               WHEN 'attempt' THEN (SELECT a.job_id FROM job_attempts a WHERE a.id = o.aggregate_id)
+             END)
+           AND NOT EXISTS (
+             SELECT 1 FROM outbox_failures f
+             WHERE f.event_id = o.event_id AND f.quarantined_at IS NOT NULL)",
     )
     .bind(consumers)
     .execute(db.pool())

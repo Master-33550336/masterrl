@@ -1224,6 +1224,11 @@ pub const REGISTRY: &[(ErrorCode, &str)] = &[
         code(ErrorFamily::Rwd, 923),
         "This judge reward version was made before judges were pinned.",
     ),
+    // Gap fixes, events part (984-987).
+    (
+        code(ErrorFamily::State, 984),
+        "Only alerts about set-aside events can be replayed.",
+    ),
     // Architecture fix pass, agent workstream (930-934).
     (
         code(ErrorFamily::Node, 930),

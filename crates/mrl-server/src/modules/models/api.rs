@@ -10,6 +10,7 @@ use super::store::{self, hex, model_cols, version_cols, ModelRow, VersionRow};
 use super::{codes, gates, Models};
 use crate::app::AppState;
 use crate::error::{ApiError, ErrorCode};
+use crate::http::filter::{self, Field, ListQuery};
 use crate::http::pagination::{Page, PageQuery};
 use crate::modules::jobs::{scope, JobsError};
 use crate::modules::runs::experiments::project_scope;
@@ -315,10 +316,20 @@ fn hide(e: JobsError, kind: &str) -> JobsError {
     }
 }
 
+/// `?filter=` fields of `GET /projects/{prj}/models`.
+const MODEL_FIELDS: &[Field] = &[
+    Field::text("name", "name"),
+    Field::text("family", "family"),
+    Field::text("created_by", "created_by"),
+    Field::time("created_at", "created_at"),
+];
+
 /// `GET /projects/{prj}/models`.
+///
+/// `filter` fields: `name`, `family`, `created_by` (text) and `created_at` (time).
 #[utoipa::path(get, path = "/projects/{prj}/models", operation_id = "list_models", tag = "models",
-    params(("prj" = String, Path, description = "Project id, `prj_…`."), PageQuery),
-    responses((status = 200, description = "The project's models, newest first.", body = Page<ModelInfo>),
+    params(("prj" = String, Path, description = "Project id, `prj_…`."), PageQuery, ListQuery),
+    responses((status = 200, description = "The project's models, newest first unless `order_by` says otherwise.", body = Page<ModelInfo>),
               (status = 404, description = "No such project.", body = crate::error::Problem)))]
 pub async fn list_models(
     State(state): State<AppState>,
@@ -326,23 +337,36 @@ pub async fn list_models(
     ctx: RequestContext,
     Path(prj): Path<String>,
     Query(q): Query<PageQuery>,
+    Query(l): Query<ListQuery>,
 ) -> Result<Json<Page<ModelInfo>>, JobsError> {
     let (org, project) = project_scope(&state, &ctx, &models.projects, &prj, "models.read").await?;
     let page = q.resolve()?;
     let after = scope::after::<ModelId>(&page, |m| m.as_uuid())?;
-    let rows: Vec<ModelRow> = sqlx::query_as(concat!(
-        "SELECT ",
-        model_cols!(),
-        " FROM models WHERE org_id = $1 AND project_id = $2
-           AND ($3::uuid IS NULL OR id < $3) ORDER BY id DESC LIMIT $4"
-    ))
-    .bind(org)
-    .bind(project)
-    .bind(after)
-    .bind(page.fetch() as i64)
-    .fetch_all(models.db.pool())
-    .await
-    .map_err(crate::db::DbError::from)?;
+    let (cond, newest) = l.resolve(MODEL_FIELDS, 5)?;
+    let (cmp, dir) = filter::order(newest);
+    let sql = format!(
+        concat!(
+            "SELECT ",
+            model_cols!(),
+            " FROM models WHERE org_id = $1 AND project_id = $2
+               AND ($3::uuid IS NULL OR id {cmp} $3) AND {cond} ORDER BY id {dir} LIMIT $4"
+        ),
+        cmp = cmp,
+        cond = cond.condition,
+        dir = dir,
+    );
+    let mut query = sqlx::query_as::<_, ModelRow>(sqlx::AssertSqlSafe(sql))
+        .bind(org)
+        .bind(project)
+        .bind(after)
+        .bind(page.fetch() as i64);
+    for b in cond.binds {
+        query = query.bind(b);
+    }
+    let rows: Vec<ModelRow> = query
+        .fetch_all(models.db.pool())
+        .await
+        .map_err(crate::db::DbError::from)?;
     let (rows, next) = scope::cut(rows, &page, |m| ModelId::from_uuid(m.id).to_string());
     Ok(Json(Page {
         items: rows.iter().map(model_view).collect(),

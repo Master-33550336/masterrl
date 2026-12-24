@@ -28,8 +28,25 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** `POST /alerts/{alr}:ack` and `POST /alerts/{alr}:resolve`. */
+    /** `POST /alerts/{alr}:ack`, `POST /alerts/{alr}:resolve` and `POST /alerts/{alr}:replay`. */
     post: operations['ack_alert'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/alerts/{alr}:replay': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Deliver an `events.parked` alert's set-aside events again (409 MRL-STATE-984 for other alerts). */
+    post: operations['replay_alert'];
     delete?: never;
     options?: never;
     head?: never;
@@ -1208,7 +1225,10 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** `GET /jobs` */
+    /**
+     * `GET /jobs`
+     * @description `filter` fields: `state`, `kind`, `created_by` (text) and `created_at` (time).
+     */
     get: operations['list_jobs'];
     put?: never;
     post?: never;
@@ -1995,7 +2015,11 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** `GET /projects/{prj}/datasets`. */
+    /**
+     * `GET /projects/{prj}/datasets`.
+     * @description `filter` fields: `name`, `license`, `sensitivity`, `eval_set`, `created_by` (text) and
+     *     `created_at`, `updated_at` (time).
+     */
     get: operations['list_datasets'];
     put?: never;
     /** `POST /projects/{prj}/datasets`. */
@@ -2131,7 +2155,10 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** `GET /projects/{prj}/models`. */
+    /**
+     * `GET /projects/{prj}/models`.
+     * @description `filter` fields: `name`, `family`, `created_by` (text) and `created_at` (time).
+     */
     get: operations['list_models'];
     put?: never;
     /**
@@ -2365,7 +2392,11 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** `GET /projects/{prj}/runs` */
+    /**
+     * `GET /projects/{prj}/runs`
+     * @description `filter` fields: `state`, `kind`, `algorithm_id`, `name`, `created_by`, `failure_class`
+     *     (text) and `created_at` (time).
+     */
     get: operations['list_runs'];
     put?: never;
     /**
@@ -11090,6 +11121,42 @@ export interface operations {
       };
     };
   };
+  replay_alert: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description `alr_…` */
+        alr: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['AlertView'];
+        };
+      };
+      /** @description No such alert */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The alert is resolved (MRL-STATE-220) */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+    };
+  };
   resolve_alert: {
     parameters: {
       query?: never;
@@ -14064,10 +14131,20 @@ export interface operations {
       query?: {
         /** @description `next_cursor` from the previous page. */
         cursor?: string;
+        /**
+         * @description Filter expression, like `state in (RUNNING,QUEUED) and created_at >= "2026-01-31T00:00:00Z"`.
+         *     The operation lists the fields it takes.
+         */
+        filter?: string;
         /** @description Only jobs of this kind, like `TRAIN`. */
         kind?: string;
         /** @description Page size, 1–200 (default 50). */
         limit?: string;
+        /**
+         * @description `created_at desc` (default, newest first) or `created_at asc`. Keep it the same while
+         *     paging.
+         */
+        order_by?: string;
         /** @description Only jobs in this project (`prj_…`). */
         project?: string;
         /** @description Only jobs in this state, like `QUEUED`. */
@@ -14079,7 +14156,7 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description A page of jobs, newest first. */
+      /** @description A page of jobs, newest first unless `order_by` says otherwise. */
       200: {
         headers: {
           [name: string]: unknown;
@@ -15945,8 +16022,18 @@ export interface operations {
       query?: {
         /** @description `next_cursor` from the previous page. */
         cursor?: string;
+        /**
+         * @description Filter expression, like `state in (RUNNING,QUEUED) and created_at >= "2026-01-31T00:00:00Z"`.
+         *     The operation lists the fields it takes.
+         */
+        filter?: string;
         /** @description Page size, 1–200 (default 50). */
         limit?: string;
+        /**
+         * @description `created_at desc` (default, newest first) or `created_at asc`. Keep it the same while
+         *     paging.
+         */
+        order_by?: string;
       };
       header?: never;
       path: {
@@ -15957,7 +16044,7 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description The project's datasets, newest first. */
+      /** @description The project's datasets, newest first unless `order_by` says otherwise. */
       200: {
         headers: {
           [name: string]: unknown;
@@ -16506,8 +16593,18 @@ export interface operations {
       query?: {
         /** @description `next_cursor` from the previous page. */
         cursor?: string;
+        /**
+         * @description Filter expression, like `state in (RUNNING,QUEUED) and created_at >= "2026-01-31T00:00:00Z"`.
+         *     The operation lists the fields it takes.
+         */
+        filter?: string;
         /** @description Page size, 1–200 (default 50). */
         limit?: string;
+        /**
+         * @description `created_at desc` (default, newest first) or `created_at asc`. Keep it the same while
+         *     paging.
+         */
+        order_by?: string;
       };
       header?: never;
       path: {
@@ -16518,7 +16615,7 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description The project's models, newest first. */
+      /** @description The project's models, newest first unless `order_by` says otherwise. */
       200: {
         headers: {
           [name: string]: unknown;
@@ -17171,8 +17268,15 @@ export interface operations {
         cursor?: string;
         /** @description Only runs in this experiment (`exp_…`). */
         experiment?: string;
+        /** @description Filter expression, like `state in (RUNNING,QUEUED) and algorithm_id = "sft"`. */
+        filter?: string;
         /** @description Page size, 1–200 (default 50). */
         limit?: string;
+        /**
+         * @description `created_at desc` (default, newest first) or `created_at asc`. Keep it the same while
+         *     paging.
+         */
+        order_by?: string;
         /** @description Only runs whose job is in this state, like `REJECTED`. */
         state?: string;
       };
@@ -17185,7 +17289,7 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description A page of runs, newest first. */
+      /** @description A page of runs, newest first unless `order_by` says otherwise. */
       200: {
         headers: {
           [name: string]: unknown;

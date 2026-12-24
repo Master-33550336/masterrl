@@ -1,4 +1,4 @@
-//! P22 alert tests: lifecycle, access and node health alerts.
+//! P22 alert tests: lifecycle, access, node health alerts and parked-event alerts.
 //! Part of the telemetry integration tests (`super` holds the world and seeding helpers).
 
 use super::{seed_run, Seeded, Who, World};
@@ -241,4 +241,70 @@ async fn node_health_events_open_and_resolve_node_alerts() {
     assert_eq!(first["scope_id"], NodeId::from_uuid(node).to_string());
     assert_eq!(first["state"], "RESOLVED");
     assert_eq!(first["resolved_by"], "system");
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL (just dev)"]
+async fn only_parked_event_alerts_replay_and_resolving_one_dismisses_its_events() {
+    let w = World::solo().await;
+    let s = seed_run(&w.db, Uuid::nil(), json!({})).await;
+    let run_alert = AlertId::from_uuid(fire(&w, &s, "safety.plateau", Severity::Warning).await);
+    let no = w
+        .post(
+            Who::Solo,
+            &format!("/api/v1/alerts/{run_alert}:replay"),
+            json!({}),
+        )
+        .await;
+    assert_eq!(no.status, 409, "{}", no.text());
+    assert_eq!(no.json()["code"], "MRL-STATE-984");
+
+    // A parked event of consumer `picky` (no org) and its alert.
+    let event = Uuid::now_v7();
+    w.db.write_events(&[crate::pg::event("job", event, 1)])
+        .await;
+    w.db.seed(&format!(
+        "INSERT INTO outbox_failures (consumer, event_id, outbox_id, attempts, last_error, quarantined_at)
+           SELECT 'picky', event_id, id, 5, 'boom', now() FROM outbox_events WHERE aggregate_id = '{event}'"
+    ))
+    .await;
+    let mut tx = w.db.db().begin().await.unwrap_or_else(|e| panic!("{e}"));
+    let parked = AlertSink::fire(
+        &mut tx,
+        &NewAlert {
+            org: Uuid::nil(),
+            project: None,
+            scope: AlertScope::System,
+            source: "system",
+            code: "events.parked".into(),
+            severity: Severity::Error,
+            title: "A background step kept failing, so its events were set aside.".into(),
+            details: json!({"consumer": "picky", "parked": 1}),
+            dedup_key: "events:parked:picky".into(),
+        },
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{e}"));
+    tx.commit().await.unwrap_or_else(|e| panic!("{e}"));
+    let parked = AlertId::from_uuid(parked);
+    let done = w
+        .post(
+            Who::Solo,
+            &format!("/api/v1/alerts/{parked}:resolve"),
+            json!({}),
+        )
+        .await;
+    assert_eq!(
+        (done.status, done.json()["state"].as_str()),
+        (200, Some("RESOLVED"))
+    );
+    assert_eq!(w.db.count("outbox_failures").await, 0, "dismissed");
+    let late = w
+        .post(
+            Who::Solo,
+            &format!("/api/v1/alerts/{parked}:replay"),
+            json!({}),
+        )
+        .await;
+    assert_eq!(late.json()["code"], "MRL-STATE-220");
 }

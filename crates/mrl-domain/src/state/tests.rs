@@ -218,18 +218,6 @@ machine_tests! {
         ("OFFLINE", "node.drain_started", "DRAINING"),
         ("DRAINING", "node.decommissioned", "DECOMMISSIONED"),
     ];
-    deployment_revision_table: DeploymentRevision => [
-        ("PENDING", "deployment_revision.started", "STARTING"),
-        ("STARTING", "deployment_revision.became_healthy", "HEALTHY"),
-        ("STARTING", "deployment_revision.failed", "FAILED"),
-        ("HEALTHY", "deployment_revision.degraded", "DEGRADED"),
-        ("DEGRADED", "deployment_revision.became_healthy", "HEALTHY"),
-        ("HEALTHY", "deployment_revision.drain_started", "DRAINING"),
-        ("DEGRADED", "deployment_revision.drain_started", "DRAINING"),
-        ("HEALTHY", "deployment_revision.rolled_back", "ROLLED_BACK"),
-        ("DEGRADED", "deployment_revision.rolled_back", "ROLLED_BACK"),
-        ("DRAINING", "deployment_revision.stopped", "STOPPED"),
-    ];
     policy_version_table: PolicyVersion => [
         ("PROPOSED", "policy_version.transfer_started", "TRANSFERRING"),
         ("PROPOSED", "policy_version.aborted", "ABORTED"),
@@ -286,13 +274,6 @@ machine_tests! {
         ("ENABLED", "engine_version.revoked", "REVOKED"),
         ("DISABLED", "engine_version.revoked", "REVOKED"),
     ];
-    feedback_item_table: FeedbackItem => [
-        ("PENDING", "feedback_item.assigned", "IN_PROGRESS"),
-        ("IN_PROGRESS", "feedback_item.released", "PENDING"),
-        ("IN_PROGRESS", "feedback_item.completed", "DONE"),
-        ("DONE", "feedback_item.disputed", "DISPUTED"),
-        ("DISPUTED", "feedback_item.resolved", "RESOLVED"),
-    ];
 }
 
 #[test]
@@ -345,9 +326,9 @@ fn states_parse_display_and_serialize_by_wire_name() {
     let err = "Running".parse::<JobState>().map_err(|e| e.to_string());
     assert_eq!(err, Err("`Running` is not a job state".into()));
     let err = "x"
-        .parse::<DeploymentRevisionState>()
+        .parse::<DatasetVersionState>()
         .map_err(|e| e.to_string());
-    assert_eq!(err, Err("`x` is not a deployment revision state".into()));
+    assert_eq!(err, Err("`x` is not a dataset version state".into()));
 }
 
 #[test]
@@ -364,12 +345,17 @@ fn errors_read_plainly() {
         wrong,
         Err("a job that is QUEUED can't take the step `job.completed`".into())
     );
-    let multi =
-        FeedbackItem::can_transition(FeedbackItemState::Pending, FeedbackItemEvent::Resolve)
-            .map_err(|e| e.to_string());
+    let multi = DatasetVersion::can_transition(
+        DatasetVersionState::Ingesting,
+        DatasetVersionEvent::PassValidation,
+    )
+    .map_err(|e| e.to_string());
     assert_eq!(
         multi,
-        Err("a feedback item that is PENDING can't take the step `feedback_item.resolved`".into())
+        Err(
+            "a dataset version that is INGESTING can't take the step `dataset_version.validated`"
+                .into()
+        )
     );
 }
 
@@ -381,14 +367,12 @@ fn owner_names_are_snake_case_and_unique() {
         Owner::ArtifactsVerifier,
         Owner::Artifacts,
         Owner::Nodes,
-        Owner::Deployments,
         Owner::WeightSync,
         Owner::Models,
         Owner::Promotions,
         Owner::Datasets,
         Owner::Rewards,
         Owner::Engines,
-        Owner::Feedback,
     ];
     let names: BTreeSet<String> = all.iter().map(Owner::to_string).collect();
     assert_eq!(names.len(), all.len());
@@ -423,7 +407,6 @@ fn every_machine_snapshot() -> std::fmt::Result {
     render::<JobAttempt>(&mut out)?;
     render::<Checkpoint>(&mut out)?;
     render::<Node>(&mut out)?;
-    render::<DeploymentRevision>(&mut out)?;
     render::<PolicyVersion>(&mut out)?;
     render::<Reservation>(&mut out)?;
     render::<ModelVersion>(&mut out)?;
@@ -431,7 +414,6 @@ fn every_machine_snapshot() -> std::fmt::Result {
     render::<DatasetVersion>(&mut out)?;
     render::<RewardVersion>(&mut out)?;
     render::<EngineVersion>(&mut out)?;
-    render::<FeedbackItem>(&mut out)?;
     insta::assert_snapshot!(out);
     Ok(())
 }
@@ -518,7 +500,6 @@ proptest! {
         walk::<JobAttempt>(JobAttempt::INITIAL, &s)?;
         walk::<Checkpoint>(Checkpoint::INITIAL, &s)?;
         walk::<Node>(Node::INITIAL, &s)?;
-        walk::<DeploymentRevision>(DeploymentRevision::INITIAL, &s)?;
         walk::<PolicyVersion>(PolicyVersion::INITIAL, &s)?;
         walk::<Reservation>(Reservation::INITIAL, &s)?;
         walk::<ModelVersion>(ModelVersion::INITIAL, &s)?;
@@ -527,6 +508,5 @@ proptest! {
         walk::<RewardVersion>(RewardVersion::INITIAL, &s)?;
         walk::<EngineVersion>(EngineVersion::INITIAL, &s)?;
         walk::<EngineVersion>(EngineVersion::initial_state(true), &s)?;
-        walk::<FeedbackItem>(FeedbackItem::INITIAL, &s)?;
     }
 }

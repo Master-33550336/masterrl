@@ -54,8 +54,31 @@ paths:
     post:
       tags:
       - alerts
-      summary: '`POST /alerts/{alr}:ack` and `POST /alerts/{alr}:resolve`.'
+      summary: '`POST /alerts/{alr}:ack`, `POST /alerts/{alr}:resolve` and `POST /alerts/{alr}:replay`.'
       operationId: ack_alert
+      parameters:
+      - name: alr
+        in: path
+        description: '`alr_…`'
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AlertView'
+        '404':
+          description: No such alert
+        '409':
+          description: The alert is resolved (MRL-STATE-220)
+  /api/v1/alerts/{alr}:replay:
+    post:
+      tags:
+      - alerts
+      summary: Deliver an `events.parked` alert's set-aside events again (409 MRL-STATE-984 for other alerts).
+      operationId: replay_alert
       parameters:
       - name: alr
         in: path
@@ -2458,6 +2481,7 @@ paths:
       tags:
       - jobs
       summary: '`GET /jobs`'
+      description: '`filter` fields: `state`, `kind`, `created_by` (text) and `created_at` (time).'
       operationId: list_jobs
       parameters:
       - name: limit
@@ -2490,9 +2514,25 @@ paths:
         required: false
         schema:
           type: string
+      - name: filter
+        in: query
+        description: |-
+          Filter expression, like `state in (RUNNING,QUEUED) and created_at >= "2026-01-31T00:00:00Z"`.
+          The operation lists the fields it takes.
+        required: false
+        schema:
+          type: string
+      - name: order_by
+        in: query
+        description: |-
+          `created_at desc` (default, newest first) or `created_at asc`. Keep it the same while
+          paging.
+        required: false
+        schema:
+          type: string
       responses:
         '200':
-          description: A page of jobs, newest first.
+          description: A page of jobs, newest first unless `order_by` says otherwise.
           content:
             application/json:
               schema:
@@ -4017,6 +4057,9 @@ paths:
       tags:
       - datasets
       summary: '`GET /projects/{prj}/datasets`.'
+      description: |-
+        `filter` fields: `name`, `license`, `sensitivity`, `eval_set`, `created_by` (text) and
+        `created_at`, `updated_at` (time).
       operationId: list_datasets
       parameters:
       - name: prj
@@ -4037,9 +4080,25 @@ paths:
         required: false
         schema:
           type: string
+      - name: filter
+        in: query
+        description: |-
+          Filter expression, like `state in (RUNNING,QUEUED) and created_at >= "2026-01-31T00:00:00Z"`.
+          The operation lists the fields it takes.
+        required: false
+        schema:
+          type: string
+      - name: order_by
+        in: query
+        description: |-
+          `created_at desc` (default, newest first) or `created_at asc`. Keep it the same while
+          paging.
+        required: false
+        schema:
+          type: string
       responses:
         '200':
-          description: The project's datasets, newest first.
+          description: The project's datasets, newest first unless `order_by` says otherwise.
           content:
             application/json:
               schema:
@@ -4540,6 +4599,7 @@ paths:
       tags:
       - models
       summary: '`GET /projects/{prj}/models`.'
+      description: '`filter` fields: `name`, `family`, `created_by` (text) and `created_at` (time).'
       operationId: list_models
       parameters:
       - name: prj
@@ -4560,9 +4620,25 @@ paths:
         required: false
         schema:
           type: string
+      - name: filter
+        in: query
+        description: |-
+          Filter expression, like `state in (RUNNING,QUEUED) and created_at >= "2026-01-31T00:00:00Z"`.
+          The operation lists the fields it takes.
+        required: false
+        schema:
+          type: string
+      - name: order_by
+        in: query
+        description: |-
+          `created_at desc` (default, newest first) or `created_at asc`. Keep it the same while
+          paging.
+        required: false
+        schema:
+          type: string
       responses:
         '200':
-          description: The project's models, newest first.
+          description: The project's models, newest first unless `order_by` says otherwise.
           content:
             application/json:
               schema:
@@ -5141,6 +5217,9 @@ paths:
       tags:
       - runs
       summary: '`GET /projects/{prj}/runs`'
+      description: |-
+        `filter` fields: `state`, `kind`, `algorithm_id`, `name`, `created_by`, `failure_class`
+        (text) and `created_at` (time).
       operationId: list_runs
       parameters:
       - name: prj
@@ -5173,9 +5252,23 @@ paths:
         required: false
         schema:
           type: string
+      - name: filter
+        in: query
+        description: Filter expression, like `state in (RUNNING,QUEUED) and algorithm_id = "sft"`.
+        required: false
+        schema:
+          type: string
+      - name: order_by
+        in: query
+        description: |-
+          `created_at desc` (default, newest first) or `created_at asc`. Keep it the same while
+          paging.
+        required: false
+        schema:
+          type: string
       responses:
         '200':
-          description: A page of runs, newest first.
+          description: A page of runs, newest first unless `order_by` says otherwise.
           content:
             application/json:
               schema:
