@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Button } from '@mrl/ui';
+import { Button, MaturityBadge } from '@mrl/ui';
 import { getGoal, getRecipe } from '../../../../../guidance/build/index.js';
 import { mrl } from '../../app/session';
 import { GuidedData } from '../guided/GuidedData';
+import { isExperimentalPlan } from '../settings/experimental';
 import { Failure, linkClass } from '../../app/shared';
 import { applyGuidedPlan, object, text } from '../training/draft';
 import { ModelStep } from '../training/steps';
@@ -13,7 +14,7 @@ const goal = getGoal('checkable-answers');
 const recipe = getRecipe('grpo-verifiable');
 
 function Guided({ version }: { version: string }) {
-  const { project, draft, onChange } = useTrainingDraft();
+  const { project, draft, onChange, capabilities, experimental } = useTrainingDraft();
   const [open, show] = useState(false);
   const [chosen, choose] = useState('');
   const model = text(draft.base_model_version_id);
@@ -77,10 +78,15 @@ function Guided({ version }: { version: string }) {
           <Failure error={plans.error} />
           {plans.isLoading && <p role="status">Finding plans for your machines…</p>}
           {plans.data?.plans.map((plan, i) => {
+            // Plans on an experimental engine offer stay hidden unless the workspace allows them.
+            const flagged = isExperimentalPlan(capabilities.data?.items, plan);
+            if (flagged && !experimental) return null;
             const candidate = plan.recipe_id === recipe.id ? plan.submission : null;
             return (
               <div key={i} className="grid justify-items-start gap-2">
-                <strong>{plan.machine}</strong>
+                <strong>
+                  {plan.machine} {flagged && <MaturityBadge level="experimental" />}
+                </strong>
                 {candidate ? (
                   <>
                     <p>

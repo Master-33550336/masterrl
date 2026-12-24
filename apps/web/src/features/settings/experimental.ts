@@ -21,6 +21,12 @@ export function experimentalOn(
   return value === true || (Array.isArray(value) && !!workspace && value.includes(workspace));
 }
 
+/** Whether `workspace` in `org` offers experimental methods; off until known or unreadable. */
+export function useWorkspaceExperimental(org: string | undefined, workspace: string | undefined) {
+  const settings = useOrgSettings(org);
+  return experimentalOn(settings.data?.experimental_methods, workspace);
+}
+
 /**
  * Whether `project`'s workspace offers experimental methods (Doc 05 §18: hidden unless the
  * workspace enables them). Off until known, and off when the settings can't be read, since the
@@ -32,6 +38,18 @@ export function useExperimentalMethods(project: string) {
   const has = (w: (typeof orgs)[number]['workspaces'][number]) =>
     w.projects.some((p) => p.id === project);
   const org = orgs.find((o) => o.workspaces.some(has));
-  const settings = useOrgSettings(org?.id);
-  return experimentalOn(settings.data?.experimental_methods, org?.workspaces.find(has)?.id);
+  return useWorkspaceExperimental(org?.id, org?.workspaces.find(has)?.id);
+}
+
+/** Whether a guided plan runs its method on an engine that offers it only as experimental. */
+export function isExperimentalPlan(
+  items: readonly Schemas['CapabilityItem'][] | undefined,
+  plan: Pick<Schemas['GuidedPlan'], 'method' | 'engine'>,
+) {
+  return !!items?.some(
+    (i) =>
+      i.maturity === 'experimental' &&
+      i.algorithm === plan.method &&
+      i.engine + '@' + i.version === plan.engine,
+  );
 }

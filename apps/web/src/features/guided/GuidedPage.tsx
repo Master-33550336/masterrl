@@ -4,6 +4,7 @@ import { Button, Dialog, MaturityBadge, PageHeader } from '@mrl/ui';
 import { catalog, getGoal, getTerm } from '../../../../../guidance/build/index.js';
 import { mrl, type Schemas } from '../../app/session';
 import { Failure, Project, panel } from '../../app/shared';
+import { isExperimentalPlan } from '../settings/experimental';
 import { applyGuidedPlan, object, text } from '../training/draft';
 import { RunCheck, StartRun, TrainingDraft, useTrainingDraft } from '../training/TrainingDraft';
 import { ModelStep } from '../training/steps';
@@ -29,12 +30,7 @@ function processor(plan: Schemas['GuidedPlan']) {
 function Guide() {
   const { project, draft, onChange, checked, capabilities, experimental } = useTrainingDraft();
   const experimentalPlan = (plan: Schemas['GuidedPlan']) =>
-    !!capabilities.data?.items.some(
-      (i) =>
-        i.maturity === 'experimental' &&
-        i.algorithm === plan.method &&
-        i.engine + '@' + i.version === plan.engine,
-    );
+    isExperimentalPlan(capabilities.data?.items, plan);
   const [step, setStep] = useState(1);
   const [reward, setReward] = useState('');
   const [machinePlans, setMachinePlans] = useState<Schemas['GuidedPlan'][]>([]);
