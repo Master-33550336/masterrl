@@ -3132,3 +3132,42 @@ async fn a_slow_rehash_runs_in_the_background() {
     assert_eq!(env.state(ckpt).await, "CORRUPT");
     env.stop().await;
 }
+
+/// GB-4 (review B): a re-hash that fails for a storage reason answers with that error, and
+/// for `FAILED_FOR` every use (the scheduler's admission polls) gets it again without a new
+/// read, instead of 988 and a fresh full read each time.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL (just test-integration)"]
+async fn a_failing_store_is_reported_not_rehashed_again() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let env = Env::start().await;
+    env.running_run(json!({})).await;
+    let ckpt = env.engine.checkpoint(10, false, &[]);
+    env.wait_state(ckpt, "COMMITTED").await;
+    let key = env.object(ckpt, "weights").await;
+    let file = env._dirs.path().join("objects").join(&key);
+    assert!(file.is_file(), "{}", file.display());
+    let mode = |m| std::fs::set_permissions(&file, std::fs::Permissions::from_mode(m)).unwrap();
+    // The bytes can't be read (a storage error, not a missing file).
+    mode(0o000);
+    let e = env
+        .service
+        .require_full_verification(ckpt)
+        .await
+        .unwrap_err();
+    assert_ne!(e.code(), "MRL-STATE-988", "{e}");
+    assert_ne!(e.code(), "MRL-STORE-011", "{e}");
+    // Readable again, but the failure answers for itself for a while: no new read.
+    mode(0o644);
+    let again = env
+        .service
+        .require_verified_within(ckpt, Duration::ZERO)
+        .await
+        .unwrap_err();
+    assert_eq!(again.to_string(), e.to_string());
+    let row = env.service.find(ckpt).await.unwrap().unwrap();
+    assert_eq!(row.state, "COMMITTED");
+    assert_ne!(row.verification_level.as_deref(), Some("full_rehash"));
+    env.stop().await;
+}

@@ -1283,6 +1283,11 @@ impl CheckpointService {
             match running.get(&row.id) {
                 Some(done) => done.clone(),
                 None => {
+                    // A re-hash that just failed answers again without reading anything, so a
+                    // caller that polls (the scheduler's admission) sees the real error.
+                    if let Some(e) = recent_failure(row.id) {
+                        return Err(e.into());
+                    }
                     let (tx, rx) = tokio::sync::watch::channel(None);
                     running.insert(row.id, rx.clone());
                     let (db, row) = (self.db.clone(), row.clone());
@@ -1292,11 +1297,13 @@ impl CheckpointService {
                             Ok(_slot) => rehash_row(&db, &store, &row).await.map(|_| ()),
                             Err(e) => Err(seam("checkpoints", e)),
                         };
+                        let result = result.map_err(Rehash::from);
                         if let Err(e) = &result {
-                            tracing::warn!(checkpoint = %row.id, code = e.code(), "checkpoint re-hash: {e}");
+                            tracing::warn!(checkpoint = %row.id, "checkpoint re-hash failed: {e:?}");
                         }
+                        remember(row.id, &result);
                         drop(running);
-                        let _ = tx.send(Some(result.map_err(Rehash::from)));
+                        let _ = tx.send(Some(result));
                     });
                     rx
                 }
@@ -2023,11 +2030,48 @@ impl From<Rehash> for JobsError {
     }
 }
 
-/// Takes its checkpoint out of [`VERIFYING`] when dropped, a panic included.
+/// Re-hashes that failed for a reason a new read may not fix (storage, credentials, a crash),
+/// with when. Within [`FAILED_FOR`] a use gets the same error instead of a new full read.
+static FAILED: std::sync::LazyLock<std::sync::Mutex<HashMap<Uuid, (std::time::Instant, Rehash)>>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// How long a failed re-hash answers for itself before a use reads the checkpoint again.
+pub const FAILED_FOR: Duration = Duration::from_secs(60);
+
+fn recent_failure(id: Uuid) -> Option<Rehash> {
+    let mut failed = FAILED.lock().unwrap_or_else(|e| e.into_inner());
+    failed.retain(|_, (at, _)| at.elapsed() < FAILED_FOR);
+    failed.get(&id).map(|(_, e)| e.clone())
+}
+
+/// Records a finished re-hash. A mismatch (CORRUPT) or a change (next use reads the new
+/// files) is decided by the database, so only other failures are kept.
+fn remember(id: Uuid, result: &Result<(), Rehash>) {
+    let mut failed = FAILED.lock().unwrap_or_else(|e| e.into_inner());
+    match result {
+        Err(e @ Rehash::Other(_)) => {
+            failed.insert(id, (std::time::Instant::now(), e.clone()));
+        }
+        _ => {
+            failed.remove(&id);
+        }
+    }
+}
+
+/// Takes its checkpoint out of [`VERIFYING`] when dropped, a panic included (then it is
+/// remembered as failed).
 struct Running(Uuid);
 
 impl Drop for Running {
     fn drop(&mut self) {
+        if std::thread::panicking() {
+            remember(
+                self.0,
+                &Err(Rehash::Other(
+                    "the checkpoint check stopped before it finished".into(),
+                )),
+            );
+        }
         VERIFYING
             .lock()
             .unwrap_or_else(|e| e.into_inner())
