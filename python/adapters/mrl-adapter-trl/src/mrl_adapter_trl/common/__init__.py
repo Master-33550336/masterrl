@@ -78,9 +78,10 @@ def detect_device() -> Device:
 
     if torch.cuda.is_available():
         props = torch.cuda.get_device_properties(0)
-        return Device(
-            "cuda", props.name, torch.cuda.is_bf16_supported(), props.total_memory / 2**30
-        )
+        # Native bf16 only: the default also counts emulation, which says yes on a T4, where
+        # bf16 training then fails. Those GPUs train in fp16 instead.
+        bf16 = torch.cuda.is_bf16_supported(including_emulation=False)
+        return Device("cuda", props.name, bf16, props.total_memory / 2**30)
     if torch.backends.mps.is_available():
         return Device("mps", "Apple GPU", bf16=False)
     return Device("cpu", "CPU", bf16=False)

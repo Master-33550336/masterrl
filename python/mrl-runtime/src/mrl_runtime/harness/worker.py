@@ -519,7 +519,7 @@ class Harness:
             ),
             self.manifest.namespaces,
         )
-        samples = SampleEmitter(ctx.staging_dir, self.redactor, self.session.max_message_bytes)
+        samples = SampleEmitter(self.redactor, self.session.max_message_bytes)
         loop = self._loop
         done: asyncio.Future[BaseException | None] = loop.create_future()
 
@@ -588,7 +588,7 @@ class Harness:
             self.engine.request_cancel()
             self._limit_deadline(self._settings.cancel_grace_s)
 
-    async def _handle(
+    async def _handle(  # noqa: PLR0912 (one case per engine event)
         self, event: EngineEvent, mapper: MetricsMapper, samples: SampleEmitter
     ) -> None:
         assert self.session is not None
@@ -620,7 +620,8 @@ class Harness:
                     self.session.send(batch)
             case Samples():
                 if primary:
-                    self.session.send(samples.batch(event))
+                    for batch in samples.batches(event):
+                        self.session.send(batch)
             case PolicyVersion() | RewardStats() | RolloutBatch():
                 self._send_rl_event(event)
             case CheckpointReady():

@@ -1,6 +1,7 @@
 """Bounded scorer batching and file validation."""
 
 import json
+import time
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 
@@ -12,24 +13,38 @@ from mrl_rewards.types import RewardSample
 
 def test_batches_order_timeout_and_recovery():
     calls = []
-    gate = Event()
+    entered, gate = Event(), Event()
 
     def infer(samples):
-        gate.wait(timeout=3)
+        entered.set()
+        assert gate.wait(10)
         calls.append(len(samples))
         return [float(s.prompt) for s in samples]
 
-    batch = Batcher(infer, timeout=0.05)
+    # The stuck-inference watchdog (2 x timeout) is armed when an inference starts. A long
+    # timeout keeps it far away, so the test never depends on how fast threads wake up.
+    batch = Batcher(infer, timeout=10)
     samples = [RewardSample(str(i), "g", str(i), "x", 1, "stop") for i in range(8)]
     try:
-        with pytest.raises(TimeoutError):
-            batch(samples[0])
-        gate.set()
-        batch.timeout = 3
-        with ThreadPoolExecutor(8) as pool:
-            assert list(pool.map(batch, samples)) == list(range(8))
-        assert max(calls) > 1
+        with ThreadPoolExecutor(9) as pool:
+            busy = pool.submit(batch, samples[0])
+            assert entered.wait(10)
+            batch.timeout = 0.05
+            with pytest.raises(TimeoutError):
+                batch(samples[1])  # waits behind the busy inference and expires
+            batch.timeout = 10
+            results = pool.map(batch, samples)
+            deadline = time.monotonic() + 10
+            while batch.queue.qsize() < 9:  # the expired call and all 8 new ones
+                assert time.monotonic() < deadline
+                time.sleep(0.01)
+            gate.set()
+            assert busy.result() == 0
+            assert list(results) == list(range(8))
+        # The expired call never ran; the queued calls ran in bounded batches of 8.
+        assert calls == [1, 7, 1]
     finally:
+        gate.set()
         batch.close()
     assert not batch.thread.is_alive()
 

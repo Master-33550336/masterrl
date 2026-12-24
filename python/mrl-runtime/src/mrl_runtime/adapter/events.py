@@ -54,7 +54,7 @@ class RolloutSample:
 
 @dataclass(frozen=True)
 class Samples:
-    """Sampled and size-capped by the adapter; the harness redacts and overflows to files."""
+    """Sampled and size-capped by the adapter; the harness redacts and splits them."""
 
     step: int
     items: tuple[RolloutSample, ...]

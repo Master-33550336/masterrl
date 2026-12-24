@@ -476,6 +476,20 @@ async fn placement_of(db: &Db, res: &ReservationRow) -> Result<Placement, SchedE
     })
 }
 
+/// Launches that may stage a rollout archive (Doc 06 §2.4), so the job spec says whether
+/// the run's data allows it: every rewarded (RL) run, including a colocated trainer with
+/// no rollout role, gang launches and rollout companions.
+fn archives_rollouts(plan: &LaunchPlan) -> bool {
+    (plan.launch.barrier && plan.launch.engine_name != "trl-distributed")
+        || plan
+            .launch
+            .roles
+            .iter()
+            .any(|r| matches!(r.kind.as_str(), "rollout" | "rollout_server"))
+        || serde_json::from_str::<Value>(&plan.launch.job_spec_json)
+            .is_ok_and(|spec| spec["reward"].is_object())
+}
+
 /// Builds the launch for `attempt` on `res` through the launch chain.
 pub(crate) async fn plan(
     core: &Core,
@@ -553,14 +567,7 @@ pub(crate) async fn plan(
             "No training engine or environment is chosen for this job yet, so it can't start. Submit it again once its method has an installed engine.".into(),
         )));
     }
-    if let Some(run) = job.run_id.filter(|_| {
-        (plan.launch.barrier && plan.launch.engine_name != "trl-distributed")
-            || plan
-                .launch
-                .roles
-                .iter()
-                .any(|r| matches!(r.kind.as_str(), "rollout" | "rollout_server"))
-    }) {
+    if let Some(run) = job.run_id.filter(|_| archives_rollouts(&plan)) {
         let allowed: bool = sqlx::query_scalar("SELECT rollout_archive_allowed($1, $2)")
             .bind(job.org_id)
             .bind(run)
@@ -1212,4 +1219,23 @@ pub(crate) async fn current(
     let attempt = JobTransitions::lock_attempt(&mut tx, org, a).await?;
     tx.rollback().await?;
     Ok(attempt.map(|a| (row, a)))
+}
+
+#[cfg(test)]
+mod archive_tests {
+    use super::*;
+
+    #[test]
+    fn a_colocated_rewarded_trainer_gets_the_archive_flag() {
+        let mut plan = LaunchPlan::default();
+        plan.launch.roles.push(RoleLaunch {
+            kind: "trainer".into(),
+            ..RoleLaunch::default()
+        });
+        plan.launch.job_spec_json = json!({"algorithm": "sft"}).to_string();
+        assert!(!archives_rollouts(&plan));
+        plan.launch.job_spec_json =
+            json!({"algorithm": "grpo", "reward": {"version_id": "rwdv_1"}}).to_string();
+        assert!(archives_rollouts(&plan));
+    }
 }
