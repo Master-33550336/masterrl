@@ -82,7 +82,8 @@ test('first run: welcome, sign in, check this computer', async () => {
     timeout: 120_000,
   });
   await page.getByRole('button', { name: 'Start using MasterRL' }).click();
-  await expect(page.getByRole('heading', { level: 1, name: 'Welcome to MasterRL' })).toBeVisible();
+  // Onboarding ends in Guided training (Doc 25 §2, audit G-5); later launches open Home.
+  await expect(page.getByRole('heading', { level: 1, name: 'Guided training' })).toBeVisible();
   expect(page.url()).not.toContain('token');
 });
 
