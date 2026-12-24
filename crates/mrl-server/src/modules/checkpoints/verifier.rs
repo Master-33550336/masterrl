@@ -20,7 +20,7 @@ use uuid::Uuid;
 /// 1. the attempt committed a final checkpoint, or exited with its committed resume checkpoint at the step budget;
 /// 2. every metric the run config names in `metrics.required`, and every `required: true`
 ///    metric of the pinned engine's method manifest, was reported (Doc 05 §6);
-/// 3. its step equals the planned steps (`common.max_steps`, when set), unless the engine
+/// 3. its step equals the planned steps (`common.max_steps` or `engine.max_steps`, when set), unless the engine
 ///    recorded an early stop (`early_stop ≥ 1` in the checkpoint's metrics).
 ///
 /// Anything else fails the job with VERIFICATION_FAILED. Other job kinds: abstains.
@@ -112,10 +112,13 @@ fn require_metrics(resolved: &mut Value, names: Vec<String>) {
     }
 }
 
+/// The step budget the resolved config sets: `common.max_steps`, or `engine.max_steps` where the
+/// engine keeps it (TRL, MLX). The resolver moves a value given at the other place
+/// (`x-mrl-alias`), so only one of them is set (GB-2).
 fn planned_steps(resolved: &Value) -> Option<i64> {
-    resolved
-        .pointer("/common/max_steps")
-        .and_then(Value::as_i64)
+    ["/common/max_steps", "/engine/max_steps"]
+        .iter()
+        .find_map(|p| resolved.pointer(p).and_then(Value::as_i64))
 }
 
 #[derive(PartialEq, sqlx::FromRow)]
@@ -179,9 +182,19 @@ async fn final_evidence(
     .await?;
     let mut resumed = false;
     if checkpoint.is_none() {
-        if let (Some(budget), Some(exit)) =
-            (planned_steps(&resolved).filter(|step| *step >= 0), &exit)
-        {
+        // A run budgeted in epochs has no step setting: the engine's own count of planned
+        // steps (its last progress report, like TRL's `max_steps`) stands in (GB-2).
+        let budget =
+            match planned_steps(&resolved) {
+                Some(steps) => Some(steps),
+                None => sqlx::query_scalar(
+                    "SELECT total_steps FROM run_progress WHERE run_id = $1 AND total_steps > 0",
+                )
+                .bind(run)
+                .fetch_optional(&mut *conn)
+                .await?,
+            };
+        if let (Some(budget), Some(exit)) = (budget.filter(|step| *step >= 0), &exit) {
             let reported = exit
                 .exit_report
                 .as_ref()
@@ -550,5 +563,21 @@ mod tests {
             judge(Some(&ckpt(3, json!({}))), &Value::Null),
             Verification::Verified
         );
+    }
+
+    /// GB-2: TRL and MLX keep the step budget in the engine block.
+    #[test]
+    fn the_engine_block_step_budget_counts() {
+        let cfg = json!({"engine": {"max_steps": 10, "learning_rate": 0.0001}});
+        assert_eq!(planned_steps(&cfg), Some(10));
+        assert!(is_failed(
+            &judge(Some(&ckpt(7, json!({}))), &cfg),
+            "step 7 of 10"
+        ));
+        assert_eq!(
+            judge(Some(&ckpt(10, json!({}))), &cfg),
+            Verification::Verified
+        );
+        assert_eq!(planned_steps(&json!({"engine": {"max_steps": null}})), None);
     }
 }

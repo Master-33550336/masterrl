@@ -755,3 +755,34 @@ fn inline_rollout_requires_the_exact_provider_and_keeps_only_the_pinned_trainer(
             .any(|p| p.message.contains("In-process rollout")));
     }
 }
+
+/// GC-8 (ADR-048): single-machine multi-GPU training is not in 1.0, so every first-party
+/// engine that runs on a GPU takes at most one per machine, and the matcher refuses more.
+#[test]
+fn first_party_gpu_engines_refuse_two_gpus_on_one_machine() {
+    for name in ["trl", "mlx", "lmeval"] {
+        let m = bundle(name).engine.unwrap();
+        assert_eq!(
+            m.spec.hardware.as_ref().and_then(|h| h.max_gpus),
+            Some(1),
+            "{name}"
+        );
+    }
+    let b = bundle("trl");
+    let enabled = [HardwareClass::Nvidia].into();
+    let engine = Engine {
+        manifest: b.engine.as_ref().unwrap(),
+        enabled: &enabled,
+        nodes: None,
+        schemas: &b.schemas,
+    };
+    let too_many = |gpus| {
+        let mut req = accepted_sft();
+        req.hardware.gpus = gpus;
+        check(engine, &req).into_iter().any(|p| {
+            p.code == Cap::NoEngineForHardware.code() && p.message.contains("at most 1 GPU")
+        })
+    };
+    assert!(too_many(2));
+    assert!(!too_many(1));
+}

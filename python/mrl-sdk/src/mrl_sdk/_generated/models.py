@@ -2288,6 +2288,10 @@ class ExperimentSessions(TypedDict):
     sessions: list[ExperimentSession]
 
 
+ExperimentalMethods = dict[str, Any]
+"""Where experimental methods (manifest `maturity: experimental`) may be picked."""
+
+
 class ExportModel(TypedDict):
     """`POST /model-versions/{mv}:export` body."""
 
@@ -4477,6 +4481,23 @@ class OrgPage(TypedDict):
     """Pass as `cursor` for the next page; `null` on the last page."""
 
 
+class OrgSettings(TypedDict):
+    """Org settings."""
+
+    etag: str
+    """The `ETag` of these settings; send it as `If-Match` to change them safely."""
+
+    experimental_methods: ExperimentalMethods
+    """Experimental methods are hidden and refused (MRL-CAP-022) outside these workspaces."""
+
+
+class OrgSettingsPatch(TypedDict):
+    """The org settings to change."""
+
+    experimental_methods: ExperimentalMethods
+    """Experimental methods are hidden and refused (MRL-CAP-022) outside these workspaces."""
+
+
 Os = Literal["linux", "macos"]
 """Operating systems the agent runs on."""
 
@@ -4782,6 +4803,16 @@ class ProjectPage(TypedDict):
 
     next_cursor: NotRequired[str | None]
     """Pass as `cursor` for the next page; `null` on the last page."""
+
+
+class PromoteCheckpoint(TypedDict):
+    """`POST /checkpoints/{ckpt}:promote` body (S08-T06 `{model, name?}`). Give one of the two;"""
+
+    model: NotRequired[str | None]
+    """An existing model of the project (`mdl_…`) to add the new version to."""
+
+    name: NotRequired[str | None]
+    """The model by name, created when missing."""
 
 
 class Promotion(TypedDict):
@@ -7492,6 +7523,7 @@ __all__ = [
     "ExperimentPlan",
     "ExperimentSession",
     "ExperimentSessions",
+    "ExperimentalMethods",
     "ExportModel",
     "ExportTarget",
     "FeedbackAgreement",
@@ -7608,6 +7640,8 @@ __all__ = [
     "NodeViewPage",
     "Org",
     "OrgPage",
+    "OrgSettings",
+    "OrgSettingsPatch",
     "Os",
     "PartTicket",
     "PhaseComparison",
@@ -7634,6 +7668,7 @@ __all__ = [
     "Problem",
     "Project",
     "ProjectPage",
+    "PromoteCheckpoint",
     "Promotion",
     "PromotionApproval",
     "PromotionBaselineRule",

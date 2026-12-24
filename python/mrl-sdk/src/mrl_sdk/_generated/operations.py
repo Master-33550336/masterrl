@@ -1757,6 +1757,14 @@ OPERATIONS: dict[str, Operation] = {
         ("Last-Event-ID",),
         False,
     ),
+    "org_settings": Operation(
+        "GET",
+        "/api/v1/orgs/{org}/settings",
+        ("org",),
+        (),
+        (),
+        False,
+    ),
     "pause_run": Operation(
         "POST",
         "/api/v1/runs/{run}:pause",
@@ -1811,7 +1819,7 @@ OPERATIONS: dict[str, Operation] = {
         ("ckpt",),
         (),
         (),
-        False,
+        True,
     ),
     "publish_reward_version": Operation(
         "POST",
@@ -2024,6 +2032,14 @@ OPERATIONS: dict[str, Operation] = {
         ),
         (),
         (),
+        True,
+    ),
+    "set_org_settings": Operation(
+        "PATCH",
+        "/api/v1/orgs/{org}/settings",
+        ("org",),
+        (),
+        ("If-Match",),
         True,
     ),
     "set_value": Operation(

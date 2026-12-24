@@ -396,8 +396,9 @@ export interface paths {
     /**
      * `POST /checkpoints/{ckpt}:promote` (P23's route; `row` is authorized for
      *     `checkpoints.read` in `scope`): after a full re-hash, the checkpoint's safetensors model
-     *     files become a new EXPERIMENTAL version of the model named after the run, inspected by an
-     *     import job (which copies the files, so checkpoint retention can't take them away).
+     *     files become a new EXPERIMENTAL version of the chosen model (`body`; default: the model
+     *     named after the run), inspected by an import job (which copies the files, so checkpoint
+     *     retention can't take them away).
      */
     post: operations['promote_checkpoint'];
     delete?: never;
@@ -417,7 +418,9 @@ export interface paths {
     put?: never;
     /**
      * `POST /checkpoints/{ckpt}:verify` (axum sees `/checkpoints/{ckpt}` with the action in the
-     *     segment): re-reads every stored byte (`full_rehash`).
+     *     segment): re-reads every stored byte (`full_rehash`) in the background. 200 when it finished
+     *     within a few seconds; 202 while it still runs (poll `GET /checkpoints/{ckpt}` until
+     *     `verified_at` changes or the state is CORRUPT).
      */
     post: operations['verify_checkpoint'];
     delete?: never;
@@ -1890,6 +1893,26 @@ export interface paths {
     options?: never;
     head?: never;
     patch?: never;
+    trace?: never;
+  };
+  '/api/v1/orgs/{org}/settings': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get: operations['org_settings'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    /**
+     * Replace the settings named in the body. Workspaces must belong to the org. With
+     *     `If-Match`, a change made since that `ETag` was read answers 412.
+     */
+    patch: operations['set_org_settings'];
     trace?: never;
   };
   '/api/v1/orgs/{org}/workspaces': {
@@ -5637,6 +5660,8 @@ export interface components {
        */
       version: number;
     };
+    /** @description Where experimental methods (manifest `maturity: experimental`) may be picked. */
+    ExperimentalMethods: boolean | string[];
     ExperimentCall: {
       arguments: {
         [key: string]: unknown;
@@ -7706,6 +7731,18 @@ export interface components {
       /** @description Slug, unique on this core. */
       slug: string;
     };
+    /** @description Org settings. */
+    OrgSettings: {
+      /** @description The `ETag` of these settings; send it as `If-Match` to change them safely. */
+      etag: string;
+      /** @description Experimental methods are hidden and refused (MRL-CAP-022) outside these workspaces. */
+      experimental_methods: components['schemas']['ExperimentalMethods'];
+    };
+    /** @description The org settings to change. */
+    OrgSettingsPatch: {
+      /** @description Experimental methods are hidden and refused (MRL-CAP-022) outside these workspaces. */
+      experimental_methods: components['schemas']['ExperimentalMethods'];
+    };
     /**
      * @description Operating systems the agent runs on.
      * @enum {string}
@@ -8941,6 +8978,16 @@ export interface components {
       slug: string;
       /** @description `ws_…`. */
       workspace_id: string;
+    };
+    /**
+     * @description `POST /checkpoints/{ckpt}:promote` body (S08-T06 `{model, name?}`). Give one of the two;
+     *     an empty body adds the version to the model named after the run.
+     */
+    PromoteCheckpoint: {
+      /** @description An existing model of the project (`mdl_…`) to add the new version to. */
+      model?: string | null;
+      /** @description The model by name, created when missing. */
+      name?: string | null;
     };
     /** @description A promotion request. */
     Promotion: {
@@ -11943,9 +11990,14 @@ export interface operations {
       };
       cookie?: never;
     };
-    requestBody?: never;
+    /** @description The target model; empty: the model named after the run. */
+    requestBody?: {
+      content: {
+        'application/json': components['schemas']['PromoteCheckpoint'] | null;
+      };
+    };
     responses: {
-      /** @description The new IMPORTING version, in the model named after the run. */
+      /** @description The new IMPORTING version, in the chosen model. */
       202: {
         headers: {
           [name: string]: unknown;
@@ -11954,8 +12006,26 @@ export interface operations {
           'application/json': components['schemas']['ModelVersionInfo'];
         };
       };
-      /** @description Not COMMITTED, its bytes changed, or no safetensors weights (MRL-MODEL-265). */
+      /** @description No such model in this project. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Not COMMITTED, its bytes changed, still being verified (MRL-STATE-988), or no safetensors weights (MRL-MODEL-265). */
       409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Problem'];
+        };
+      };
+      /** @description Both `model` and `name`, or a bad name. */
+      422: {
         headers: {
           [name: string]: unknown;
         };
@@ -11979,6 +12049,15 @@ export interface operations {
     responses: {
       /** @description The checkpoint afterwards: COMMITTED at `full_rehash`, or CORRUPT with the reason. */
       200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CheckpointInfo'];
+        };
+      };
+      /** @description Still re-reading the files in the background: the checkpoint as it is now. */
+      202: {
         headers: {
           [name: string]: unknown;
         };
@@ -15571,6 +15650,102 @@ export interface operations {
         };
       };
       409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  org_settings: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description `org_…` */
+        org: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          /** @description Send as `If-Match` to change the settings. */
+          ETag?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['OrgSettings'];
+        };
+      };
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  set_org_settings: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description The `ETag` from the last read. */
+        'If-Match'?: string | null;
+      };
+      path: {
+        /** @description `org_…` */
+        org: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['OrgSettingsPatch'];
+      };
+    };
+    responses: {
+      200: {
+        headers: {
+          /** @description The new `ETag`. */
+          ETag?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['OrgSettings'];
+        };
+      };
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Problem'];
+        };
+      };
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Problem'];
+        };
+      };
+      /** @description `If-Match` is stale. */
+      412: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Problem'];
+        };
+      };
+      422: {
         headers: {
           [name: string]: unknown;
         };

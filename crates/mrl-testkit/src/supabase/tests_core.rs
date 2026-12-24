@@ -1272,6 +1272,18 @@ async fn every_route_answers_by_role_in_team_mode() {
         ),
         (
             Method::GET,
+            format!("/api/v1/orgs/{org}/settings"),
+            Action::TenancyRead,
+            None,
+        ),
+        (
+            Method::PATCH,
+            format!("/api/v1/orgs/{org}/settings"),
+            Action::TenancyManageOrg,
+            Some(json!({"experimental_methods": false})),
+        ),
+        (
+            Method::GET,
             format!("/api/v1/orgs/{org}/workspaces"),
             Action::TenancyRead,
             None,
@@ -2796,6 +2808,7 @@ async fn every_route_answers_by_role_in_team_mode() {
             ("PUT", p) if p.ends_with("/value") => &[204],
             ("DELETE", p) if p.starts_with("/api/v1/secrets/") => &[204],
             ("GET", path) if path.contains("/models:resolve-hub?") => &[422],
+            ("PATCH", p) if p.starts_with("/api/v1/orgs/") && p.ends_with("/settings") => &[200],
             ("GET", _) => &[200],
             _ => &[],
         }

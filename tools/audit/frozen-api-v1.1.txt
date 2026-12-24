@@ -66,6 +66,7 @@ GET /api/v1/models/{mdl}
 GET /api/v1/models/{mdl}/versions
 GET /api/v1/nodes/{node}
 GET /api/v1/orgs
+GET /api/v1/orgs/{org}/settings
 GET /api/v1/orgs/{org}/workspaces
 GET /api/v1/pools
 GET /api/v1/pools/{pool}/nodes
@@ -131,6 +132,7 @@ PATCH /api/v1/datasets/{ds}
 PATCH /api/v1/eval-suites/{evs}
 PATCH /api/v1/experiments/{exp}
 PATCH /api/v1/jobs/{job}
+PATCH /api/v1/orgs/{org}/settings
 POST /api/v1/alerts/{alr}:ack
 POST /api/v1/alerts/{alr}:replay
 POST /api/v1/alerts/{alr}:resolve

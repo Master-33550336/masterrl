@@ -119,7 +119,7 @@ impl ModelsModule {
     components(schemas(api::ModelInfo, api::NewModel, api::ModelVersionInfo, api::ModelVersionScope, api::ModelSourceDocs, jobs::HubRevision,
                        api::ModelFileInfo, api::ModelLicense, api::ModelVersionAction,
                        jobs::ImportModel, jobs::ImportSource, jobs::MergeAdapter,
-                       jobs::ExportModel, jobs::ExportTarget, jobs::ModelExportJob)),
+                       jobs::ExportModel, jobs::ExportTarget, jobs::ModelExportJob, jobs::PromoteCheckpoint)),
     tags((name = "models", description = "Models and immutable model versions."))
 )]
 struct Doc;

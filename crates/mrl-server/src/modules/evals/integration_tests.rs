@@ -2709,3 +2709,93 @@ async fn p32_ready_evaluations_are_mirrored_once_and_failures_retry_later() {
         "the guarded target was never called"
     );
 }
+
+/// GB-4: an evaluation of a checkpoint whose full re-hash is still running waits in the
+/// queue (an admission hold: no attempt, no retry spent) and is admitted once it is done.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL"]
+async fn p32_an_evaluation_waits_for_its_checkpoint_rehash() {
+    use mrl_domain::ids::CheckpointId;
+    use mrl_server::modules::evals::launch::CheckpointVerified;
+    use mrl_server::modules::scheduler::pipeline::{
+        Admission, AdmissionPolicy, PoolInfo, QueuedJob,
+    };
+
+    let env = env().await;
+    let suite = env.suite("checkpoint-rehash", false).await;
+    let version = suite["versions"][0]["id"].as_str().unwrap();
+    let (status, source) = env.start(version, "checkpoint-source").await;
+    assert_eq!(status, 201, "{source}");
+    let eval = env.finishing(source["id"].as_str().unwrap()).await;
+    let checkpoint = env.final_checkpoint(eval, "sample").await;
+    let (status, started) = env
+        .call(
+            Method::POST,
+            &format!("/api/v1/projects/{}/evaluations", env.prj),
+            &env.owner,
+            Some(json!({"suite_version_id": version,
+                "checkpoint_id": CheckpointId::from_uuid(checkpoint)})),
+        )
+        .await;
+    assert_eq!(status, 201, "{started}");
+    let run: RunId = started["run_id"].as_str().unwrap().parse().unwrap();
+    let job: Uuid = sqlx::query_scalar("SELECT id FROM jobs WHERE run_id = $1")
+        .bind(run.as_uuid())
+        .fetch_one(env.core.db.pool())
+        .await
+        .unwrap();
+    let mut tx = env.core.db.db().begin().await.unwrap();
+    let row = JobTransitions::lock(&mut tx, env.org.as_uuid(), job)
+        .await
+        .unwrap()
+        .unwrap();
+    drop(tx);
+    let queued = QueuedJob {
+        job: row,
+        ahead_in_project: 0,
+    };
+    let pool = PoolInfo {
+        id: Uuid::nil(),
+        org_id: None,
+        name: "local".into(),
+        provider_kind: "agent".into(),
+        flags: vec![],
+        scheduling_policy: json!({}),
+        lease_ttl: std::time::Duration::from_secs(60),
+    };
+    let policy = CheckpointVerified(env.core.db.db().clone());
+
+    // Hold the source run's lock: the re-hash can't record its result yet.
+    let source_run: Uuid = sqlx::query_scalar("SELECT run_id FROM checkpoints WHERE id = $1")
+        .bind(checkpoint)
+        .fetch_one(env.core.db.pool())
+        .await
+        .unwrap();
+    let mut hold = env.core.db.db().begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM runs WHERE id = $1 FOR UPDATE")
+        .bind(source_run)
+        .execute(&mut *hold)
+        .await
+        .unwrap();
+    match policy.admit(&queued, &pool).await.unwrap() {
+        Admission::Hold { code, .. } => assert_eq!(code, "MRL-STATE-988"),
+        other => panic!("{other:?}"),
+    }
+    hold.rollback().await.unwrap();
+    let mut admitted = false;
+    for _ in 0..100 {
+        if policy.admit(&queued, &pool).await.unwrap() == Admission::Admit {
+            admitted = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert!(admitted, "admitted once the checkpoint was re-hashed");
+    let level: Option<String> =
+        sqlx::query_scalar("SELECT verification_level FROM checkpoints WHERE id = $1")
+            .bind(checkpoint)
+            .fetch_one(env.core.db.pool())
+            .await
+            .unwrap();
+    assert_eq!(level.as_deref(), Some("full_rehash"));
+}

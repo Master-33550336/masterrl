@@ -59,6 +59,8 @@ pub mod codes {
     pub const NOT_COMMITTED: ErrorCode = code(ErrorFamily::State, 230);
     /// The checkpoint is still needed (final result, resume point, parent of a run).
     pub const IN_USE: ErrorCode = code(ErrorFamily::Conflict, 230);
+    /// Every byte is still being re-read in the background (gap GB-4); try again shortly.
+    pub const VERIFYING: ErrorCode = code(ErrorFamily::State, 988);
     /// Stored files don't match their list (reused from P08).
     pub const FILES_MISMATCH: ErrorCode = code(ErrorFamily::Store, 11);
 }
