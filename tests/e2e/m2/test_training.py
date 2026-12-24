@@ -301,6 +301,14 @@ def test_cpu_probe_resolves_modes_for_an_nvidia_target(tmp_path, reward, train, 
     asyncio.run(probe())
 
 
+def check_archive(batch, staging, *, allowed):
+    """A colocated trainer stages the Doc 06 §2.4 archive only when the core allows it."""
+    assert batch.HasField("staged_archive") == allowed
+    if allowed:
+        path = staging / "rollouts" / str(batch.policy_version_min) / f"{batch.batch_no}.parquet"
+        assert batch.staged_archive.size == path.stat().st_size
+
+
 def composite_policy():
     policy = copy.deepcopy(POLICY)
     policy["spec"]["components"] = [
@@ -327,6 +335,7 @@ def test_worker_commits_and_resumes_rl(tmp_path, reward, train):
             "reward": reward[1],
             "policy_version_base": base,
             "parent_policy_version": parent,
+            "rollout_archive_allowed": base == 0,
         }
         paths = {"model": str(MODEL), "train": str(train)}
         if checkpoint:
@@ -384,6 +393,7 @@ def test_worker_commits_and_resumes_rl(tmp_path, reward, train):
             check_components(agent, step - 1, reward[1]["policy"])
             assert batch.rollout_batch.policy_version_min == base
             assert dict(batch.rollout_batch.lag_histogram) == {0: 2}
+            check_archive(batch.rollout_batch, staging, allowed=base == 0)
             return latest, folder
         finally:
             await agent.close()

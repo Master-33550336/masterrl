@@ -26,9 +26,10 @@ treats every answer as untrusted.
   policy's value and `resolution="FALLBACK_APPLIED"`. Groups whose samples are all masked
   are counted (`rl/reward/groups_dropped`). Adapters apply their engine's mask semantics.
 - **State:** the client owns its running statistics (per-component mean/std, the batch
-  counter) and hands them out as `state_dict()` for `rl_state.json`; the service keeps its
-  own `zscore_running` normalizer for the life of the attempt (the protocol has no field to
-  carry it).
+  counter) and the `zscore_running` normalizer state, and hands them out as `state_dict()`
+  for `rl_state.json`. The service holds no normalizer between calls: the client sends the
+  state with each Score call (`mrl-normalizer-state-bin` metadata) and keeps the updated
+  state from the reply trailer, so a retry, resume or branch continues the same statistics.
 - **Metrics** per batch through `emit` (names from Doc 06 §5.3, all live):
   `rl/reward/mean`, `rl/reward/failure_rate`, `rl/reward/timeout_rate`,
   `rl/reward/fallback_rate`, `rl/reward/masked_rate`, `rl/reward/groups_dropped`,

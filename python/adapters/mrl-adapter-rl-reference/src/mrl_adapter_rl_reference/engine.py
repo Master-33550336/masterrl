@@ -30,12 +30,13 @@ from mrl_runtime.adapter import (
     ResourceEstimate,
     ValidationReport,
 )
-from mrl_runtime.adapter.events import RolloutBatch
+from mrl_runtime.adapter.events import EngineWarning, RolloutBatch
 from mrl_runtime.checkpoint import sharded
 from mrl_runtime.data.adapter import DatasetAdapter
 from mrl_runtime.errors import FIELD_INVALID, MrlError
 from mrl_runtime.rewards_client import RewardClient, Sample
 from mrl_runtime.rl import PolicySync, reward_policy_requirements
+from mrl_runtime.rl.archive import RolloutArchive
 
 from .cluster import Completion, RayConnectionError, addresses, cluster, release, wait_for_head
 from .config import SAMPLE_STRIDE, SAMPLE_TRIES, LagError, global_seed, parse, pins
@@ -170,6 +171,7 @@ class ReferenceRlEngine(BaseEngine):
                 emit=self.reward_metrics.update,
             )
             self.client.describe()
+            self.archive = RolloutArchive.from_job(ctx)
             if resume:
                 self._restore(ctx, resume)
         effective = {**self.settings.model_dump(), **pins(cfg.algorithm)}
@@ -317,8 +319,17 @@ class ReferenceRlEngine(BaseEngine):
                 )
         rewards = torch.tensor(values)
         rewards -= truncated[keep].float() * s.overlong_penalty
+        batch_no = self.client.state_dict()["batches"]
+        staged, warning = None, None
+        if self.archive is not None:
+            try:
+                staged = self.archive.stage(
+                    samples, outcomes, policy_version=version_id, batch_no=batch_no
+                )
+            except ValueError as e:
+                warning = EngineWarning(f"Rollout batch {batch_no} was not archived: {e}.")
         summary = pb.RolloutBatchSummary(
-            batch_no=self.client.state_dict()["batches"],
+            batch_no=batch_no,
             trainer_step=step - 1,
             policy_version_min=version_id,
             policy_version_max=version_id,
@@ -328,16 +339,20 @@ class ReferenceRlEngine(BaseEngine):
             tokens_generated=int(mask.sum()),
             truncated_frac=truncated.float().mean().item(),
             reward_version_id=self.version,
+            staged_archive=staged,
         )
-        return (ids[keep], start, old[keep], mask[keep]), rewards, RolloutBatch(summary), lag
+        batch = (ids[keep], start, old[keep], mask[keep])
+        return batch, rewards, RolloutBatch(summary), lag, warning
 
     def _batch(self, ray, worker, sync, step, pending):
         s = self.settings
         for retry in range(SAMPLE_TRIES):
-            batch, rewards, rollout, lag = self._score(
+            batch, rewards, rollout, lag, warning = self._score(
                 ray, pending or self._sample(worker, step, retry), sync, step
             )
             yield rollout
+            if warning is not None:
+                yield warning
             pending = None
             # Reward evidence describes the entire sampled group, including fallbacks.
             evidence = self.reward_metrics.copy()
