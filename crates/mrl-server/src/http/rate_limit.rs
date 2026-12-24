@@ -36,8 +36,18 @@ pub fn route_class(method: &Method, path: &str) -> Option<RouteClass> {
     let parts: Vec<&str> = path.trim_end_matches('/').split('/').collect();
     match parts.as_slice() {
         ["", "uploads"] => Some(RouteClass::Upload),
-        ["", "projects", _, "runs" | "evaluations"] => Some(RouteClass::Submit),
-        ["", "runs", run] if run.ends_with(":branch") => Some(RouteClass::Submit),
+        // Every POST that starts a job (openapi/mrl-api-v1.yaml).
+        ["", "projects", _, "runs" | "evaluations" | "models:import" | "weight-lab"]
+        | ["", "projects", _, "feedback", "rounds"]
+        | ["", "datasets", _, "versions"] => Some(RouteClass::Submit),
+        ["", "runs", run] if run.ends_with(":branch") || run.ends_with(":resume") => {
+            Some(RouteClass::Submit)
+        }
+        ["", "model-versions", mv] if mv.ends_with(":export") || mv.ends_with(":merge-adapter") => {
+            Some(RouteClass::Submit)
+        }
+        ["", "dataset-versions", dsv] if dsv.ends_with(":export") => Some(RouteClass::Submit),
+        ["", "checkpoints", ckpt] if ckpt.ends_with(":consolidate") => Some(RouteClass::Submit),
         _ => None,
     }
 }
@@ -223,6 +233,41 @@ mod tests {
             ),
             ("/api/v1/runs/run_1:branch", Some(RouteClass::Submit)),
             ("/api/v1/runs/run_1%3Abranch", Some(RouteClass::Submit)),
+            ("/api/v1/runs/run_1:resume", Some(RouteClass::Submit)),
+            (
+                "/api/v1/projects/prj_1/models:import",
+                Some(RouteClass::Submit),
+            ),
+            (
+                "/api/v1/projects/prj_1/models%3Aimport",
+                Some(RouteClass::Submit),
+            ),
+            (
+                "/api/v1/projects/prj_1/weight-lab",
+                Some(RouteClass::Submit),
+            ),
+            (
+                "/api/v1/projects/prj_1/feedback/rounds",
+                Some(RouteClass::Submit),
+            ),
+            ("/api/v1/datasets/ds_1/versions", Some(RouteClass::Submit)),
+            (
+                "/api/v1/model-versions/mv_1:export",
+                Some(RouteClass::Submit),
+            ),
+            (
+                "/api/v1/model-versions/mv_1:merge-adapter",
+                Some(RouteClass::Submit),
+            ),
+            (
+                "/api/v1/dataset-versions/dsv_1:export",
+                Some(RouteClass::Submit),
+            ),
+            (
+                "/api/v1/checkpoints/ck_1:consolidate",
+                Some(RouteClass::Submit),
+            ),
+            ("/api/v1/model-versions/mv_1:acknowledge-license", None),
             ("/api/v1/runs/run_1:cancel", None),
         ] {
             assert_eq!(route_class(&post, path), class, "{path}");

@@ -146,18 +146,31 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: signing key is set
+        id: key
         run: |
+          # Not set up yet: skip the evidence, keep the workflow green (cells stay Estimated).
           if [ -z "$MRL_TC7_SIGNING_KEY" ] || [ -z "$MRL_TC7_PUBLIC_KEY" ]; then
-            echo "::error::Set the MRL_TC7_SIGNING_KEY secret and MRL_TC7_PUBLIC_KEY variable."
-            exit 1
+            echo "::notice::evidence skipped: MRL_TC7_SIGNING_KEY not set"
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
           fi
       - name: write, sign and check the record
+        if: steps.key.outputs.ready == 'true'
         run: |
           out="$RUNNER_TEMP/evidence"
           python3 tools/capability-evidence/record.py --engine trl --algorithm sft \
             --hardware cpu --passed ${{ needs.cpu.outputs.tc7 == 'passed' }} --out "$out"
-          python3 tools/capability-evidence/matrix.py --records "$out" --output "$RUNNER_TEMP/m.yaml"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+          # matrix.py skips a record that does not verify with a warning; here that is an error.
+          python3 tools/capability-evidence/matrix.py --records "$out" \
+            --output "$RUNNER_TEMP/m.yaml" > "$RUNNER_TEMP/check.log"
+          cat "$RUNNER_TEMP/check.log"
+          if grep -q '::warning::' "$RUNNER_TEMP/check.log"; then
+            echo "::error::The new record does not verify with MRL_TC7_PUBLIC_KEY."
+            exit 1
+          fi
+      - if: steps.key.outputs.ready == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: capability-evidence-trl-cpu
           path: ${{ runner.temp }}/evidence
