@@ -1204,6 +1204,10 @@ pub const REGISTRY: &[(ErrorCode, &str)] = &[
         code(ErrorFamily::Rwd, 922),
         "Calibrate the judge with a human pairwise feedback export.",
     ),
+    (
+        code(ErrorFamily::Rwd, 923),
+        "This judge reward version was made before judges were pinned.",
+    ),
 ];
 
 /// Every code with its title: the registry plus every capability rejection.

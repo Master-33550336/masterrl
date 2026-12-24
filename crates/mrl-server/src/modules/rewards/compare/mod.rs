@@ -1,6 +1,9 @@
 //! Paired evaluator comparisons. Positive margins prefer answer A, negative prefer B.
 mod managed;
-pub use managed::{check_publish, judge_identity, record_preview, record_use, Managed};
+pub use managed::{
+    check_publish, judge_identity, needs_calibration, record_preview, record_use, Managed,
+    UNCALIBRATED,
+};
 pub(crate) use managed::{
     judge_identities, managed, managed_component, reward_role, ManagedLaunch,
 };

@@ -28,14 +28,15 @@ struct Batch {
 struct Answer {
     completion: String,
     reward_total: Option<f64>,
-    truncated: bool,
     #[serde(default)]
     group_id: String,
 }
 
+/// An answer the independent check rejects: empty, or one word repeated 8+ times. A
+/// truncated answer is not rejected: a rule reward run that hits its length cap is normal.
 fn rejected(answer: &Answer) -> bool {
     let text = answer.completion.trim();
-    if text.is_empty() || answer.truncated {
+    if text.is_empty() {
         return true;
     }
     let mut words = text.split_whitespace();
@@ -50,6 +51,9 @@ fn rejected(answer: &Answer) -> bool {
     repeats >= 8
 }
 
+/// Fewer scored answers than this say nothing about the batch's top quarter.
+const MIN_SCORED: usize = 8;
+
 // Only the ranking uses the policy reward. The checks themselves are independent.
 fn rate(batch: Batch) -> Option<f64> {
     let mut ranked: Vec<_> = batch
@@ -57,8 +61,16 @@ fn rate(batch: Batch) -> Option<f64> {
         .into_iter()
         .filter_map(|a| Some((a.reward_total?, a)))
         .collect();
+    if ranked.len() < MIN_SCORED {
+        return None;
+    }
     ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let floor = ranked.last()?.0;
     let threshold = ranked.get(ranked.len().saturating_sub(1) / 4)?.0;
+    if threshold <= floor {
+        // No spread above the lowest score: nothing stands out as "top".
+        return None;
+    }
     let mut total = 0;
     let mut failed = 0;
     for (_, answer) in ranked.iter().take_while(|(v, _)| *v >= threshold) {
@@ -220,45 +232,65 @@ impl ServerModule for Audit {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
     #[test]
     fn ranks_include_ties_and_ignore_low_scores() {
         let answer = |text: &str, score| Answer {
             completion: text.into(),
-            truncated: false,
             reward_total: Some(score),
             group_id: String::new(),
         };
+        let low = || answer("x", 0.);
+        let batch = |top: Vec<Answer>| {
+            let mut samples = top;
+            samples.extend((0..6).map(|_| low()));
+            rate(Batch { samples })
+        };
+        // Ties at the top all count; the low scores never do.
+        assert_eq!(batch(vec![answer("ok", 4.), answer(" ", 4.)]), Some(0.5));
         assert_eq!(
-            rate(Batch {
-                samples: vec![
-                    answer(" ", 0.),
-                    answer("ok", 4.),
-                    answer("good", 4.),
-                    answer(" ", 4.)
-                ]
-            }),
-            Some(1. / 3.)
+            batch(vec![answer("a a a a a a a a", 2.), answer("ok", 1.)]),
+            Some(0.5)
         );
-        assert_eq!(
-            rate(Batch {
-                samples: vec![answer("ok", 1.), answer(" ", 0.)]
-            }),
-            Some(0.)
-        );
-        assert_eq!(
-            rate(Batch {
-                samples: vec![answer("a a a a a a a a", 2.)]
-            }),
-            Some(1.)
-        );
+        // A truncated answer (as archived) is not a rejection.
+        let mut rows = vec![json!({"completion": "ok", "reward_total": 4.0, "truncated": true}); 2];
+        rows.extend(vec![
+            json!({"completion": "x", "reward_total": 0.0, "truncated": true});
+            6
+        ]);
+        let batch: Batch = serde_json::from_value(json!({ "samples": rows })).unwrap();
+        assert_eq!(rate(batch), Some(0.));
+    }
+
+    #[test]
+    fn small_or_flat_batches_say_nothing() {
+        let answer = |text: &str, score| Answer {
+            completion: text.into(),
+            reward_total: Some(score),
+            group_id: String::new(),
+        };
         assert_eq!(rate(Batch { samples: vec![] }), None);
+        let few = (0..MIN_SCORED - 1).map(|i| answer(" ", f64::from(i as u8)));
+        assert_eq!(
+            rate(Batch {
+                samples: few.collect()
+            }),
+            None
+        );
+        // A rule reward that scores every answer alike: every answer ties, none is "top".
+        let flat = (0..32).map(|_| answer(" ", 1.));
+        assert_eq!(
+            rate(Batch {
+                samples: flat.collect()
+            }),
+            None
+        );
     }
 
     #[test]
     fn duplicates_count_identical_answers_within_groups_only() {
         let answer = |group: &str, text: &str| Answer {
             completion: text.into(),
-            truncated: false,
             reward_total: Some(1.),
             group_id: group.into(),
         };

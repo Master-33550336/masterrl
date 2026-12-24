@@ -125,9 +125,7 @@ def main() -> None:
             config = {
                 "preset": f"{algorithm}-learned-rm",
                 "common": {"engine": "trl", "seed": 3},
-                # One step: the random tiny model's completions always hit the length cap,
-                # which D-RH-04 rightly rejects; two such audits in a row pause the run.
-                "engine": {"max_steps": 1, "max_completion_length": 4, "save_steps": 1},
+                "engine": {"max_steps": 2, "max_completion_length": 4, "save_steps": 2},
                 "rollout": {"mode": "hf"},
             }
             body = run_body(base, prompts, f"m3-{algorithm}", algorithm, config)

@@ -102,6 +102,14 @@ impl RewardsConfig {
             5000,
         );
         range("judge_min_pairs", self.judge_min_pairs.into(), 10, 2500);
+        // `:calibrate` scores at most max_preview_samples / 2 pairs (two answers each).
+        if self.judge_min_pairs > self.max_preview_samples / 2 {
+            out.push(format!(
+                "rewards.judge_min_pairs: use at most max_preview_samples / 2 = {} (got {})",
+                self.max_preview_samples / 2,
+                self.judge_min_pairs
+            ));
+        }
         if !(0.5..=1.0).contains(&self.judge_min_agreement) {
             out.push(format!(
                 "rewards.judge_min_agreement: use 0.5–1 (got {})",
@@ -159,6 +167,8 @@ pub mod codes {
     pub const JUDGE_CHANGED: ErrorCode = code(ErrorFamily::Rwd, 921);
     /// The calibration set is not a human pairwise feedback export of this project.
     pub const GOLD_INVALID: ErrorCode = code(ErrorFamily::Rwd, 922);
+    /// A judge version made before judge identities were pinned in its hash.
+    pub const JUDGE_UNPINNED: ErrorCode = code(ErrorFamily::Rwd, 923);
 }
 
 /// A problem with a domain code and, optionally, field problems.
@@ -496,6 +506,16 @@ mod tests {
             ..RewardsConfig::default()
         };
         assert_eq!(bad.problems().len(), 4, "{:?}", bad.problems());
+        let unreachable = RewardsConfig {
+            judge_min_pairs: 300,
+            ..RewardsConfig::default()
+        };
+        assert_eq!(
+            unreachable.problems().len(),
+            1,
+            "{:?}",
+            unreachable.problems()
+        );
     }
 
     #[test]
@@ -516,6 +536,7 @@ mod tests {
             codes::JUDGE_UNCALIBRATED,
             codes::JUDGE_CHANGED,
             codes::GOLD_INVALID,
+            codes::JUDGE_UNPINNED,
         ] {
             assert!(c.title().is_some(), "{c} missing from mrl-domain");
             assert!(

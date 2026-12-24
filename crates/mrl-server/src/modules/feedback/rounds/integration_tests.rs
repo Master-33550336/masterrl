@@ -1005,11 +1005,17 @@ async fn p46_model_pin_requires_license_and_one_reward_role() {
     assert_eq!(plan.inputs[0].local_path, "reward_model/preference.json");
     let store = ArtifactsModule::new(db.clone(), &core.config).store();
     let st = store.org_store(&org.to_string()).await.unwrap();
-    let bytes=serde_json::to_vec(&json!({"samples":[{"completion":" ","truncated":false,"reward_total":10.0},{"completion":"ok","truncated":false,"reward_total":2.0}]})).unwrap();
+    // Eight scored answers (the audit's minimum); the top quarter is the two empty ones.
+    let mut samples = vec![
+        json!({"completion":" ","truncated":false,"reward_total":10.0}),
+        json!({"completion":"\n","truncated":false,"reward_total":9.0}),
+    ];
+    samples.extend((0..6).map(|_| json!({"completion":"ok","truncated":false,"reward_total":0.0})));
+    let bytes = serde_json::to_vec(&json!({"samples":samples})).unwrap();
     let sha = mrl_storage::sha256_hex(&bytes);
     let key = st.keys().blob(&sha).unwrap();
     st.put(&key, bytes.into()).await.unwrap();
-    sqlx::query("INSERT INTO samples(org_id,run_id,attempt_id,worker_seq,step,object_key,count,sha256,reward_max) VALUES($1,$2,$3,1,1,$4,2,$5,10)")
+    sqlx::query("INSERT INTO samples(org_id,run_id,attempt_id,worker_seq,step,object_key,count,sha256,reward_max) VALUES($1,$2,$3,1,1,$4,8,$5,10)")
         .bind(o).bind(seed.run).bind(seed.attempt).bind(key).bind(sha).execute(db.pool()).await.unwrap();
     let read = || {
         sqlx::query_scalar::<_,f64>("SELECT p.value FROM metric_points p JOIN metric_series s ON s.id=p.series_id WHERE s.name='rl/audit/top_reward_rejection_rate' AND p.attempt_id=$1").bind(seed.attempt).fetch_all(db.pool())
@@ -1912,6 +1918,26 @@ async fn p46_judge_needs_calibration_and_its_pinned_model() {
     let uncalibrated = submit("fix-rl-uncalibrated").await;
     assert_eq!(uncalibrated.status, 409, "{}", uncalibrated.text());
     assert_eq!(uncalibrated.json()["code"], "MRL-RWD-920");
+    // runs:validate answers as submit does.
+    let validated = core
+        .call(
+            Method::POST,
+            &format!("/api/v1/projects/{project}/runs:validate"),
+            auth,
+            Some(request.clone()),
+        )
+        .await;
+    assert_eq!(validated.status, 200, "{}", validated.text());
+    assert_eq!(validated.json()["ok"], false, "{}", validated.text());
+    assert!(
+        validated.json()["issues"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|i| i["code"] == "MRL-RWD-920" && i["path"] == "/reward_version_id"),
+        "{}",
+        validated.text()
+    );
     core.db
         .seed(&format!("UPDATE reward_versions SET calibration='{{\"passed\":false,\"agreement\":0.5}}' WHERE id='{version}'"))
         .await;
@@ -1946,6 +1972,25 @@ async fn p46_judge_needs_calibration_and_its_pinned_model() {
             "UPDATE ai_providers SET model='judge-1' WHERE id='{prv}'"
         ))
         .await;
+    // A judge version made before judges were pinned says so (not "the model changed").
+    let old = Uuid::now_v7();
+    core.db
+        .seed(&format!("INSERT INTO reward_versions(id,org_id,project_id,reward_id,version_no,state,policy,content_sha256,hash_inputs,sandbox_tier,created_by,calibration)
+            VALUES ('{old}','{o}','{p}','{def}',2,'PUBLISHED','{policy}',repeat('b',64),'{{}}','standard','owner','{{\"passed\":true}}')"))
+        .await;
+    let mut unpinned = request.clone();
+    unpinned["reward_version_id"] = json!(RewardVersionId::from_uuid(old).to_string());
+    let unpinned = core
+        .call_with(
+            Method::POST,
+            &runs,
+            auth,
+            Some(unpinned),
+            &[("Idempotency-Key", "fix-rl-unpinned")],
+        )
+        .await;
+    assert_eq!(unpinned.status, 409, "{}", unpinned.text());
+    assert_eq!(unpinned.json()["code"], "MRL-RWD-923");
     let accepted = submit("fix-rl-accepted").await;
     assert_eq!(accepted.status, 201, "{}", accepted.text());
     let view = core
@@ -1993,6 +2038,10 @@ async fn p46_audit_covers_rule_rewards_and_reports_duplicates() {
         {"group_id":"g1","completion":"same","reward_total":1.0,"truncated":false},
         {"group_id":"g2","completion":"one","reward_total":0.0,"truncated":false},
         {"group_id":"g2","completion":"two","reward_total":0.5,"truncated":false},
+        {"group_id":"g3","completion":"a","reward_total":0.0,"truncated":true},
+        {"group_id":"g3","completion":"b","reward_total":0.0,"truncated":true},
+        {"group_id":"g3","completion":"c","reward_total":0.0,"truncated":true},
+        {"group_id":"g3","completion":"d","reward_total":0.0,"truncated":true},
     ]});
     let bytes = serde_json::to_vec(&batch).unwrap();
     let key = format!("orgs/{org}/runs/{}/samples/1.json", seed.run);
@@ -2009,7 +2058,7 @@ async fn p46_audit_covers_rule_rewards_and_reports_duplicates() {
         INSERT INTO reward_versions(id,org_id,project_id,reward_id,version_no,state,policy,content_sha256,hash_inputs,sandbox_tier,created_by) VALUES ('{version}','{o}','{p}','{def}',1,'PUBLISHED','{policy}',repeat('a',64),'{{}}','standard','owner');
         UPDATE runs SET reward_version_id='{version}' WHERE id='{r}';
         INSERT INTO samples(org_id,run_id,attempt_id,worker_seq,step,object_key,count,reward_min,reward_max,sha256)
-        VALUES ('{o}','{r}','{a}',1,7,'{key}',4,0,1,'{sha}');",
+        VALUES ('{o}','{r}','{a}',1,7,'{key}',8,0,1,'{sha}');",
         a=seed.attempt, j=seed.job, r=seed.run, sha=mrl_storage::sha256_hex(&bytes))).await;
     let read = || {
         sqlx::query_scalar::<_, String>(

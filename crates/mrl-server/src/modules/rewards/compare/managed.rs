@@ -168,20 +168,41 @@ pub(crate) async fn judge_identities(
 /// Doc 06 §1.6: a judge is a training reward only after a passing calibration against human
 /// gold labels, stored on the version.
 async fn calibrated(tx: &mut Tx, version: Uuid) -> Result<(), JobsError> {
+    if uncalibrated(tx, version).await? {
+        return Err(JobsError::domain(
+            crate::modules::rewards::codes::JUDGE_UNCALIBRATED,
+            StatusCode::CONFLICT,
+            UNCALIBRATED,
+        ));
+    }
+    Ok(())
+}
+
+/// Submission refuses a judge version without a passing calibration (`MRL-RWD-920`).
+pub const UNCALIBRATED: &str = "This judge has not passed a calibration against human gold labels. Calibrate the reward version, then submit again.";
+
+async fn uncalibrated(tx: &mut Tx, version: Uuid) -> Result<bool, sqlx::Error> {
     let passed: Option<bool> = sqlx::query_scalar(
         "SELECT (calibration->>'passed')::boolean FROM reward_versions WHERE id=$1",
     )
     .bind(version)
     .fetch_one(&mut **tx)
     .await?;
-    if passed != Some(true) {
-        return Err(JobsError::domain(
-            crate::modules::rewards::codes::JUDGE_UNCALIBRATED,
-            StatusCode::CONFLICT,
-            "This judge has not passed a calibration against human gold labels. Calibrate the reward version, then submit again.",
-        ));
-    }
-    Ok(())
+    Ok(passed != Some(true))
+}
+
+/// For `runs:validate`: does submitting `version` hit the calibration gate? (So validate
+/// answers as submit does.)
+pub async fn needs_calibration(
+    db: &Db,
+    owner: (Uuid, Uuid),
+    version: Uuid,
+) -> Result<bool, JobsError> {
+    let mut tx = db.begin().await?;
+    let Some((doc, _)) = find_policy(&mut tx, version, owner).await? else {
+        return Ok(false);
+    };
+    Ok(judge(&doc) && uncalibrated(&mut tx, version).await?)
 }
 
 async fn allow_judge_data(tx: &mut Tx, versions: &[Uuid]) -> Result<(), JobsError> {
@@ -335,10 +356,14 @@ async fn check(
                     };
                 return Err(JobsError::domain(COMMAND,StatusCode::UNPROCESSABLE_ENTITY,"Choose a web provider for the judge. Custom commands run only on the Solo core."));
             }
-            if !judges
-                .as_array()
-                .is_some_and(|known| known.contains(&judge_identity(&row)))
-            {
+            let Some(known) = judges.as_array() else {
+                return Err(JobsError::domain(
+                    crate::modules::rewards::codes::JUDGE_UNPINNED,
+                    StatusCode::CONFLICT,
+                    "This judge reward version was made before judges were pinned. Create a new version.",
+                ));
+            };
+            if !known.contains(&judge_identity(&row)) {
                 return Err(JobsError::domain(
                     crate::modules::rewards::codes::JUDGE_CHANGED,
                     StatusCode::CONFLICT,
@@ -418,7 +443,7 @@ async fn find_policy(
     owner: (Uuid, Uuid),
 ) -> Result<Option<(Value, Value)>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT policy, COALESCE(hash_inputs->'judges','[]'::jsonb) FROM reward_versions
+        "SELECT policy, COALESCE(hash_inputs->'judges','null'::jsonb) FROM reward_versions
         WHERE id=$1 AND org_id=$2 AND project_id=$3",
     )
     .bind(id)

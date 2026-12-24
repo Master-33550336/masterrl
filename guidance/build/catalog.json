@@ -4816,6 +4816,16 @@
       }
     },
     {
+      "code": "MRL-RWD-923",
+      "title": "This judge reward version was made before judges were pinned.",
+      "why": "Older judge versions do not record which judge model they were tested with. Nothing can check that the judge is unchanged.",
+      "what_to_do": {
+        "steps": [
+          "Create a new version of this reward, then test, calibrate and publish it."
+        ]
+      }
+    },
+    {
       "code": "MRL-STATE-160",
       "title": "Setup sync isn't turned on yet.",
       "why": "Sync needs a passphrase first. The app locks your setup with it before it leaves this computer.",

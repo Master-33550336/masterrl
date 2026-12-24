@@ -30,3 +30,9 @@ errors:
     what_to_do:
       steps:
         - Export a pairwise feedback task with the human label source and use that dataset version.
+  - code: MRL-RWD-923
+    title: This judge reward version was made before judges were pinned.
+    why: Older judge versions do not record which judge model they were tested with. Nothing can check that the judge is unchanged.
+    what_to_do:
+      steps:
+        - Create a new version of this reward, then test, calibrate and publish it.

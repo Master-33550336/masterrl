@@ -4875,6 +4875,16 @@ pub static CATALOG: Value = Value::Map(&[
             ])),
         ]),
         Value::Map(&[
+            ("code", Value::Str("MRL-RWD-923")),
+            ("title", Value::Str("This judge reward version was made before judges were pinned.")),
+            ("why", Value::Str("Older judge versions do not record which judge model they were tested with. Nothing can check that the judge is unchanged.")),
+            ("what_to_do", Value::Map(&[
+                ("steps", Value::List(&[
+                    Value::Str("Create a new version of this reward, then test, calibrate and publish it."),
+                ])),
+            ])),
+        ]),
+        Value::Map(&[
             ("code", Value::Str("MRL-STATE-160")),
             ("title", Value::Str("Setup sync isn't turned on yet.")),
             ("why", Value::Str("Sync needs a passphrase first. The app locks your setup with it before it leaves this computer.")),
