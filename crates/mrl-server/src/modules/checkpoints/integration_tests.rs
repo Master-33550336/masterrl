@@ -3136,6 +3136,7 @@ async fn a_slow_rehash_runs_in_the_background() {
 /// GB-4 (review B): a re-hash that fails for a storage reason answers with that error, and
 /// for `FAILED_FOR` every use (the scheduler's admission polls) gets it again without a new
 /// read, instead of 988 and a fresh full read each time.
+#[cfg(unix)] // file permissions make the store fail
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs PostgreSQL (just test-integration)"]
 async fn a_failing_store_is_reported_not_rehashed_again() {
