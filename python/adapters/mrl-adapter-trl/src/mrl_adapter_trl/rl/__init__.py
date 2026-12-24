@@ -90,6 +90,7 @@ from mrl_runtime.rl import (
     SyncError,
     SyncTimeoutError,
 )
+from mrl_runtime.rl.archive import RolloutArchive
 
 STATE_FILE = "rl_state.json"
 SCHEMA = "rl.prompt.v1"
@@ -455,8 +456,7 @@ class TrlEngine(TrlSftEngine):
             client, sync, engine.num_generations, engine.max_completion_length, bridge.emit
         )
         rewards.allow_samples = cfg.raw.get("allow_reward_samples") is True
-        if cfg.raw.get("rollout_archive_allowed") is True:
-            rewards.archive_dir = ctx.staging_dir
+        rewards.archive = RolloutArchive.from_job(ctx)
         rewards.components = needs.components
         if state:
             rewards.batch = state["batch"]

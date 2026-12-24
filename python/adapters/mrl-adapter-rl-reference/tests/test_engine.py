@@ -169,6 +169,22 @@ def test_resume_critic(context):
     assert state["reward_client"]["batches"] == 2
 
 
+def test_stages_the_rollout_archive_only_when_allowed(context, tmp_path):
+    _, events = execute(context)
+    (batch,) = [e.summary for e in events if isinstance(e, RolloutBatch)]
+    assert not batch.HasField("staged_archive")
+    assert not (context.staging_dir / "rollouts").exists()
+    cfg = replace(context.config, raw={**context.config.raw, "rollout_archive_allowed": True})
+    folder = tmp_path / "allowed"
+    folder.mkdir()
+    allowed = replace(context, config=cfg, work_dir=folder, scratch_dir=folder, staging_dir=folder)
+    _, events = execute(allowed)
+    (batch,) = [e.summary for e in events if isinstance(e, RolloutBatch)]
+    path = folder / "rollouts" / "0" / f"{batch.batch_no}.parquet"
+    assert batch.staged_archive.policy_version == 0
+    assert batch.staged_archive.size == path.stat().st_size
+
+
 @pytest.mark.parametrize("mode", ["one_step_off", "async"])
 def test_uses_previous_policy_within_bound(context, mode):
     cfg = replace(
