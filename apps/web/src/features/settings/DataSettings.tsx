@@ -269,6 +269,13 @@ function DataFolderActions() {
     },
     onSuccess: refresh,
   });
+  const keep = useMutation({
+    mutationFn: async () => {
+      if (!bridge) throw new Error('This needs the desktop app.');
+      return bridge.data.keepOldCopy();
+    },
+    onSuccess: refresh,
+  });
   const data = status.data;
   if (!data) return null;
   const changed = change.data;
@@ -276,34 +283,34 @@ function DataFolderActions() {
   return (
     <div className="flex flex-col gap-2">
       {data.missing && (
-        <>
-          <PlainError
-            headingLevel={3}
-            code="MRL-ENV-996"
-            detail={`The data folder ${data.folder ?? ''} can't be found.`}
-          />
-          <div className="flex flex-wrap gap-2">
-            <Button
-              size="sm"
-              disabled={change.isPending}
-              onClick={() => {
-                change.mutate('locate');
-              }}
-            >
-              Locate the folder
-            </Button>
-            <Button
-              size="sm"
-              disabled={change.isPending}
-              onClick={() => {
-                setAsking('default');
-              }}
-            >
-              Use the default folder
-            </Button>
-          </div>
-        </>
+        <PlainError
+          headingLevel={3}
+          code="MRL-ENV-996"
+          detail={`The data folder ${data.folder ?? ''} can't be found.`}
+        />
       )}
+      <div className="flex flex-wrap gap-2">
+        <Button
+          size="sm"
+          disabled={change.isPending}
+          onClick={() => {
+            change.mutate('locate');
+          }}
+        >
+          {data.missing ? 'Locate the folder' : 'Use another data folder'}
+        </Button>
+        {data.missing && (
+          <Button
+            size="sm"
+            disabled={change.isPending}
+            onClick={() => {
+              setAsking('default');
+            }}
+          >
+            Use the default folder
+          </Button>
+        )}
+      </div>
       <p role="status" className="text-sm">
         {change.isPending
           ? 'Starting the app on that folder…'
@@ -322,31 +329,45 @@ function DataFolderActions() {
             The data from before the move is still in {data.oldCopy.folder} (
             {formatBytes(data.oldCopy.bytes)}). The app no longer uses it.
           </p>
-          <div>
+          <div className="flex flex-wrap gap-2">
             <Button
               size="sm"
-              disabled={remove.isPending}
+              disabled={remove.isPending || keep.isPending}
               onClick={() => {
                 setAsking('remove');
               }}
             >
               {remove.isPending ? 'Removing…' : 'Remove the old copy'}
             </Button>
+            <Button
+              size="sm"
+              disabled={remove.isPending || keep.isPending}
+              onClick={() => {
+                keep.mutate();
+              }}
+            >
+              Keep it
+            </Button>
           </div>
         </div>
       )}
       {removed?.status === 'failed' && <PlainError headingLevel={3} detail={removed.detail} />}
-      {(change.error ?? remove.error) && (
-        <PlainError headingLevel={3} detail={(change.error ?? remove.error)?.message} />
+      {(change.error ?? remove.error ?? keep.error) && (
+        <PlainError
+          headingLevel={3}
+          detail={(change.error ?? remove.error ?? keep.error)?.message}
+        />
       )}
       <ConfirmDialog
         open={asking === 'default'}
         title="Use the default folder?"
         description={
           <>
-            The app starts on its default data folder. If nothing is kept there, it starts with no
-            projects, runs or models. The data on the missing drive is not changed; you can locate
-            it later.
+            {data.defaultIsOldCopy
+              ? 'The default folder holds the copy from before the move. Anything done since the move (runs, models, settings) is only in the missing folder and is not shown until you locate it again.'
+              : 'The app starts on its default data folder. If nothing is kept there, it starts with no projects, runs or models.'}{' '}
+            The data in the missing folder is not changed; you can locate it later with Use another
+            data folder.
           </>
         }
         actionLabel="Use the default folder"

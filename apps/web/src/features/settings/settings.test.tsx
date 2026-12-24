@@ -248,6 +248,7 @@ describe('settings', () => {
       folder: '/Volumes/Big/MasterRL',
       missing: false,
       oldCopy: { folder: '/Users/someone/MasterRL/postgres', bytes: 2 * 1024 ** 3 },
+      defaultIsOldCopy: true,
     });
     await renderDesktop('/settings', { core: done(), bridge: fake });
     const data = await section('Data and backups');
@@ -264,6 +265,16 @@ describe('settings', () => {
     });
     await user.click(within(dialog).getByRole('button', { name: 'Remove the old copy' }));
     expect(await within(data).findByText(/10 bytes are left/)).toBeDefined();
+    await user.click(within(data).getByRole('button', { name: 'Keep it' }));
+    expect(fake.bridge.data.keepOldCopy).toHaveBeenCalledTimes(1);
+  });
+
+  it('can switch to another data folder that is not missing', async () => {
+    const user = userEvent.setup();
+    const { fake } = await renderDesktop('/settings', { core: done() });
+    const data = await section('Data and backups');
+    await user.click(await within(data).findByRole('button', { name: 'Use another data folder' }));
+    expect(fake.bridge.data.locate).toHaveBeenCalledTimes(1);
   });
 
   it('a missing data folder can be located, or given up for the default after asking', async () => {
@@ -273,6 +284,7 @@ describe('settings', () => {
       folder: '/Volumes/Gone/MasterRL',
       missing: true,
       oldCopy: null,
+      defaultIsOldCopy: true,
     });
     await renderDesktop('/settings', { core: done(), bridge: fake });
     const data = await section('Data and backups');
@@ -282,7 +294,8 @@ describe('settings', () => {
     expect(await within(data).findByText(/now keeps its data in \/Volumes\/Big/)).toBeDefined();
     await user.click(within(data).getByRole('button', { name: 'Use the default folder' }));
     const dialog = await screen.findByRole('dialog', { name: 'Use the default folder?' });
-    expect(within(dialog).getByText(/no projects, runs or models/)).toBeDefined();
+    // The default folder is the copy from before the move: say what is not in it.
+    expect(within(dialog).getByText(/copy from before the move/)).toBeDefined();
     await user.click(within(dialog).getByRole('button', { name: 'Use the default folder' }));
     expect(fake.bridge.data.useDefault).toHaveBeenCalledTimes(1);
   });

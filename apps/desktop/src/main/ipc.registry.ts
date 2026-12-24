@@ -63,8 +63,10 @@ const dataStatusSchema = z.object({
   folder: z.nullable(z.string()),
   /** The chosen folder can't be found (its drive is disconnected); the core can't start. */
   missing: z.boolean(),
-  /** The copy a move left behind, until the person removes it. */
+  /** The copy a move left behind and not in use, until the person removes or keeps it. */
   oldCopy: z.nullable(z.object({ folder: z.string(), bytes: z.number() })),
+  /** The default folder holds the copy from before a move (stale once the data changed). */
+  defaultIsOldCopy: z.boolean(),
 });
 
 const removeResultSchema = z.union([
@@ -142,12 +144,14 @@ export const ipcRegistry = {
   'data:move': { input: z.tuple([]), output: moveResultSchema },
   /** Where the data is, whether that folder is missing, and the copy a move left behind. */
   'data:status': { input: z.tuple([]), output: dataStatusSchema },
-  /** A missing data folder: pick where it is now (a folder the core used, with its data-id). */
+  /** Use another data folder the core used (with its data-id), e.g. a missing one found again. */
   'data:locate': { input: z.tuple([]), output: moveResultSchema },
   /** A missing data folder: go back to the core's default folder (its data, or none yet). */
   'data:useDefault': { input: z.tuple([]), output: moveResultSchema },
   /** Removes the copy a move left behind (never the folder in use). */
   'data:removeOldCopy': { input: z.tuple([]), output: removeResultSchema },
+  /** Keeps the copy a move left behind: the app stops offering to remove it. */
+  'data:keepOldCopy': { input: z.tuple([]), output: z.boolean() },
   'settings:get': { input: z.tuple([]), output: settingsSchema },
   'settings:set': { input: z.tuple([z.partial(settingsSchema)]), output: settingsSchema },
 } as const;

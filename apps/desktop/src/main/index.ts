@@ -29,6 +29,7 @@ import {
   folderBytes,
   moveDataFolder,
   MOVE_FAILED,
+  overlaps,
   pickedForTests,
   readDataId,
   removeOldCopy,
@@ -362,6 +363,14 @@ const moveData = () =>
           'The core is not running. Wait until it has started (or fix what it shows), then try again.',
       };
     }
+    const left = await oldCopy();
+    if (left) {
+      return {
+        status: 'failed',
+        code: MOVE_FAILED,
+        detail: `The copy from the last move is still in ${left}. Remove it or keep it (Settings, Data), then move again.`,
+      };
+    }
     const from = await coreDataDir();
     if (!from) {
       return {
@@ -377,18 +386,25 @@ const moveData = () =>
     });
     if (!chosen) return { status: 'cancelled' };
     const result = await moveDataFolder(from, chosen, dataSteps());
-    if (result.status === 'moved') await settings.set({ oldDataDir: from });
+    if (result.status === 'moved') {
+      const wasDefault = settings.get().dataDir === undefined;
+      await settings.set({ oldDataDir: from, ...(wasDefault ? { defaultDataDir: from } : {}) });
+    }
     return result;
   });
 
 /** Switches folders; a folder back in use is no longer a copy left behind. */
-async function switchData(folder: string | undefined): Promise<MoveResult> {
-  const result = await switchDataFolder(folder, dataSteps());
-  const old = settings.get().oldDataDir;
-  if (result.status === 'moved' && old && path.resolve(old) === path.resolve(result.folder)) {
-    await settings.set({ oldDataDir: undefined });
-  }
-  return result;
+const switchData = (folder: string | undefined) => switchDataFolder(folder, dataSteps());
+
+/**
+ * The copy the last move left behind, while it exists and is not the folder in use (after
+ * "Use the default folder" the default may be that copy).
+ */
+async function oldCopy(): Promise<string | null> {
+  const { dataDir, oldDataDir, defaultDataDir } = settings.get();
+  if (!oldDataDir || !existsSync(oldDataDir)) return null;
+  const inUse = dataDir ?? defaultDataDir;
+  return inUse && (await overlaps(oldDataDir, inUse)) !== false ? null : oldDataDir;
 }
 
 const locateData = () =>
@@ -534,25 +550,29 @@ void app.whenReady().then(async () => {
     'update:install': () => updates.install(),
     'data:move': moveData,
     'data:status': async () => {
-      const { dataDir, oldDataDir } = settings.get();
+      const { dataDir, oldDataDir, defaultDataDir } = settings.get();
+      const left = await oldCopy();
       return {
         folder: dataDir ?? null,
         missing: dataDir !== undefined && readDataId(dataDir) === null,
-        oldCopy:
-          oldDataDir && existsSync(oldDataDir)
-            ? { folder: oldDataDir, bytes: await folderBytes(oldDataDir) }
-            : null,
+        oldCopy: left ? { folder: left, bytes: await folderBytes(left) } : null,
+        defaultIsOldCopy:
+          !!oldDataDir && !!defaultDataDir && (await overlaps(oldDataDir, defaultDataDir)) === true,
       };
     },
     'data:locate': locateData,
     'data:useDefault': () => dataAction(() => switchData(undefined)),
     'data:removeOldCopy': async () => {
-      const old = settings.get().oldDataDir;
-      if (!old) return { status: 'removed' };
+      const old = await oldCopy();
+      if (!old) return { status: 'failed', detail: 'There is no old copy that is not in use.' };
       const current = supervisor.status().phase === 'ready' ? await coreDataDir() : null;
       const done = await removeOldCopy(old, current);
       if (done.status === 'removed') await settings.set({ oldDataDir: undefined });
       return done;
+    },
+    'data:keepOldCopy': async () => {
+      await settings.set({ oldDataDir: undefined });
+      return true;
     },
     'settings:get': () => settings.get(),
     'settings:set': (patch) => settings.set(patch),

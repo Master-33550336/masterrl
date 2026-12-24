@@ -114,7 +114,9 @@ export function fakeBridge(): FakeBridge {
       move: vi.fn(() =>
         Promise.resolve({ status: 'moved' as const, folder: '/Volumes/Big/MasterRL' }),
       ),
-      status: vi.fn(() => Promise.resolve({ folder: null, missing: false, oldCopy: null })),
+      status: vi.fn(() =>
+        Promise.resolve({ folder: null, missing: false, oldCopy: null, defaultIsOldCopy: false }),
+      ),
       locate: vi.fn(() =>
         Promise.resolve({ status: 'moved' as const, folder: '/Volumes/Big/MasterRL' }),
       ),
@@ -122,6 +124,7 @@ export function fakeBridge(): FakeBridge {
         Promise.resolve({ status: 'moved' as const, folder: '/default/MasterRL/postgres' }),
       ),
       removeOldCopy: vi.fn(() => Promise.resolve({ status: 'removed' as const })),
+      keepOldCopy: vi.fn(() => Promise.resolve(true)),
     },
     update: {
       status: vi.fn(() => Promise.resolve(update)),

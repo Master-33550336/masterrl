@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs';
-import { cp, lstat, readdir, rm, statfs } from 'node:fs/promises';
+import { cp, lstat, readdir, realpath, rm, statfs } from 'node:fs/promises';
 import path from 'node:path';
 import type { MoveResult } from './ipc.registry';
 
@@ -76,6 +76,22 @@ const inside = (parent: string, child: string) => {
   const rel = path.relative(parent, child);
   return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
 };
+
+/**
+ * Whether two folders are the same or one holds the other, by their real paths (symlinks,
+ * `/var` and `/private/var`; letter case on macOS and Windows disks). null when either real
+ * path can't be read: callers then treat them as the same.
+ */
+export async function overlaps(a: string, b: string): Promise<boolean | null> {
+  const fold = (p: string) =>
+    process.platform === 'win32' || process.platform === 'darwin' ? p.toLowerCase() : p;
+  try {
+    const [x, y] = (await Promise.all([realpath(a), realpath(b)])).map(fold) as [string, string];
+    return inside(x, y) || inside(y, x);
+  } catch {
+    return null;
+  }
+}
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const failed = (detail: string, code = MOVE_FAILED): MoveResult => ({
@@ -196,8 +212,15 @@ export async function removeOldCopy(
       detail: 'The core is not running, so the folder in use is unknown.',
     };
   }
-  if (inside(old, current) || inside(current, old)) {
-    return { status: 'failed', detail: `${old} is the data folder in use; it is kept.` };
+  const overlap = await overlaps(old, current);
+  if (overlap !== false) {
+    return {
+      status: 'failed',
+      detail:
+        overlap === null
+          ? `${old} could not be checked against the folder in use, so it is kept.`
+          : `${old} is the data folder in use; it is kept.`,
+    };
   }
   try {
     await rm(old, { recursive: true, force: true });

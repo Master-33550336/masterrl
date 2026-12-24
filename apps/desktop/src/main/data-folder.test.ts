@@ -1,10 +1,11 @@
-import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   dataFolderEnv,
   moveDataFolder,
+  overlaps,
   pickedForTests,
   removeOldCopy,
   switchDataFolder,
@@ -149,10 +150,24 @@ describe('switchDataFolder (a missing folder located, or the default)', () => {
 });
 
 describe('removeOldCopy', () => {
+  it('compares real paths: a link to the folder in use is the folder in use', async () => {
+    const link = path.join(root, 'link');
+    await symlink(from, link);
+    expect(await overlaps(link, from)).toBe(true);
+    expect(await overlaps(path.join(link, 'pgdata'), from)).toBe(true);
+    expect(await removeOldCopy(link, from)).toMatchObject({ status: 'failed' });
+    expect(await removeOldCopy(from, link)).toMatchObject({ status: 'failed' });
+    // A path that can't be resolved is never treated as safe to remove.
+    expect(await overlaps(path.join(root, 'gone'), from)).toBeNull();
+    expect(await removeOldCopy(path.join(root, 'gone'), from)).toMatchObject({ status: 'failed' });
+    await expect(stat(path.join(from, 'data-id'))).resolves.toBeDefined();
+  });
+
   it('never removes the folder in use, and removes the old copy when asked', async () => {
     expect(await removeOldCopy(from, from)).toMatchObject({ status: 'failed' });
     expect(await removeOldCopy(from, null)).toMatchObject({ status: 'failed' });
     await expect(stat(from)).resolves.toBeDefined();
+    await mkdir(path.join(drive, 'MasterRL'), { recursive: true });
     expect(await removeOldCopy(from, path.join(drive, 'MasterRL'))).toEqual({
       status: 'removed',
     });
