@@ -420,7 +420,7 @@ async fn startup_preserves_earlier_trl_versions() {
                 "0.2.2".into(),
                 "mrl_adapter_trl.preference:TrlEngine".into()
             ),
-            ("0.2.5".into(), "mrl_adapter_trl.advanced:TrlEngine".into()),
+            ("0.2.6".into(), "mrl_adapter_trl.advanced:TrlEngine".into()),
         ],
     );
 }

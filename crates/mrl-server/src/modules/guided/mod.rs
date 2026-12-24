@@ -693,6 +693,51 @@ mod tests {
         assert!(!super::takes_reward(&manifest, "missing"));
     }
 
+    /// GA-1: a recipe whose method no first-party engine offers (or offers only with another
+    /// update strategy) makes its goal card fail on every machine.
+    #[test]
+    fn every_recipe_method_resolves_to_an_engine() {
+        let catalog: Value =
+            serde_json::from_str(include_str!("../../../../../guidance/build/catalog.json"))
+                .unwrap();
+        let bundles = crate::modules::engines::embedded_bundles().unwrap();
+        for recipe in catalog["recipes"].as_array().unwrap() {
+            let (id, method) = (&recipe["id"], recipe["method"].as_str().unwrap());
+            let strategy = match recipe["peft"].as_str() {
+                Some("lora") => "lora",
+                Some("qlora") => "qlora",
+                _ => "full",
+            };
+            let offered = bundles
+                .iter()
+                .filter(|b| !b.dev_only)
+                .filter_map(|b| b.engine.as_ref())
+                .any(|e| {
+                    e.spec.algorithms.iter().any(|a| {
+                        a.id == method
+                            && a.supports
+                                .update_strategies
+                                .as_ref()
+                                .unwrap_or(&e.spec.capabilities.update_strategies)
+                                .iter()
+                                .any(|s| s == strategy)
+                    })
+                });
+            assert!(
+                offered,
+                "recipe {id}: no engine offers {method} with {strategy}"
+            );
+        }
+        for goal in catalog["goals"].as_array().unwrap() {
+            for recipe in goal["recipes"].as_array().unwrap() {
+                assert!(
+                    catalog::recipe(recipe.as_str().unwrap()).is_some(),
+                    "{recipe}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn a_machine_uses_the_largest_profile_it_can_hold() {
         let recipe = catalog::recipe("sft-lora").unwrap();

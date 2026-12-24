@@ -2285,6 +2285,10 @@ class ExperimentSessions(TypedDict):
     sessions: list[ExperimentSession]
 
 
+ExperimentalMethods = dict[str, Any]
+"""Where experimental methods (manifest `maturity: experimental`) may be picked."""
+
+
 class ExportModel(TypedDict):
     """`POST /model-versions/{mv}:export` body."""
 
@@ -4472,6 +4476,23 @@ class OrgPage(TypedDict):
 
     next_cursor: NotRequired[str | None]
     """Pass as `cursor` for the next page; `null` on the last page."""
+
+
+class OrgSettings(TypedDict):
+    """Org settings."""
+
+    etag: str
+    """The `ETag` of these settings; send it as `If-Match` to change them safely."""
+
+    experimental_methods: ExperimentalMethods
+    """Experimental methods are hidden and refused (MRL-CAP-022) outside these workspaces."""
+
+
+class OrgSettingsPatch(TypedDict):
+    """The org settings to change."""
+
+    experimental_methods: ExperimentalMethods
+    """Experimental methods are hidden and refused (MRL-CAP-022) outside these workspaces."""
 
 
 Os = Literal["linux", "macos"]
@@ -7499,6 +7520,7 @@ __all__ = [
     "ExperimentPlan",
     "ExperimentSession",
     "ExperimentSessions",
+    "ExperimentalMethods",
     "ExportModel",
     "ExportTarget",
     "FeedbackAgreement",
@@ -7615,6 +7637,8 @@ __all__ = [
     "NodeViewPage",
     "Org",
     "OrgPage",
+    "OrgSettings",
+    "OrgSettingsPatch",
     "Os",
     "PartTicket",
     "PhaseComparison",
