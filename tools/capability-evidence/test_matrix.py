@@ -168,8 +168,7 @@ def test_fetch_takes_trusted_main_runs_only_and_pages(tmp_path):
 
     def signed(run: int, **edit) -> dict[str, bytes]:
         data = json.dumps(
-            dict(cell, suite="TC7", at=NOW.isoformat(), passed=True, run=RUN_URL.format(run))
-            | edit
+            dict(cell, suite="TC7", at=NOW.isoformat(), passed=True, run=RUN_URL.format(run)) | edit
         ).encode()
         sig = subprocess.run(
             ["openssl", "dgst", "-sha256", "-sign", private],
