@@ -1,4 +1,6 @@
-"""M3 on the tiny offline fixture. Run with the locked TRL interpreter."""
+"""M3 components on the tiny offline fixture (TRL called directly). Run with the locked TRL
+interpreter. Not milestone evidence: M3 counts only through the product (stack_run.py,
+tests/gpu/m3/run_laptop.py; ADR-033)."""
 
 # pyright: reportMissingImports=false
 
