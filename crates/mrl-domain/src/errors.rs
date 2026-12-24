@@ -1072,6 +1072,14 @@ pub const REGISTRY: &[(ErrorCode, &str)] = &[
         code(ErrorFamily::Node, 370),
         "The training worker stopped answering.",
     ),
+    (
+        code(ErrorFamily::Env, 940),
+        "Training ran out of memory and resumes with safer settings.",
+    ),
+    (
+        code(ErrorFamily::Env, 941),
+        "Training ran out of memory and needs your choice.",
+    ),
     // <mrl:errors P38> rows for P38 go right below this line.
     (
         code(ErrorFamily::Cap, 380),

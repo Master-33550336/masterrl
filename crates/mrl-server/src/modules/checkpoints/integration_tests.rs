@@ -1728,6 +1728,40 @@ async fn a_finished_job_without_a_final_checkpoint_fails_verification() {
         .unwrap();
     assert!(reason.to_string().contains("train/loss"), "{reason}");
 
+    // The pinned engine's `required: true` metrics count with no `metrics.required` in the
+    // config (Doc 05 §6, Doc 11 §11 item 3): TRL SFT needs train/loss and train/learning_rate.
+    let (run, job) = env.running_run(json!({})).await;
+    let last = env.engine.checkpoint(10, true, &[("train/loss", 0.5)]);
+    env.wait_state(last, "COMMITTED").await;
+    // Pinned after the commit: the fake engine's layout is not TRL's.
+    let bundles = mrl_server::modules::engines::embedded_bundles().unwrap();
+    let trl = bundles.iter().find(|b| b.name == "trl").unwrap();
+    mrl_server::modules::engines::store::register(env.db.db(), &[trl], false)
+        .await
+        .unwrap();
+    env.db
+        .seed(&format!(
+            "UPDATE runs SET engine_version_id=(SELECT ev.id FROM engine_versions ev
+              JOIN training_engines te ON te.id=ev.engine_id WHERE te.name='trl') WHERE id='{run}'"
+        ))
+        .await;
+    env.finish(job).await;
+    env.service.tick(&env.chains).await;
+    assert_eq!(
+        env.job_state(job).await,
+        ("FAILED".to_owned(), Some("VERIFICATION_FAILED".to_owned()))
+    );
+    let reason: Value = sqlx::query_scalar("SELECT state_reason FROM jobs WHERE id = $1")
+        .bind(job)
+        .fetch_one(env.db.pool())
+        .await
+        .unwrap();
+    assert!(
+        reason.to_string().contains("train/learning_rate")
+            && !reason.to_string().contains("train/loss"),
+        "{reason}"
+    );
+
     // A required metric the run streamed (P22's stored series) counts without the report.
     let (run, job) = env
         .running_run(json!({"metrics": {"required": ["train/loss"]}}))

@@ -13,6 +13,11 @@ use std::path::{Path, PathBuf};
 
 /// Code logged when the encrypted-file fallback is in use.
 pub const NO_KEYCHAIN: &str = "MRL-ENV-160";
+/// What the encrypted-file store does not protect against, said on every start that uses it.
+pub const FILE_VAULT_NOTICE: &str = "secrets are kept in an encrypted file whose key is \
+    stored next to it, so anyone who can read this folder can read every secret (provider \
+    keys, tokens, the database password); keep the folder private to the service account, \
+    or install a keychain service (Secret Service on Linux)";
 /// Code for a keychain that exists but refused a read or write.
 pub const KEYCHAIN_FAILED: &str = "MRL-ENV-161";
 /// Code for a keychain prompt that was cancelled.
@@ -60,13 +65,18 @@ impl KeychainStore {
     ///
     /// With [`KeychainBackend::File`], always the encrypted file.
     pub async fn open(service: &str, fallback_dir: &Path, backend: KeychainBackend) -> Self {
+        let store = Self::choose(service, fallback_dir, backend).await;
+        // Said on every start, not only the first: the file's key sits beside it.
+        if let Some(notice) = store.notice() {
+            tracing::warn!(code = NO_KEYCHAIN, folder = %fallback_dir.display(), "{notice}");
+        }
+        store
+    }
+
+    async fn choose(service: &str, fallback_dir: &Path, backend: KeychainBackend) -> Self {
         let marker = fallback_dir.join(format!("{service}.os-keychain"));
         let file = Self::file(service, fallback_dir);
         if backend == KeychainBackend::File {
-            tracing::info!(
-                folder = %fallback_dir.display(),
-                "secrets are kept in an encrypted file (keychain.backend = \"file\")"
-            );
             return file;
         }
         if marker.exists() {
@@ -78,6 +88,13 @@ impl KeychainStore {
             }
         }
         Self::after_probe(service, fallback_dir, file, probe(service).await)
+    }
+
+    /// The honest limit of the encrypted file (ADR arch-fix 2026-12-23, F-5), `None` for the
+    /// OS keychain: its key is a private file next to it, so it protects copied vault files
+    /// only, not a folder someone can read.
+    pub fn notice(&self) -> Option<&'static str> {
+        self.uses_fallback().then_some(FILE_VAULT_NOTICE)
     }
 
     /// The store for a first use, from the probe's answer.
@@ -98,12 +115,7 @@ impl KeychainStore {
                 Self::os(service)
             }
             Err(e) if no_keychain_service(&e) => {
-                tracing::warn!(
-                    code = NO_KEYCHAIN,
-                    folder = %fallback_dir.display(),
-                    "this computer has no keychain service; secrets are kept in an encrypted file \
-                     that only this folder's permissions protect"
-                );
+                tracing::warn!(code = NO_KEYCHAIN, "this computer has no keychain service");
                 file
             }
             Err(e) => {
@@ -646,6 +658,9 @@ mod tests {
         std::fs::write(dir.path().join("mrl-pick.os-keychain"), b"").unwrap();
         let store = KeychainStore::open("mrl-pick", dir.path(), KeychainBackend::File).await;
         assert!(store.uses_fallback());
+        // The file's limit is said honestly; the OS keychain has none to report.
+        assert!(store.notice().is_some_and(|n| n.contains("next to it")));
+        assert_eq!(KeychainStore::os("mrl-pick").notice(), None);
         round_trip(&store).await;
     }
 

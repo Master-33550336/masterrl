@@ -3425,6 +3425,27 @@ pub static CATALOG: Value = Value::Map(&[
             ])),
         ]),
         Value::Map(&[
+            ("code", Value::Str("MRL-ENV-940")),
+            ("title", Value::Str("Training ran out of memory and resumes with safer settings.")),
+            ("why", Value::Str("The training step needed more memory than the machine had free. The app resumes from the last saved checkpoint with settings that use less memory, up to two times.")),
+            ("what_to_do", Value::Map(&[
+                ("steps", Value::List(&[
+                    Value::Str("You don't need to do anything. The alert lists the settings that changed."),
+                ])),
+            ])),
+        ]),
+        Value::Map(&[
+            ("code", Value::Str("MRL-ENV-941")),
+            ("title", Value::Str("Training ran out of memory and needs your choice.")),
+            ("why", Value::Str("Training ran out of memory again after the automatic tries, or automatic setting changes are off for this run.")),
+            ("what_to_do", Value::Map(&[
+                ("steps", Value::List(&[
+                    Value::Str("Resume from the last saved checkpoint with smaller batches."),
+                    Value::Str("Or choose a smaller model, QLoRA, or a machine with more memory."),
+                ])),
+            ])),
+        ]),
+        Value::Map(&[
             ("code", Value::Str("MRL-IDEM-001")),
             ("title", Value::Str("This request is already running.")),
             ("why", Value::Str("A request with the same request key started earlier and has not finished.")),

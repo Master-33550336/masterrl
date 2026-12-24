@@ -95,7 +95,7 @@ pub struct RunSubmission {
     /// Higher runs first, −1000 to 1000 (default 0).
     #[serde(default)]
     pub priority: i32,
-    /// Retry rules: `{auto_tune, budgets: {CLASS: n}}`.
+    /// Retry rules: `{auto_tune, budgets: {CLASS: n}}`; training defaults to `auto_tune: true`.
     #[serde(default)]
     #[schema(value_type = Option<Object>)]
     pub retry: Option<RetryRules>,
@@ -994,8 +994,13 @@ pub(crate) async fn submit_claimed(
             subject_ref: None,
             priority: sub.priority,
             resource_request,
-            retry_policy: serde_json::to_value(sub.retry.clone().unwrap_or_default())
-                .unwrap_or_else(|_| json!({})),
+            // Doc 24 §6: by default a training run retries an out-of-memory failure with the
+            // Guardian's safety settings (its 2-try OOM budget); `auto_tune: false` opts out.
+            retry_policy: serde_json::to_value(sub.retry.clone().unwrap_or(RetryRules {
+                auto_tune: sub.kind == RunKind::Train,
+                ..RetryRules::default()
+            }))
+            .unwrap_or_else(|_| json!({})),
             max_runtime_seconds: sub.max_runtime_seconds,
             created_by: who.clone(),
         },

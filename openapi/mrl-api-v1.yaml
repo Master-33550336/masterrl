@@ -19356,7 +19356,7 @@ components:
           type:
           - object
           - 'null'
-          description: 'Retry rules: `{auto_tune, budgets: {CLASS: n}}`.'
+          description: 'Retry rules: `{auto_tune, budgets: {CLASS: n}}`; training defaults to `auto_tune: true`.'
         reward_version_id:
           type:
           - string

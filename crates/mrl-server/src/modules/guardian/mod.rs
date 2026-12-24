@@ -249,6 +249,23 @@ impl LaunchContributor for GuardianLaunch {
         let mut spec =
             serde_json::from_str::<serde_json::Map<String, Value>>(&plan.launch.job_spec_json)
                 .map_err(|e| LaunchError::Transient(e.to_string()))?;
+        // Doc 24 §6: after an out-of-memory failure the retry resumes with the safety settings.
+        let ooms = job.retries_used["OOM"].as_u64().unwrap_or(0);
+        if let Some(run) = job.run_id.filter(|_| ooms > 0 && single_trainer(job)) {
+            let mut config = Value::Object(std::mem::take(&mut spec));
+            oom_settings(
+                self.0.pool(),
+                run,
+                Some(placement.node_id),
+                &mut config,
+                ooms,
+            )
+            .await
+            .map_err(|e| LaunchError::Transient(e.to_string()))?;
+            if let Value::Object(patched) = config {
+                spec = patched;
+            }
+        }
         let resume_bytes = plan
             .inputs
             .iter()
@@ -737,6 +754,219 @@ impl EventConsumer for StalledWorker {
         )
         .await?;
         audit(self.1.as_ref(), tx, &job, "guardian.worker_stalled").await?;
+        Ok(())
+    }
+}
+
+/// One trainer process: a multi-machine group keeps its measured settings (as preflight does).
+fn single_trainer(job: &JobRow) -> bool {
+    serde_json::from_value::<mrl_domain::resources::ResourceRequest>(job.resource_request.clone())
+        .ok()
+        .and_then(|r| crate::modules::preflight::main_role(&r).map(|role| role.replicas <= 1))
+        .unwrap_or(true)
+}
+
+/// Doc 24 §6: training that ran out of memory `ooms` times resumes with the §3 safety
+/// settings (preflight's tight-fit changes, except the optimizer) applied once per failure,
+/// so the batch halves again each time; only settings the method's schema offers. Returns what changed (first
+/// value before, last value after) and how many rounds changed something.
+pub(crate) async fn oom_settings(
+    db: impl sqlx::PgExecutor<'_>,
+    run: Uuid,
+    node: Option<Uuid>,
+    config: &mut Value,
+    ooms: u64,
+) -> Result<(Vec<crate::modules::preflight::ConfigChange>, u64), sqlx::Error> {
+    use crate::modules::preflight::{apply, safety_changes};
+    let found: Option<(Option<Value>, bool)> = sqlx::query_as(
+        "SELECT a.config_schema,
+                EXISTS (SELECT FROM gpu_devices g WHERE g.node_id = $2 AND g.present)
+                AND NOT EXISTS (SELECT FROM gpu_devices g
+                                 WHERE g.node_id = $2 AND g.present AND g.vendor <> 'nvidia')
+           FROM runs r LEFT JOIN algorithm_definitions a
+             ON a.engine_version_id = r.engine_version_id AND a.algorithm_id = r.algorithm_id
+          WHERE r.id = $1",
+    )
+    .bind(run)
+    .bind(node)
+    .fetch_optional(db)
+    .await?;
+    let Some((schema, nvidia)) = found else {
+        return Ok((Vec::new(), 0));
+    };
+    let mut out: Vec<crate::modules::preflight::ConfigChange> = Vec::new();
+    let mut rounds = 0;
+    for _ in 0..ooms {
+        // A resume loads the saved optimizer state, which only fits the optimizer that wrote
+        // it (8-bit AdamW can't read torch AdamW state): the optimizer stays as it was.
+        let changes: Vec<_> = safety_changes(config, schema.as_ref(), nvidia)
+            .into_iter()
+            .filter(|c| c.path != "/engine/optim")
+            .collect();
+        if changes.is_empty() {
+            break;
+        }
+        rounds += 1;
+        apply(config, &changes);
+        for c in changes {
+            match out.iter_mut().find(|o| o.path == c.path) {
+                Some(seen) => seen.after = c.after,
+                None => out.push(c),
+            }
+        }
+    }
+    Ok((out, rounds))
+}
+
+/// Doc 24 §6 for out-of-memory failures of training: says which safety settings the
+/// automatic retry uses, or, once the two automatic tries are spent (or the run turned
+/// `auto_tune` off), asks the user, offering a resume from the last safe checkpoint with
+/// one more round of those settings.
+pub struct OomRecovery(pub Db, pub Arc<dyn AuditSink>);
+
+#[async_trait::async_trait]
+impl EventConsumer for OomRecovery {
+    fn name(&self) -> &'static str {
+        "guardian-oom-recovery"
+    }
+
+    fn accepts(&self, event_type: &str) -> bool {
+        event_type == "attempt.errored"
+    }
+
+    async fn handle(&self, tx: &mut Tx, event: &Event) -> Result<(), ConsumerError> {
+        let is_oom = |f: &str| f.split('/').next() == Some("OOM");
+        if !event.payload["failure_class"].as_str().is_some_and(is_oom) {
+            return Ok(());
+        }
+        let (Some(org), Some(job_id)) = (
+            event.org_id,
+            event.payload["job_id"]
+                .as_str()
+                .and_then(|s| s.parse::<JobId>().ok()),
+        ) else {
+            return Ok(());
+        };
+        let Some(job) = JobTransitions::lock(tx, org, job_id.as_uuid()).await? else {
+            return Ok(());
+        };
+        let Some(run) = job.run_id.filter(|_| job.kind == "TRAIN") else {
+            return Ok(());
+        };
+        let asking = match job.state.as_str() {
+            "FAILED" if job.failure_class.as_deref().is_some_and(is_oom) => true,
+            "FAILED" | "CANCELLED" | "COMPLETED" => return Ok(()),
+            _ => false,
+        };
+        let node: Option<Uuid> = sqlx::query_scalar(
+            "SELECT node_id FROM attempt_placements WHERE attempt_id = $1
+             ORDER BY node_rank LIMIT 1",
+        )
+        .bind(event.aggregate_id)
+        .fetch_optional(&mut **tx)
+        .await?;
+        let mut config: Value =
+            sqlx::query_scalar("SELECT resolved FROM run_configs WHERE run_id = $1")
+                .bind(run)
+                .fetch_optional(&mut **tx)
+                .await?
+                .unwrap_or(Value::Null);
+        // The retry already counts this failure; a resume the user starts adds one more.
+        let ooms = job.retries_used["OOM"].as_u64().unwrap_or(0) + u64::from(asking);
+        let (changes, rounds) = if single_trainer(&job) {
+            oom_settings(&mut **tx, run, node, &mut config, ooms).await?
+        } else {
+            (Vec::new(), 0)
+        };
+        // The user's resume needs a round the automatic tries did not already use.
+        let fresh = rounds == ooms;
+        let named: Vec<String> = changes
+            .iter()
+            .map(|c| {
+                let show = |v: &Value| match v {
+                    Value::Null => "default".to_owned(),
+                    Value::String(s) => s.clone(),
+                    other => other.to_string(),
+                };
+                let key = c.path.rsplit('/').next().unwrap_or_default();
+                format!("{key} {} → {}", show(&c.before), show(&c.after))
+            })
+            .collect();
+        let mut detail = json!({
+            "attempt_id": AttemptId::from_uuid(event.aggregate_id).to_string(),
+            "settings": changes,
+        });
+        let (code, title, severity, action) = if asking {
+            let mut patch = json!({});
+            crate::modules::preflight::apply(&mut patch, &changes);
+            let checkpoint: Option<Uuid> = sqlx::query_scalar(concat!(
+                "SELECT c.id FROM checkpoints c WHERE c.run_id = $1 AND c.org_id = $2 AND ",
+                crate::modules::checkpoints::service::resumable!(),
+                " ORDER BY c.global_step DESC, c.id DESC LIMIT 1",
+            ))
+            .bind(run)
+            .bind(job.org_id)
+            .fetch_optional(&mut **tx)
+            .await?;
+            let batch = changes
+                .iter()
+                .find(|c| c.path == "/engine/per_device_train_batch_size")
+                .and_then(|c| c.after.as_i64());
+            let offer = checkpoint.filter(|_| fresh && !changes.is_empty());
+            detail["resume_checkpoint_id"] =
+                json!(offer.map(|id| mrl_domain::ids::CheckpointId::from_uuid(id).to_string()));
+            detail["resume_batch_size"] = json!(batch.filter(|_| offer.is_some()));
+            detail["resume_config_patch"] = if offer.is_some() { patch } else { Value::Null };
+            detail["message"] = json!(if offer.is_none() {
+                "Training stopped after running out of memory, and it can't resume with safer settings. Use a smaller model or QLoRA, or a machine with more memory.".to_owned()
+            } else {
+                format!(
+                    "Training stopped after running out of memory. You can resume from the last saved checkpoint with safer settings: {}.",
+                    named.join(", ")
+                )
+            });
+            let action = if offer.is_some() {
+                "review_resume"
+            } else {
+                "oom_stopped"
+            };
+            (
+                "MRL-ENV-941",
+                "Training ran out of memory and needs your choice.",
+                Severity::Error,
+                action,
+            )
+        } else {
+            detail["message"] = json!(if named.is_empty() {
+                "Training ran out of memory. It resumes from its last saved checkpoint.".to_owned()
+            } else {
+                format!(
+                    "Training ran out of memory. It resumes from its last saved checkpoint with safer settings: {}.",
+                    named.join(", ")
+                )
+            });
+            (
+                "MRL-ENV-940",
+                "Training ran out of memory and resumes with safer settings.",
+                Severity::Warning,
+                "oom_retry",
+            )
+        };
+        detail["action"] = json!(action);
+        notify(
+            tx,
+            &job,
+            run,
+            Notice {
+                source: "node",
+                code,
+                title,
+                severity,
+                detail,
+            },
+        )
+        .await?;
+        audit(self.1.as_ref(), tx, &job, &format!("guardian.{action}")).await?;
         Ok(())
     }
 }

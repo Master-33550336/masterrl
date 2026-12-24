@@ -111,7 +111,7 @@ async fn advanced_checkpoint_recovery() {
         tx.commit().await.unwrap();
         env.start_attempt(job, Some(checkpoint)).await;
         env.finish_at(job, 0).await;
-        sqlx::query("UPDATE job_attempts SET exit_report=$2 WHERE job_id=$1 AND state='EXITED_OK'").bind(job).bind(json!({"last_committed_checkpoint_id":CheckpointId::from_uuid(checkpoint).to_string(),"final_metrics":{}})).execute(env.db.pool()).await.unwrap();
+        sqlx::query("UPDATE job_attempts SET exit_report=$2 WHERE job_id=$1 AND state='EXITED_OK'").bind(job).bind(json!({"last_committed_checkpoint_id":CheckpointId::from_uuid(checkpoint).to_string(),"final_metrics":{"train/loss":1.0,"train/learning_rate":0.00005}})).execute(env.db.pool()).await.unwrap();
         env.service.tick(&env.chains).await;
         assert_eq!(
             env.job_state(job).await.0,
