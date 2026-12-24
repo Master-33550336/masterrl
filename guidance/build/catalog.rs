@@ -867,18 +867,15 @@ pub static CATALOG: Value = Value::Map(&[
         Value::Map(&[
             ("id", Value::Str("distillation")),
             ("name", Value::Str("Learn from a bigger model (distillation)")),
-            ("method", Value::Str("distillation")),
-            ("summary", Value::Str("A big teacher model answers your prompts. A small student model trains to match those answers.")),
-            ("peft", Value::Str("lora")),
+            ("method", Value::Str("distill_offline")),
+            ("summary", Value::Str("A big teacher model answers your prompts. A small student model trains on those answers, changing all its weights.")),
+            ("peft", Value::Str("none")),
             ("precision", Value::Str("bf16")),
             ("defaults", Value::Map(&[
                 ("epochs", Value::Num(2.0)),
-                ("learning_rate", Value::Num(0.0001)),
-                ("gradient_accumulation_steps", Value::Num(4.0)),
+                ("learning_rate", Value::Num(2e-05)),
+                ("gradient_accumulation_steps", Value::Num(8.0)),
                 ("max_seq_length", Value::Num(1024.0)),
-                ("temperature", Value::Num(2.0)),
-                ("lora_rank", Value::Num(16.0)),
-                ("lora_alpha", Value::Num(32.0)),
             ])),
             ("estimated", Value::Bool(true)),
             ("profiles", Value::List(&[
@@ -886,60 +883,60 @@ pub static CATALOG: Value = Value::Map(&[
                     ("profile", Value::Str("nvidia-8gb")),
                     ("model_params_b", Value::Map(&[
                         ("min", Value::Num(0.1)),
-                        ("max", Value::Num(0.5)),
+                        ("max", Value::Num(0.4)),
                     ])),
                     ("per_device_batch_size", Value::Num(1.0)),
                     ("minutes_per_1k_samples", Value::Map(&[
-                        ("min", Value::Num(15.0)),
-                        ("max", Value::Num(60.0)),
+                        ("min", Value::Num(8.0)),
+                        ("max", Value::Num(35.0)),
                     ])),
                 ]),
                 Value::Map(&[
                     ("profile", Value::Str("nvidia-12gb")),
                     ("model_params_b", Value::Map(&[
-                        ("min", Value::Num(0.5)),
-                        ("max", Value::Num(1.0)),
+                        ("min", Value::Num(0.3)),
+                        ("max", Value::Num(0.6)),
                     ])),
                     ("per_device_batch_size", Value::Num(2.0)),
                     ("minutes_per_1k_samples", Value::Map(&[
-                        ("min", Value::Num(15.0)),
-                        ("max", Value::Num(60.0)),
+                        ("min", Value::Num(8.0)),
+                        ("max", Value::Num(35.0)),
                     ])),
                 ]),
                 Value::Map(&[
                     ("profile", Value::Str("nvidia-16gb")),
                     ("model_params_b", Value::Map(&[
                         ("min", Value::Num(0.5)),
-                        ("max", Value::Num(1.5)),
+                        ("max", Value::Num(0.8)),
                     ])),
                     ("per_device_batch_size", Value::Num(2.0)),
                     ("minutes_per_1k_samples", Value::Map(&[
-                        ("min", Value::Num(15.0)),
-                        ("max", Value::Num(70.0)),
+                        ("min", Value::Num(8.0)),
+                        ("max", Value::Num(30.0)),
                     ])),
                 ]),
                 Value::Map(&[
                     ("profile", Value::Str("nvidia-24gb")),
                     ("model_params_b", Value::Map(&[
-                        ("min", Value::Num(1.0)),
-                        ("max", Value::Num(3.0)),
+                        ("min", Value::Num(0.5)),
+                        ("max", Value::Num(1.2)),
                     ])),
                     ("per_device_batch_size", Value::Num(4.0)),
                     ("minutes_per_1k_samples", Value::Map(&[
-                        ("min", Value::Num(10.0)),
-                        ("max", Value::Num(60.0)),
+                        ("min", Value::Num(6.0)),
+                        ("max", Value::Num(30.0)),
                     ])),
                 ]),
                 Value::Map(&[
                     ("profile", Value::Str("nvidia-32-80gb")),
                     ("model_params_b", Value::Map(&[
                         ("min", Value::Num(1.0)),
-                        ("max", Value::Num(8.0)),
+                        ("max", Value::Num(4.0)),
                     ])),
                     ("per_device_batch_size", Value::Num(4.0)),
                     ("minutes_per_1k_samples", Value::Map(&[
-                        ("min", Value::Num(8.0)),
-                        ("max", Value::Num(80.0)),
+                        ("min", Value::Num(5.0)),
+                        ("max", Value::Num(40.0)),
                     ])),
                 ]),
             ])),
@@ -1851,6 +1848,17 @@ pub static CATALOG: Value = Value::Map(&[
             ])),
         ]),
         Value::Map(&[
+            ("code", Value::Str("DATA/DATA_DECODE")),
+            ("title", Value::Str("A dataset file could not be read.")),
+            ("why", Value::Str("A file in the dataset is not valid JSON, or its text uses an encoding the app cannot read.")),
+            ("what_to_do", Value::Map(&[
+                ("steps", Value::List(&[
+                    Value::Str("Open the dataset and check the rows named in Details."),
+                    Value::Str("Fix or remove the broken rows, make a new version, then start the run again."),
+                ])),
+            ])),
+        ]),
+        Value::Map(&[
             ("code", Value::Str("DEPENDENCY_ENV")),
             ("title", Value::Str("Some software this run needs is missing or out of date.")),
             ("why", Value::Str("The run needs certain versions of tools, like PyTorch or the GPU driver.")),
@@ -1858,6 +1866,28 @@ pub static CATALOG: Value = Value::Map(&[
                 ("steps", Value::List(&[
                     Value::Str("Run the Environment Doctor to see what to install."),
                     Value::Str("Install or update the listed items, then start the run again."),
+                ])),
+            ])),
+        ]),
+        Value::Map(&[
+            ("code", Value::Str("DEPENDENCY_ENV/IMPORT_FAILED")),
+            ("title", Value::Str("A library the engine needs could not be loaded.")),
+            ("why", Value::Str("The engine's Python environment is missing a library, or a library is the wrong version.")),
+            ("what_to_do", Value::Map(&[
+                ("steps", Value::List(&[
+                    Value::Str("Open Machines and repair the engine's environment on this machine."),
+                    Value::Str("Start the run again."),
+                ])),
+            ])),
+        ]),
+        Value::Map(&[
+            ("code", Value::Str("DEPENDENCY_ENV/PROBE_FAILED")),
+            ("title", Value::Str("The engine's environment failed its startup check.")),
+            ("why", Value::Str("Before training, the worker checks that the engine's environment works. That check failed on this machine.")),
+            ("what_to_do", Value::Map(&[
+                ("steps", Value::List(&[
+                    Value::Str("Open Details to see which check failed."),
+                    Value::Str("Open Machines and repair the engine's environment, then start the run again."),
                 ])),
             ])),
         ]),
@@ -1870,6 +1900,17 @@ pub static CATALOG: Value = Value::Map(&[
                     Value::Str("Copy the diagnostics from Details."),
                     Value::Str("Resume from the last checkpoint."),
                     Value::Str("If it fails again, try another engine or report it with the diagnostics."),
+                ])),
+            ])),
+        ]),
+        Value::Map(&[
+            ("code", Value::Str("ENGINE_ERROR/UNCAUGHT_EXCEPTION")),
+            ("title", Value::Str("The training engine stopped with an error.")),
+            ("why", Value::Str("The engine raised an error the app has no specific advice for. Details shows the error.")),
+            ("what_to_do", Value::Map(&[
+                ("steps", Value::List(&[
+                    Value::Str("The run tries again on its own when it has retries left."),
+                    Value::Str("If it happens again, open the run's log and send it to the engine's maintainer."),
                 ])),
             ])),
         ]),
@@ -1898,6 +1939,23 @@ pub static CATALOG: Value = Value::Map(&[
                 ])),
                 ("linux", Value::List(&[
                     Value::Str("Run `nvidia-smi` to see which programs use the GPU."),
+                ])),
+            ])),
+        ]),
+        Value::Map(&[
+            ("code", Value::Str("HARDWARE/GPU_FAULT")),
+            ("title", Value::Str("The GPU reported a hardware error.")),
+            ("why", Value::Str("The GPU driver reported a fault, like an Xid error or a lost GPU. This is a problem with the GPU or its driver, not with your settings.")),
+            ("what_to_do", Value::Map(&[
+                ("steps", Value::List(&[
+                    Value::Str("The run tries again on its own when it has retries left."),
+                    Value::Str("If it happens again, restart the machine and update the GPU driver."),
+                ])),
+                ("linux", Value::List(&[
+                    Value::Str("Run `nvidia-smi` to check that the GPU still shows up."),
+                ])),
+                ("windows", Value::List(&[
+                    Value::Str("Run `nvidia-smi` to check that the GPU still shows up."),
                 ])),
             ])),
         ]),
@@ -1935,6 +1993,28 @@ pub static CATALOG: Value = Value::Map(&[
             ])),
         ]),
         Value::Map(&[
+            ("code", Value::Str("INFRA_TRANSIENT/COMMIT_TIMEOUT")),
+            ("title", Value::Str("The final checkpoint was not confirmed in time.")),
+            ("why", Value::Str("Training finished, but the app did not confirm that the final checkpoint was saved before time ran out. The network or the storage may be slow.")),
+            ("what_to_do", Value::Map(&[
+                ("steps", Value::List(&[
+                    Value::Str("The run tries again on its own when it has retries left."),
+                    Value::Str("Check that the machine can reach the app and that the storage has free space."),
+                ])),
+            ])),
+        ]),
+        Value::Map(&[
+            ("code", Value::Str("INFRA_TRANSIENT/CONNECTION")),
+            ("title", Value::Str("A connection the run needs failed.")),
+            ("why", Value::Str("The worker could not reach a service it needs, like the app, the storage or another machine. The network may have dropped.")),
+            ("what_to_do", Value::Map(&[
+                ("steps", Value::List(&[
+                    Value::Str("The run tries again on its own when it has retries left."),
+                    Value::Str("Check that the machine is connected to the network."),
+                ])),
+            ])),
+        ]),
+        Value::Map(&[
             ("code", Value::Str("INFRA_TRANSIENT/DISK_FULL")),
             ("title", Value::Str("Training paused: the disk is full.")),
             ("why", Value::Str("Checkpoints and downloads need free disk space, and none is left.")),
@@ -1951,6 +2031,28 @@ pub static CATALOG: Value = Value::Map(&[
                 ])),
                 ("linux", Value::List(&[
                     Value::Str("Run `df -h` to see free space on each disk."),
+                ])),
+            ])),
+        ]),
+        Value::Map(&[
+            ("code", Value::Str("INFRA_TRANSIENT/OUTPUTS_NOT_UPLOADED")),
+            ("title", Value::Str("The job's results could not be saved.")),
+            ("why", Value::Str("The job finished its work, but uploading its results failed or did not finish in time. Details gives the reason.")),
+            ("what_to_do", Value::Map(&[
+                ("steps", Value::List(&[
+                    Value::Str("The job tries again on its own when it has retries left."),
+                    Value::Str("Check that the machine can reach the app and its storage."),
+                ])),
+            ])),
+        ]),
+        Value::Map(&[
+            ("code", Value::Str("INFRA_TRANSIENT/PAUSE_NOT_SAVED")),
+            ("title", Value::Str("The run stopped to pause, but its checkpoint was not saved.")),
+            ("why", Value::Str("Pausing saves a checkpoint first, and that save did not finish. The run continues from the last checkpoint that was saved.")),
+            ("what_to_do", Value::Map(&[
+                ("steps", Value::List(&[
+                    Value::Str("The run tries again on its own when it has retries left."),
+                    Value::Str("Check that the machine has free disk space and can reach the app."),
                 ])),
             ])),
         ]),
@@ -5294,6 +5396,17 @@ pub static CATALOG: Value = Value::Map(&[
             ])),
         ]),
         Value::Map(&[
+            ("code", Value::Str("MRL-STATE-988")),
+            ("title", Value::Str("This checkpoint is still being checked.")),
+            ("why", Value::Str("Before a checkpoint is used, every one of its files is read again to make sure nothing changed. For a large checkpoint this takes a while, so it runs in the background.")),
+            ("what_to_do", Value::Map(&[
+                ("steps", Value::List(&[
+                    Value::Str("Wait a minute, then try again."),
+                    Value::Str("The checkpoint shows \"full_rehash\" as its verification level once the check is done."),
+                ])),
+            ])),
+        ]),
+        Value::Map(&[
             ("code", Value::Str("MRL-STORE-001")),
             ("title", Value::Str("The app refused a storage path.")),
             ("why", Value::Str("The path points outside your workspace's storage area, or it has a part the app doesn't allow, like `..`.")),
@@ -5824,6 +5937,18 @@ pub static CATALOG: Value = Value::Map(&[
             ])),
         ]),
         Value::Map(&[
+            ("code", Value::Str("NUMERIC_DIVERGENCE/NAN_LOSS")),
+            ("title", Value::Str("Training stopped: the loss became NaN or infinite.")),
+            ("why", Value::Str("The training numbers grew out of range for several steps in a row. A learning rate that is too high often causes this.")),
+            ("what_to_do", Value::Map(&[
+                ("steps", Value::List(&[
+                    Value::Str("Lower the learning rate, for example by 10 times."),
+                    Value::Str("Resume from the last checkpoint before the problem started."),
+                    Value::Str("If it happens again, check the data for broken or very long examples."),
+                ])),
+            ])),
+        ]),
+        Value::Map(&[
             ("code", Value::Str("OOM")),
             ("title", Value::Str("Training paused because memory ran out.")),
             ("why", Value::Str("This model with these settings needs more memory than this machine has free.")),
@@ -5928,6 +6053,17 @@ pub static CATALOG: Value = Value::Map(&[
             ])),
         ]),
         Value::Map(&[
+            ("code", Value::Str("STALLED/NO_PROGRESS")),
+            ("title", Value::Str("The run stopped making progress.")),
+            ("why", Value::Str("The training worker sent no new steps for longer than the time allowed. A stuck data loader or a hung GPU can cause this.")),
+            ("what_to_do", Value::Map(&[
+                ("steps", Value::List(&[
+                    Value::Str("The run tries again on its own when it has retries left."),
+                    Value::Str("If it happens again, open the run's log to see the last thing it did."),
+                ])),
+            ])),
+        ]),
+        Value::Map(&[
             ("code", Value::Str("USER_CONFIG")),
             ("title", Value::Str("The run stopped because a setting needs a change.")),
             ("why", Value::Str("Some of the settings for this run don't work together.")),
@@ -5939,6 +6075,17 @@ pub static CATALOG: Value = Value::Map(&[
             ])),
         ]),
         Value::Map(&[
+            ("code", Value::Str("USER_CONFIG/CONFIG_INVALID")),
+            ("title", Value::Str("A setting for this run has a value the engine can't use.")),
+            ("why", Value::Str("The engine refused a setting while it set up the run. Details names the setting.")),
+            ("what_to_do", Value::Map(&[
+                ("steps", Value::List(&[
+                    Value::Str("Change the setting named in Details."),
+                    Value::Str("Start the run again."),
+                ])),
+            ])),
+        ]),
+        Value::Map(&[
             ("code", Value::Str("VERIFICATION_FAILED")),
             ("title", Value::Str("The trained model did not pass its final checks.")),
             ("why", Value::Str("A check after training found a problem, like a broken file or a score below the limit.")),
@@ -5946,6 +6093,28 @@ pub static CATALOG: Value = Value::Map(&[
                 ("steps", Value::List(&[
                     Value::Str("Open the check report to see which check failed."),
                     Value::Str("Retrain with the suggested settings, or use an earlier checkpoint."),
+                ])),
+            ])),
+        ]),
+        Value::Map(&[
+            ("code", Value::Str("VERIFICATION_FAILED/CHECKPOINT_CORRUPT")),
+            ("title", Value::Str("The final checkpoint is damaged.")),
+            ("why", Value::Str("The saved checkpoint files did not match their checksums. A disk problem or an interrupted upload can cause this.")),
+            ("what_to_do", Value::Map(&[
+                ("steps", Value::List(&[
+                    Value::Str("Resume from an earlier checkpoint, or start the run again."),
+                    Value::Str("Check the machine's disk for errors and free space."),
+                ])),
+            ])),
+        ]),
+        Value::Map(&[
+            ("code", Value::Str("VERIFICATION_FAILED/CHECKPOINT_REJECTED")),
+            ("title", Value::Str("The app rejected the final checkpoint.")),
+            ("why", Value::Str("The final checkpoint did not pass the app's checks, for example because files are missing.")),
+            ("what_to_do", Value::Map(&[
+                ("steps", Value::List(&[
+                    Value::Str("Open Details to see which check failed."),
+                    Value::Str("Resume from an earlier checkpoint, or start the run again."),
                 ])),
             ])),
         ]),

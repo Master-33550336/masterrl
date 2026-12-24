@@ -21,6 +21,9 @@ pub fn pipeline(db: &Db, cfg: &Config, audit: Arc<dyn AuditSink>) -> Pipeline {
                 max: cfg.scheduler.max_queued_per_project,
             }),
             // <mrl:admission-policies> Admission policies go right below this line.
+            Arc::new(crate::modules::evals::launch::CheckpointVerified(
+                db.clone(),
+            )),
             // <mrl:admission-policies P43> P43 policies go right below this line.
             std::sync::Arc::new(crate::modules::policy::MemberLimits::new(db.clone(), cfg)),
             // <mrl:admission-policies P44> P44 policies go right below this line.

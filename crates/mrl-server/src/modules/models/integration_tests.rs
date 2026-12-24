@@ -1777,3 +1777,73 @@ async fn a_node_export_targets_only_a_visible_machine() {
         local.to_string()
     );
 }
+
+/// GB-7: `:promote {model, name?}` adds the version to the chosen model (by id or by name,
+/// created when missing); an empty body keeps the model named after the run.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL (just test-integration)"]
+async fn promote_honors_the_target_model() {
+    let env = Env::start().await;
+    let (base, _) = env.ready("base", |_| {}).await;
+    let (_, ckpt, _) = seed_checkpoint(&env, base).await;
+    let path = format!(
+        "/checkpoints/{}:promote",
+        mrl_domain::ids::CheckpointId::from_uuid(ckpt)
+    );
+    let named = env.started(&path, json!({"name": "assistant"})).await;
+    let model = named["model_id"].as_str().unwrap().to_owned();
+    assert_eq!(named["seq"], 1);
+    let by_id = env.started(&path, json!({"model": model})).await;
+    assert_eq!(by_id["model_id"], model.as_str());
+    assert_eq!(by_id["seq"], 2);
+    let again = env.started(&path, json!({"name": "assistant"})).await;
+    assert_eq!(again["model_id"], model.as_str());
+    assert_eq!(again["seq"], 3);
+    let default = env.started(&path, json!({})).await;
+    assert_ne!(default["model_id"], model.as_str(), "the run's own model");
+    let name: String = sqlx::query_scalar("SELECT name FROM models WHERE id = $1")
+        .bind(uuid_of(&default, "model_id"))
+        .fetch_one(env.db.pool())
+        .await
+        .unwrap();
+    assert_eq!(name, "my-sft-run");
+
+    let both = env
+        .call(
+            Method::POST,
+            &path,
+            Some(json!({"model": model, "name": "x"})),
+        )
+        .await;
+    assert_eq!(both.status, 422, "{}", both.text());
+    let missing = env
+        .call(
+            Method::POST,
+            &path,
+            Some(json!({"model": mrl_domain::ids::ModelId::new().to_string()})),
+        )
+        .await;
+    assert_eq!(missing.status, 404, "{}", missing.text());
+    // A model of another project of the same org is not a target either.
+    let elsewhere = Uuid::now_v7();
+    env.db
+        .seed(&format!(
+            "INSERT INTO models (id, org_id, project_id, name, created_by)
+               VALUES ('{elsewhere}', '{}', '{}', 'assistant', 'seed')",
+            Uuid::nil(),
+            Uuid::now_v7()
+        ))
+        .await;
+    let other = env
+        .call(
+            Method::POST,
+            &path,
+            Some(json!({"model": mrl_domain::ids::ModelId::from_uuid(elsewhere).to_string()})),
+        )
+        .await;
+    assert_eq!(other.status, 404, "{}", other.text());
+    let unknown = env
+        .call(Method::POST, &path, Some(json!({"stage": "APPROVED"})))
+        .await;
+    assert_eq!(unknown.status, 422, "{}", unknown.text());
+}

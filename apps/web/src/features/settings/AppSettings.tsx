@@ -1,6 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { KeyValueList } from '@mrl/ui';
-import { getSession } from '../../app/session';
+import { describeError } from '@mrl/api-client';
+import { KeyValueList, PlainError } from '@mrl/ui';
+import { useCurrentScope } from '../../app/scopes';
+import { getSession, mrl, type Schemas } from '../../app/session';
 import { DesktopOnly } from './DesktopOnly';
 import { useDesktopSettings } from './desktop-settings';
 
@@ -69,6 +71,63 @@ export default function AppSettings() {
           ]}
         />
       )}
+    </div>
+  );
+}
+
+/**
+ * Org setting: the workspaces where experimental methods may be picked (Doc 05 §18 row 21).
+ * Only the org owner can change it; the core refuses others.
+ */
+export function ExperimentalMethods() {
+  const { current } = useCurrentScope();
+  const { org, workspace } = current;
+  const queries = useQueryClient();
+  const key = ['org-settings', org?.id];
+  const settings = useQuery({
+    queryKey: key,
+    queryFn: () => mrl().GET('/api/v1/orgs/{org}/settings', { path: { org: org?.id ?? '' } }),
+    enabled: org !== undefined,
+  });
+  const save = useMutation({
+    // If-Match: a change another owner made since this read answers 412 instead of being lost.
+    mutationFn: ({ etag, body }: { etag: string; body: Schemas['OrgSettingsPatch'] }) =>
+      mrl().PATCH('/api/v1/orgs/{org}/settings', {
+        path: { org: org?.id ?? '' },
+        headers: { 'If-Match': etag },
+        body,
+      }),
+    onSuccess: (data) => queries.setQueryData(key, data),
+    onError: () => queries.invalidateQueries({ queryKey: key }),
+  });
+  if (!org || !workspace) return <p>Choose a workspace first.</p>;
+  if (settings.isError) return <PlainError {...describeError(settings.error)} />;
+  if (!settings.data) return null;
+  const { etag, experimental_methods: value } = settings.data;
+  const on = value === true || (Array.isArray(value) && value.includes(workspace.id));
+  const listed = value === true ? org.workspaces.map((w) => w.id) : value === false ? [] : value;
+  return (
+    <div className="flex flex-col gap-3">
+      <label className="flex items-center gap-2">
+        <input
+          type="checkbox"
+          checked={on}
+          disabled={save.isPending}
+          onChange={(e) => {
+            const next = e.target.checked
+              ? [...listed, workspace.id]
+              : listed.filter((id) => id !== workspace.id);
+            save.mutate({ etag, body: { experimental_methods: next } });
+          }}
+        />
+        Offer experimental methods in {workspace.name}
+      </label>
+      <p className="max-w-prose text-sm text-fg-muted">
+        Experimental methods, like ORPO, CPO, SimPO and online DPO, come from parts of the training
+        libraries that can change or disappear in any update. Runs with them may fail or give
+        different results after an update. Only the org owner can change this.
+      </p>
+      {save.isError && <PlainError {...describeError(save.error)} />}
     </div>
   );
 }

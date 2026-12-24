@@ -13,7 +13,7 @@
         "MasterRL core"
       ],
       "name": "trl",
-      "version": "0.2.5"
+      "version": "0.2.6"
     },
     "spec": {
       "adapter": {
@@ -1642,6 +1642,62 @@
                 },
                 "tier": "beginner",
                 "title": "Train with a reward model"
+              },
+              {
+                "id": "grpo-lora-4gb",
+                "patch": {
+                  "common": {
+                    "update": {
+                      "lora": {
+                        "alpha": 16,
+                        "r": 8
+                      },
+                      "strategy": "lora"
+                    }
+                  },
+                  "engine": {
+                    "beta": 0.04,
+                    "gradient_checkpointing": true,
+                    "learning_rate": 5e-06,
+                    "max_completion_length": 128,
+                    "num_generations": 4,
+                    "per_device_train_batch_size": 4
+                  },
+                  "rollout": {
+                    "mode": "hf"
+                  }
+                },
+                "tier": "beginner",
+                "title": "4 GB LoRA, the trainer writes the answers",
+                "when": "hardware.accelerator == 'nvidia' && hardware.gpu_mem_gib >= 4"
+              },
+              {
+                "id": "grpo-qlora-6gb",
+                "patch": {
+                  "common": {
+                    "update": {
+                      "lora": {
+                        "alpha": 32,
+                        "r": 16
+                      },
+                      "strategy": "qlora"
+                    }
+                  },
+                  "engine": {
+                    "beta": 0.04,
+                    "gradient_checkpointing": true,
+                    "learning_rate": 5e-06,
+                    "max_completion_length": 128,
+                    "num_generations": 8,
+                    "per_device_train_batch_size": 8
+                  },
+                  "rollout": {
+                    "mode": "hf"
+                  }
+                },
+                "tier": "beginner",
+                "title": "6 GB QLoRA, the trainer writes the answers",
+                "when": "hardware.accelerator == 'nvidia' && hardware.gpu_mem_gib >= 6"
               }
             ],
             "schema": "rl/grpo.schema.json"
@@ -2214,6 +2270,62 @@
                 },
                 "tier": "beginner",
                 "title": "Train with a reward model"
+              },
+              {
+                "id": "rloo-lora-4gb",
+                "patch": {
+                  "common": {
+                    "update": {
+                      "lora": {
+                        "alpha": 16,
+                        "r": 8
+                      },
+                      "strategy": "lora"
+                    }
+                  },
+                  "engine": {
+                    "beta": 0.04,
+                    "gradient_checkpointing": true,
+                    "learning_rate": 5e-06,
+                    "max_completion_length": 128,
+                    "num_generations": 4,
+                    "per_device_train_batch_size": 4
+                  },
+                  "rollout": {
+                    "mode": "hf"
+                  }
+                },
+                "tier": "beginner",
+                "title": "4 GB LoRA, the trainer writes the answers",
+                "when": "hardware.accelerator == 'nvidia' && hardware.gpu_mem_gib >= 4"
+              },
+              {
+                "id": "rloo-qlora-6gb",
+                "patch": {
+                  "common": {
+                    "update": {
+                      "lora": {
+                        "alpha": 32,
+                        "r": 16
+                      },
+                      "strategy": "qlora"
+                    }
+                  },
+                  "engine": {
+                    "beta": 0.04,
+                    "gradient_checkpointing": true,
+                    "learning_rate": 5e-06,
+                    "max_completion_length": 128,
+                    "num_generations": 8,
+                    "per_device_train_batch_size": 8
+                  },
+                  "rollout": {
+                    "mode": "hf"
+                  }
+                },
+                "tier": "beginner",
+                "title": "6 GB QLoRA, the trainer writes the answers",
+                "when": "hardware.accelerator == 'nvidia' && hardware.gpu_mem_gib >= 6"
               }
             ],
             "schema": "rl/rloo.schema.json"
@@ -3142,6 +3254,7 @@
           "cpu"
         ],
         "apple_silicon": true,
+        "maxGpus": 1,
         "os": [
           "linux",
           "macos"

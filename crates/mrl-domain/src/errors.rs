@@ -1250,6 +1250,11 @@ pub const REGISTRY: &[(ErrorCode, &str)] = &[
         code(ErrorFamily::Link, 934),
         "The link between these machines will slow training.",
     ),
+    // Gap audit 2026-12-24, part 3: checkpoints (988-991).
+    (
+        code(ErrorFamily::State, 988),
+        "This checkpoint is still being checked.",
+    ),
 ];
 
 /// Every code with its title: the registry plus every capability rejection.

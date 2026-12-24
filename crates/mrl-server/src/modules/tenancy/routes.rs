@@ -1,5 +1,8 @@
 //! Tenancy endpoints (Doc 09 §6.3): `GET|POST /orgs`, `GET|POST /orgs/{org}/workspaces`,
 //! `GET|POST /workspaces/{ws}/projects`. Bodies `{slug, name}`; lists are cursor pages.
+//! `GET|PATCH /orgs/{org}/settings`: org settings the product reads (today the experimental
+//! method toggle, Doc 05 §18 row 21), read with `tenancy.read`, changed with
+//! `tenancy.manage_org` (the org owner) and audited.
 //!
 //! RBAC: listing your orgs needs only a sign-in; creating an org needs `admin.manage`
 //! (the platform owner); reading a level needs `tenancy.read` and creating inside it
@@ -10,13 +13,14 @@ use super::{acting_user, bind_role, Scope};
 use crate::app::AppState;
 use crate::db::Db;
 use crate::error::{ApiError, ErrorCode, FieldError};
+use crate::http::etag;
 use crate::http::pagination::{Page, PageQuery, PageRequest};
 use crate::modules::audit;
 use crate::modules::auth::problem::{Coded, Fail};
 use crate::modules::auth::{commit, db_error};
 use crate::seams::{AuditOutcome, RequestContext, Resource};
 use axum::extract::{Path, Query, State};
-use axum::http::StatusCode;
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Extension, Json, Router};
@@ -35,6 +39,10 @@ pub(super) fn router(db: Db) -> Router<AppState> {
     Router::new()
         .route("/me/scopes", get(my_scopes))
         .route("/orgs", get(list_orgs).post(create_org))
+        .route(
+            "/orgs/{org}/settings",
+            get(org_settings).patch(set_org_settings),
+        )
         .route(
             "/orgs/{org}/workspaces",
             get(list_workspaces).post(create_workspace),
@@ -55,8 +63,8 @@ pub(super) fn doc() -> utoipa::openapi::OpenApi {
 
 #[derive(OpenApi)]
 #[openapi(
-    paths(my_scopes, list_orgs, create_org, list_workspaces, create_workspace, list_projects, create_project),
-    components(schemas(NewItem, Org, Workspace, Project, ScopeTree, ScopeOrg, ScopeWorkspace, ScopeProject)),
+    paths(my_scopes, list_orgs, create_org, org_settings, set_org_settings, list_workspaces, create_workspace, list_projects, create_project),
+    components(schemas(NewItem, Org, OrgSettings, OrgSettingsPatch, ExperimentalMethods, Workspace, Project, ScopeTree, ScopeOrg, ScopeWorkspace, ScopeProject)),
     tags((name = "tenancy", description = "Orgs, workspaces and projects."))
 )]
 struct TenancyDoc;
@@ -460,6 +468,168 @@ async fn create_org(
         created_at,
     };
     Ok((StatusCode::CREATED, Json(org)).into_response())
+}
+
+/// Where experimental methods (manifest `maturity: experimental`) may be picked.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(untagged)]
+pub enum ExperimentalMethods {
+    /// `true`: every workspace of the org; `false`: none.
+    All(bool),
+    /// Only these workspaces (`ws_…`).
+    Workspaces(Vec<String>),
+}
+
+/// The org settings to change.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct OrgSettingsPatch {
+    /// Experimental methods are hidden and refused (MRL-CAP-022) outside these workspaces.
+    pub experimental_methods: ExperimentalMethods,
+}
+
+/// Org settings.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct OrgSettings {
+    /// Experimental methods are hidden and refused (MRL-CAP-022) outside these workspaces.
+    pub experimental_methods: ExperimentalMethods,
+    /// The `ETag` of these settings; send it as `If-Match` to change them safely.
+    pub etag: String,
+}
+
+fn org_resource(org: OrgId) -> Resource {
+    Resource {
+        id: Some(org.to_string()),
+        org: Some(org.to_string()),
+        ..Resource::kind("org")
+    }
+}
+
+/// The stored value (anything unreadable is "off", as the submission policy reads it) with
+/// its `ETag`, a hash of the value.
+fn settings_of(stored: Option<serde_json::Value>) -> (OrgSettings, HeaderValue) {
+    use sha2::Digest;
+    let experimental_methods = stored
+        .and_then(|v| serde_json::from_value(v).ok())
+        .unwrap_or(ExperimentalMethods::All(false));
+    let digest = sha2::Sha256::digest(serde_json::json!(&experimental_methods).to_string());
+    let hex: String = digest[..8].iter().map(|b| format!("{b:02x}")).collect();
+    let tag = etag::from_version(hex);
+    let settings = OrgSettings {
+        experimental_methods,
+        etag: tag.to_str().unwrap_or_default().to_owned(),
+    };
+    (settings, tag)
+}
+
+const READ_SETTINGS: &str =
+    "SELECT settings -> 'experimental_methods' FROM organizations WHERE id = $1";
+
+#[utoipa::path(get, path = "/orgs/{org}/settings", tag = "tenancy", params(("org" = String, Path, description = "`org_…`")),
+    responses((status = 200, body = OrgSettings, headers(("ETag" = String, description = "Send as `If-Match` to change the settings."))), (status = 404, body = crate::error::Problem)))]
+async fn org_settings(
+    State(state): State<AppState>,
+    Extension(db): Extension<Db>,
+    ctx: RequestContext,
+    Path(org): Path<String>,
+) -> Result<Response, Fail> {
+    let org = find_org(&db, &org).await?;
+    state
+        .authorize(&ctx, "tenancy.read", &org_resource(org))
+        .await?;
+    let stored = sqlx::query_scalar(READ_SETTINGS)
+        .bind(org.as_uuid())
+        .fetch_one(db.pool())
+        .await
+        .map_err(|e| db_error(e.into()))?;
+    let (settings, tag) = settings_of(stored);
+    Ok(([(header::ETAG, tag)], Json(settings)).into_response())
+}
+
+/// Replace the settings named in the body. Workspaces must belong to the org. With
+/// `If-Match`, a change made since that `ETag` was read answers 412.
+#[utoipa::path(patch, path = "/orgs/{org}/settings", tag = "tenancy", params(("org" = String, Path, description = "`org_…`"), ("If-Match" = Option<String>, Header, description = "The `ETag` from the last read.")), request_body = OrgSettingsPatch,
+    responses((status = 200, body = OrgSettings, headers(("ETag" = String, description = "The new `ETag`."))), (status = 403, body = crate::error::Problem), (status = 404, body = crate::error::Problem), (status = 412, description = "`If-Match` is stale.", body = crate::error::Problem), (status = 422, body = crate::error::Problem)))]
+async fn set_org_settings(
+    State(state): State<AppState>,
+    Extension(db): Extension<Db>,
+    ctx: RequestContext,
+    Path(org): Path<String>,
+    headers: HeaderMap,
+    crate::modules::auth::problem::Body(body): crate::modules::auth::problem::Body<
+        OrgSettingsPatch,
+    >,
+) -> Result<Response, Fail> {
+    let org = find_org(&db, &org).await?;
+    state
+        .authorize(&ctx, "tenancy.manage_org", &org_resource(org))
+        .await?;
+    let mut value = body.experimental_methods;
+    if let ExperimentalMethods::Workspaces(ids) = &mut value {
+        // Stored in canonical form: the policy compares `ws_…` text exactly.
+        let parsed: Option<Vec<WorkspaceId>> =
+            ids.iter().map(|i| WorkspaceId::from_str(i).ok()).collect();
+        let mut canonical: Vec<String> = parsed.iter().flatten().map(ToString::to_string).collect();
+        canonical.sort();
+        canonical.dedup();
+        let uuids: Vec<Uuid> = parsed.iter().flatten().map(|w| w.as_uuid()).collect();
+        let known: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM workspaces WHERE org_id = $1 AND id = ANY($2) AND deleted_at IS NULL",
+        )
+        .bind(org.as_uuid())
+        .bind(&uuids)
+        .fetch_one(db.pool())
+        .await
+        .map_err(|e| db_error(e.into()))?;
+        if parsed.is_none() || usize::try_from(known).ok() != Some(canonical.len()) {
+            return Err(ApiError::validation(vec![FieldError::new(
+                "/experimental_methods",
+                ErrorCode::FieldValue,
+                "every entry must be a workspace (`ws_…`) of this org",
+                "Pick workspaces from this org, or send true or false.",
+            )])
+            .into());
+        }
+        *ids = canonical;
+    }
+    let json = serde_json::json!(&value);
+    let mut tx = db.begin().await.map_err(db_error)?;
+    let stored = sqlx::query_scalar(concat!(
+        "SELECT settings -> 'experimental_methods' FROM organizations WHERE id = $1",
+        " FOR UPDATE"
+    ))
+    .bind(org.as_uuid())
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|e| db_error(e.into()))?;
+    etag::check_if_match(&headers, &settings_of(stored).1, false)?;
+    sqlx::query(
+        "UPDATE organizations SET settings = settings || jsonb_build_object('experimental_methods', $2::jsonb) WHERE id = $1",
+    )
+    .bind(org.as_uuid())
+    .bind(&json)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| db_error(e.into()))?;
+    let event = audit::event(
+        state.seams.clock.now(),
+        &ctx.principal.id,
+        Some(&org.to_string()),
+        "tenancy.manage_org",
+        &org.to_string(),
+        AuditOutcome::Success,
+        &ctx.trace_id,
+    );
+    audit::write(
+        &mut tx,
+        &event,
+        &serde_json::json!({ "step": "settings_changed", "experimental_methods": json }),
+    )
+    .await
+    .map_err(db_error)?;
+    commit(tx).await?;
+    let (settings, tag) = settings_of(Some(json));
+    Ok(([(header::ETAG, tag)], Json(settings)).into_response())
 }
 
 /// The org, if it exists (any caller may learn nothing more than 404 from a bad id).

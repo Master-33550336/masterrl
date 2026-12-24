@@ -1,34 +1,34 @@
 [
   {
     "engine": "lmeval",
-    "version": "0.1.1",
+    "version": "0.1.2",
     "algorithm": "eval",
     "hardware": "apple",
-    "bundle_sha256": "2cf66e289b6ab56906e852313a5bbc2a83f69e647563fe71d23b9596c20f05fd",
+    "bundle_sha256": "da6f2e3ec91487aaa2812a06402286eab379b56c7041fc619795033cf75c8ad1",
     "label": "Estimated"
   },
   {
     "engine": "lmeval",
-    "version": "0.1.1",
+    "version": "0.1.2",
     "algorithm": "eval",
     "hardware": "cpu",
-    "bundle_sha256": "2cf66e289b6ab56906e852313a5bbc2a83f69e647563fe71d23b9596c20f05fd",
+    "bundle_sha256": "da6f2e3ec91487aaa2812a06402286eab379b56c7041fc619795033cf75c8ad1",
     "label": "Estimated"
   },
   {
     "engine": "lmeval",
-    "version": "0.1.1",
+    "version": "0.1.2",
     "algorithm": "eval",
     "hardware": "nvidia",
-    "bundle_sha256": "2cf66e289b6ab56906e852313a5bbc2a83f69e647563fe71d23b9596c20f05fd",
+    "bundle_sha256": "da6f2e3ec91487aaa2812a06402286eab379b56c7041fc619795033cf75c8ad1",
     "label": "Estimated"
   },
   {
     "engine": "mlx",
-    "version": "0.1.3",
+    "version": "0.1.4",
     "algorithm": "sft",
     "hardware": "apple",
-    "bundle_sha256": "327c85a0a527c2cb8e2002ae02cc3ae82b7eea48d6be77ac8a4660d886762a80",
+    "bundle_sha256": "6b33aa4f5e821265ded66873b2e01c792e351a3cc328444b01c87770f7400a6b",
     "label": "Estimated"
   },
   {
@@ -89,482 +89,482 @@
   },
   {
     "engine": "trl",
-    "version": "0.2.5",
+    "version": "0.2.6",
     "algorithm": "distill_offline",
     "hardware": "apple",
-    "bundle_sha256": "4b8556ec514457a44c1bd61c878a8573bd7853aa37c578f1026493402aaea2b2",
+    "bundle_sha256": "6e4b77250b16a7c67ecc8c288ce12828f2ac3775c6e39721d7424418bf5b67ed",
     "label": "Estimated"
   },
   {
     "engine": "trl",
-    "version": "0.2.5",
+    "version": "0.2.6",
     "algorithm": "distill_offline",
     "hardware": "cpu",
-    "bundle_sha256": "4b8556ec514457a44c1bd61c878a8573bd7853aa37c578f1026493402aaea2b2",
+    "bundle_sha256": "6e4b77250b16a7c67ecc8c288ce12828f2ac3775c6e39721d7424418bf5b67ed",
     "label": "Estimated"
   },
   {
     "engine": "trl",
-    "version": "0.2.5",
+    "version": "0.2.6",
     "algorithm": "distill_offline",
     "hardware": "nvidia",
-    "bundle_sha256": "4b8556ec514457a44c1bd61c878a8573bd7853aa37c578f1026493402aaea2b2",
+    "bundle_sha256": "6e4b77250b16a7c67ecc8c288ce12828f2ac3775c6e39721d7424418bf5b67ed",
     "label": "Estimated"
   },
   {
     "engine": "trl",
-    "version": "0.2.5",
+    "version": "0.2.6",
     "algorithm": "distill_logit",
     "hardware": "apple",
-    "bundle_sha256": "4b8556ec514457a44c1bd61c878a8573bd7853aa37c578f1026493402aaea2b2",
+    "bundle_sha256": "6e4b77250b16a7c67ecc8c288ce12828f2ac3775c6e39721d7424418bf5b67ed",
     "label": "Estimated"
   },
   {
     "engine": "trl",
-    "version": "0.2.5",
+    "version": "0.2.6",
     "algorithm": "distill_logit",
     "hardware": "cpu",
-    "bundle_sha256": "4b8556ec514457a44c1bd61c878a8573bd7853aa37c578f1026493402aaea2b2",
+    "bundle_sha256": "6e4b77250b16a7c67ecc8c288ce12828f2ac3775c6e39721d7424418bf5b67ed",
     "label": "Estimated"
   },
   {
     "engine": "trl",
-    "version": "0.2.5",
+    "version": "0.2.6",
     "algorithm": "distill_logit",
     "hardware": "nvidia",
-    "bundle_sha256": "4b8556ec514457a44c1bd61c878a8573bd7853aa37c578f1026493402aaea2b2",
+    "bundle_sha256": "6e4b77250b16a7c67ecc8c288ce12828f2ac3775c6e39721d7424418bf5b67ed",
     "label": "Estimated"
   },
   {
     "engine": "trl",
-    "version": "0.2.5",
+    "version": "0.2.6",
     "algorithm": "x-trl.mm_sft",
     "hardware": "apple",
-    "bundle_sha256": "4b8556ec514457a44c1bd61c878a8573bd7853aa37c578f1026493402aaea2b2",
+    "bundle_sha256": "6e4b77250b16a7c67ecc8c288ce12828f2ac3775c6e39721d7424418bf5b67ed",
     "label": "Estimated"
   },
   {
     "engine": "trl",
-    "version": "0.2.5",
+    "version": "0.2.6",
     "algorithm": "x-trl.mm_sft",
     "hardware": "cpu",
-    "bundle_sha256": "4b8556ec514457a44c1bd61c878a8573bd7853aa37c578f1026493402aaea2b2",
+    "bundle_sha256": "6e4b77250b16a7c67ecc8c288ce12828f2ac3775c6e39721d7424418bf5b67ed",
     "label": "Estimated"
   },
   {
     "engine": "trl",
-    "version": "0.2.5",
+    "version": "0.2.6",
     "algorithm": "x-trl.mm_sft",
     "hardware": "nvidia",
-    "bundle_sha256": "4b8556ec514457a44c1bd61c878a8573bd7853aa37c578f1026493402aaea2b2",
+    "bundle_sha256": "6e4b77250b16a7c67ecc8c288ce12828f2ac3775c6e39721d7424418bf5b67ed",
     "label": "Estimated"
   },
   {
     "engine": "trl",
-    "version": "0.2.5",
+    "version": "0.2.6",
     "algorithm": "dpo",
     "hardware": "apple",
-    "bundle_sha256": "4b8556ec514457a44c1bd61c878a8573bd7853aa37c578f1026493402aaea2b2",
+    "bundle_sha256": "6e4b77250b16a7c67ecc8c288ce12828f2ac3775c6e39721d7424418bf5b67ed",
     "label": "Estimated"
   },
   {
     "engine": "trl",
-    "version": "0.2.5",
+    "version": "0.2.6",
     "algorithm": "dpo",
     "hardware": "cpu",
-    "bundle_sha256": "4b8556ec514457a44c1bd61c878a8573bd7853aa37c578f1026493402aaea2b2",
+    "bundle_sha256": "6e4b77250b16a7c67ecc8c288ce12828f2ac3775c6e39721d7424418bf5b67ed",
     "label": "Estimated"
   },
   {
     "engine": "trl",
-    "version": "0.2.5",
+    "version": "0.2.6",
     "algorithm": "dpo",
     "hardware": "nvidia",
-    "bundle_sha256": "4b8556ec514457a44c1bd61c878a8573bd7853aa37c578f1026493402aaea2b2",
+    "bundle_sha256": "6e4b77250b16a7c67ecc8c288ce12828f2ac3775c6e39721d7424418bf5b67ed",
     "label": "Estimated"
   },
   {
     "engine": "trl",
-    "version": "0.2.5",
+    "version": "0.2.6",
     "algorithm": "ipo",
     "hardware": "apple",
-    "bundle_sha256": "4b8556ec514457a44c1bd61c878a8573bd7853aa37c578f1026493402aaea2b2",
+    "bundle_sha256": "6e4b77250b16a7c67ecc8c288ce12828f2ac3775c6e39721d7424418bf5b67ed",
     "label": "Estimated"
   },
   {
     "engine": "trl",
-    "version": "0.2.5",
+    "version": "0.2.6",
     "algorithm": "ipo",
     "hardware": "cpu",
-    "bundle_sha256": "4b8556ec514457a44c1bd61c878a8573bd7853aa37c578f1026493402aaea2b2",
+    "bundle_sha256": "6e4b77250b16a7c67ecc8c288ce12828f2ac3775c6e39721d7424418bf5b67ed",
     "label": "Estimated"
   },
   {
     "engine": "trl",
-    "version": "0.2.5",
+    "version": "0.2.6",
     "algorithm": "ipo",
     "hardware": "nvidia",
-    "bundle_sha256": "4b8556ec514457a44c1bd61c878a8573bd7853aa37c578f1026493402aaea2b2",
+    "bundle_sha256": "6e4b77250b16a7c67ecc8c288ce12828f2ac3775c6e39721d7424418bf5b67ed",
     "label": "Estimated"
   },
   {
     "engine": "trl",
-    "version": "0.2.5",
+    "version": "0.2.6",
     "algorithm": "kto",
     "hardware": "apple",
-    "bundle_sha256": "4b8556ec514457a44c1bd61c878a8573bd7853aa37c578f1026493402aaea2b2",
+    "bundle_sha256": "6e4b77250b16a7c67ecc8c288ce12828f2ac3775c6e39721d7424418bf5b67ed",
     "label": "Estimated"
   },
   {
     "engine": "trl",
-    "version": "0.2.5",
+    "version": "0.2.6",
     "algorithm": "kto",
     "hardware": "cpu",
-    "bundle_sha256": "4b8556ec514457a44c1bd61c878a8573bd7853aa37c578f1026493402aaea2b2",
+    "bundle_sha256": "6e4b77250b16a7c67ecc8c288ce12828f2ac3775c6e39721d7424418bf5b67ed",
     "label": "Estimated"
   },
   {
     "engine": "trl",
-    "version": "0.2.5",
+    "version": "0.2.6",
     "algorithm": "kto",
     "hardware": "nvidia",
-    "bundle_sha256": "4b8556ec514457a44c1bd61c878a8573bd7853aa37c578f1026493402aaea2b2",
+    "bundle_sha256": "6e4b77250b16a7c67ecc8c288ce12828f2ac3775c6e39721d7424418bf5b67ed",
     "label": "Estimated"
   },
   {
     "engine": "trl",
-    "version": "0.2.5",
+    "version": "0.2.6",
     "algorithm": "orpo",
     "hardware": "apple",
-    "bundle_sha256": "4b8556ec514457a44c1bd61c878a8573bd7853aa37c578f1026493402aaea2b2",
+    "bundle_sha256": "6e4b77250b16a7c67ecc8c288ce12828f2ac3775c6e39721d7424418bf5b67ed",
     "label": "Estimated"
   },
   {
     "engine": "trl",
-    "version": "0.2.5",
+    "version": "0.2.6",
     "algorithm": "orpo",
     "hardware": "cpu",
-    "bundle_sha256": "4b8556ec514457a44c1bd61c878a8573bd7853aa37c578f1026493402aaea2b2",
+    "bundle_sha256": "6e4b77250b16a7c67ecc8c288ce12828f2ac3775c6e39721d7424418bf5b67ed",
     "label": "Estimated"
   },
   {
     "engine": "trl",
-    "version": "0.2.5",
+    "version": "0.2.6",
     "algorithm": "orpo",
     "hardware": "nvidia",
-    "bundle_sha256": "4b8556ec514457a44c1bd61c878a8573bd7853aa37c578f1026493402aaea2b2",
+    "bundle_sha256": "6e4b77250b16a7c67ecc8c288ce12828f2ac3775c6e39721d7424418bf5b67ed",
     "label": "Estimated"
   },
   {
     "engine": "trl",
-    "version": "0.2.5",
+    "version": "0.2.6",
     "algorithm": "cpo",
     "hardware": "apple",
-    "bundle_sha256": "4b8556ec514457a44c1bd61c878a8573bd7853aa37c578f1026493402aaea2b2",
+    "bundle_sha256": "6e4b77250b16a7c67ecc8c288ce12828f2ac3775c6e39721d7424418bf5b67ed",
     "label": "Estimated"
   },
   {
     "engine": "trl",
-    "version": "0.2.5",
+    "version": "0.2.6",
     "algorithm": "cpo",
     "hardware": "cpu",
-    "bundle_sha256": "4b8556ec514457a44c1bd61c878a8573bd7853aa37c578f1026493402aaea2b2",
+    "bundle_sha256": "6e4b77250b16a7c67ecc8c288ce12828f2ac3775c6e39721d7424418bf5b67ed",
     "label": "Estimated"
   },
   {
     "engine": "trl",
-    "version": "0.2.5",
+    "version": "0.2.6",
     "algorithm": "cpo",
     "hardware": "nvidia",
-    "bundle_sha256": "4b8556ec514457a44c1bd61c878a8573bd7853aa37c578f1026493402aaea2b2",
+    "bundle_sha256": "6e4b77250b16a7c67ecc8c288ce12828f2ac3775c6e39721d7424418bf5b67ed",
     "label": "Estimated"
   },
   {
     "engine": "trl",
-    "version": "0.2.5",
+    "version": "0.2.6",
     "algorithm": "simpo",
     "hardware": "apple",
-    "bundle_sha256": "4b8556ec514457a44c1bd61c878a8573bd7853aa37c578f1026493402aaea2b2",
+    "bundle_sha256": "6e4b77250b16a7c67ecc8c288ce12828f2ac3775c6e39721d7424418bf5b67ed",
     "label": "Estimated"
   },
   {
     "engine": "trl",
-    "version": "0.2.5",
+    "version": "0.2.6",
     "algorithm": "simpo",
     "hardware": "cpu",
-    "bundle_sha256": "4b8556ec514457a44c1bd61c878a8573bd7853aa37c578f1026493402aaea2b2",
+    "bundle_sha256": "6e4b77250b16a7c67ecc8c288ce12828f2ac3775c6e39721d7424418bf5b67ed",
     "label": "Estimated"
   },
   {
     "engine": "trl",
-    "version": "0.2.5",
+    "version": "0.2.6",
     "algorithm": "simpo",
     "hardware": "nvidia",
-    "bundle_sha256": "4b8556ec514457a44c1bd61c878a8573bd7853aa37c578f1026493402aaea2b2",
+    "bundle_sha256": "6e4b77250b16a7c67ecc8c288ce12828f2ac3775c6e39721d7424418bf5b67ed",
     "label": "Estimated"
   },
   {
     "engine": "trl",
-    "version": "0.2.5",
+    "version": "0.2.6",
     "algorithm": "online_dpo",
     "hardware": "apple",
-    "bundle_sha256": "4b8556ec514457a44c1bd61c878a8573bd7853aa37c578f1026493402aaea2b2",
+    "bundle_sha256": "6e4b77250b16a7c67ecc8c288ce12828f2ac3775c6e39721d7424418bf5b67ed",
     "label": "Estimated"
   },
   {
     "engine": "trl",
-    "version": "0.2.5",
+    "version": "0.2.6",
     "algorithm": "online_dpo",
     "hardware": "cpu",
-    "bundle_sha256": "4b8556ec514457a44c1bd61c878a8573bd7853aa37c578f1026493402aaea2b2",
+    "bundle_sha256": "6e4b77250b16a7c67ecc8c288ce12828f2ac3775c6e39721d7424418bf5b67ed",
     "label": "Estimated"
   },
   {
     "engine": "trl",
-    "version": "0.2.5",
+    "version": "0.2.6",
     "algorithm": "online_dpo",
     "hardware": "nvidia",
-    "bundle_sha256": "4b8556ec514457a44c1bd61c878a8573bd7853aa37c578f1026493402aaea2b2",
+    "bundle_sha256": "6e4b77250b16a7c67ecc8c288ce12828f2ac3775c6e39721d7424418bf5b67ed",
     "label": "Estimated"
   },
   {
     "engine": "trl",
-    "version": "0.2.5",
+    "version": "0.2.6",
     "algorithm": "reward_model",
     "hardware": "apple",
-    "bundle_sha256": "4b8556ec514457a44c1bd61c878a8573bd7853aa37c578f1026493402aaea2b2",
+    "bundle_sha256": "6e4b77250b16a7c67ecc8c288ce12828f2ac3775c6e39721d7424418bf5b67ed",
     "label": "Estimated"
   },
   {
     "engine": "trl",
-    "version": "0.2.5",
+    "version": "0.2.6",
     "algorithm": "reward_model",
     "hardware": "cpu",
-    "bundle_sha256": "4b8556ec514457a44c1bd61c878a8573bd7853aa37c578f1026493402aaea2b2",
+    "bundle_sha256": "6e4b77250b16a7c67ecc8c288ce12828f2ac3775c6e39721d7424418bf5b67ed",
     "label": "Estimated"
   },
   {
     "engine": "trl",
-    "version": "0.2.5",
+    "version": "0.2.6",
     "algorithm": "reward_model",
     "hardware": "nvidia",
-    "bundle_sha256": "4b8556ec514457a44c1bd61c878a8573bd7853aa37c578f1026493402aaea2b2",
+    "bundle_sha256": "6e4b77250b16a7c67ecc8c288ce12828f2ac3775c6e39721d7424418bf5b67ed",
     "label": "Estimated"
   },
   {
     "engine": "trl",
-    "version": "0.2.5",
+    "version": "0.2.6",
     "algorithm": "pretrain_clm",
     "hardware": "apple",
-    "bundle_sha256": "4b8556ec514457a44c1bd61c878a8573bd7853aa37c578f1026493402aaea2b2",
+    "bundle_sha256": "6e4b77250b16a7c67ecc8c288ce12828f2ac3775c6e39721d7424418bf5b67ed",
     "label": "Estimated"
   },
   {
     "engine": "trl",
-    "version": "0.2.5",
+    "version": "0.2.6",
     "algorithm": "pretrain_clm",
     "hardware": "cpu",
-    "bundle_sha256": "4b8556ec514457a44c1bd61c878a8573bd7853aa37c578f1026493402aaea2b2",
+    "bundle_sha256": "6e4b77250b16a7c67ecc8c288ce12828f2ac3775c6e39721d7424418bf5b67ed",
     "label": "Estimated"
   },
   {
     "engine": "trl",
-    "version": "0.2.5",
+    "version": "0.2.6",
     "algorithm": "pretrain_clm",
     "hardware": "nvidia",
-    "bundle_sha256": "4b8556ec514457a44c1bd61c878a8573bd7853aa37c578f1026493402aaea2b2",
+    "bundle_sha256": "6e4b77250b16a7c67ecc8c288ce12828f2ac3775c6e39721d7424418bf5b67ed",
     "label": "Estimated"
   },
   {
     "engine": "trl",
-    "version": "0.2.5",
+    "version": "0.2.6",
     "algorithm": "grpo",
     "hardware": "apple",
-    "bundle_sha256": "4b8556ec514457a44c1bd61c878a8573bd7853aa37c578f1026493402aaea2b2",
+    "bundle_sha256": "6e4b77250b16a7c67ecc8c288ce12828f2ac3775c6e39721d7424418bf5b67ed",
     "label": "Estimated"
   },
   {
     "engine": "trl",
-    "version": "0.2.5",
+    "version": "0.2.6",
     "algorithm": "grpo",
     "hardware": "cpu",
-    "bundle_sha256": "4b8556ec514457a44c1bd61c878a8573bd7853aa37c578f1026493402aaea2b2",
+    "bundle_sha256": "6e4b77250b16a7c67ecc8c288ce12828f2ac3775c6e39721d7424418bf5b67ed",
     "label": "Estimated"
   },
   {
     "engine": "trl",
-    "version": "0.2.5",
+    "version": "0.2.6",
     "algorithm": "grpo",
     "hardware": "nvidia",
-    "bundle_sha256": "4b8556ec514457a44c1bd61c878a8573bd7853aa37c578f1026493402aaea2b2",
+    "bundle_sha256": "6e4b77250b16a7c67ecc8c288ce12828f2ac3775c6e39721d7424418bf5b67ed",
     "label": "Estimated"
   },
   {
     "engine": "trl",
-    "version": "0.2.5",
+    "version": "0.2.6",
     "algorithm": "dr_grpo",
     "hardware": "apple",
-    "bundle_sha256": "4b8556ec514457a44c1bd61c878a8573bd7853aa37c578f1026493402aaea2b2",
+    "bundle_sha256": "6e4b77250b16a7c67ecc8c288ce12828f2ac3775c6e39721d7424418bf5b67ed",
     "label": "Estimated"
   },
   {
     "engine": "trl",
-    "version": "0.2.5",
+    "version": "0.2.6",
     "algorithm": "dr_grpo",
     "hardware": "cpu",
-    "bundle_sha256": "4b8556ec514457a44c1bd61c878a8573bd7853aa37c578f1026493402aaea2b2",
+    "bundle_sha256": "6e4b77250b16a7c67ecc8c288ce12828f2ac3775c6e39721d7424418bf5b67ed",
     "label": "Estimated"
   },
   {
     "engine": "trl",
-    "version": "0.2.5",
+    "version": "0.2.6",
     "algorithm": "dr_grpo",
     "hardware": "nvidia",
-    "bundle_sha256": "4b8556ec514457a44c1bd61c878a8573bd7853aa37c578f1026493402aaea2b2",
+    "bundle_sha256": "6e4b77250b16a7c67ecc8c288ce12828f2ac3775c6e39721d7424418bf5b67ed",
     "label": "Estimated"
   },
   {
     "engine": "trl",
-    "version": "0.2.5",
+    "version": "0.2.6",
     "algorithm": "dapo",
     "hardware": "apple",
-    "bundle_sha256": "4b8556ec514457a44c1bd61c878a8573bd7853aa37c578f1026493402aaea2b2",
+    "bundle_sha256": "6e4b77250b16a7c67ecc8c288ce12828f2ac3775c6e39721d7424418bf5b67ed",
     "label": "Estimated"
   },
   {
     "engine": "trl",
-    "version": "0.2.5",
+    "version": "0.2.6",
     "algorithm": "dapo",
     "hardware": "cpu",
-    "bundle_sha256": "4b8556ec514457a44c1bd61c878a8573bd7853aa37c578f1026493402aaea2b2",
+    "bundle_sha256": "6e4b77250b16a7c67ecc8c288ce12828f2ac3775c6e39721d7424418bf5b67ed",
     "label": "Estimated"
   },
   {
     "engine": "trl",
-    "version": "0.2.5",
+    "version": "0.2.6",
     "algorithm": "dapo",
     "hardware": "nvidia",
-    "bundle_sha256": "4b8556ec514457a44c1bd61c878a8573bd7853aa37c578f1026493402aaea2b2",
+    "bundle_sha256": "6e4b77250b16a7c67ecc8c288ce12828f2ac3775c6e39721d7424418bf5b67ed",
     "label": "Estimated"
   },
   {
     "engine": "trl",
-    "version": "0.2.5",
+    "version": "0.2.6",
     "algorithm": "gspo",
     "hardware": "apple",
-    "bundle_sha256": "4b8556ec514457a44c1bd61c878a8573bd7853aa37c578f1026493402aaea2b2",
+    "bundle_sha256": "6e4b77250b16a7c67ecc8c288ce12828f2ac3775c6e39721d7424418bf5b67ed",
     "label": "Estimated"
   },
   {
     "engine": "trl",
-    "version": "0.2.5",
+    "version": "0.2.6",
     "algorithm": "gspo",
     "hardware": "cpu",
-    "bundle_sha256": "4b8556ec514457a44c1bd61c878a8573bd7853aa37c578f1026493402aaea2b2",
+    "bundle_sha256": "6e4b77250b16a7c67ecc8c288ce12828f2ac3775c6e39721d7424418bf5b67ed",
     "label": "Estimated"
   },
   {
     "engine": "trl",
-    "version": "0.2.5",
+    "version": "0.2.6",
     "algorithm": "gspo",
     "hardware": "nvidia",
-    "bundle_sha256": "4b8556ec514457a44c1bd61c878a8573bd7853aa37c578f1026493402aaea2b2",
+    "bundle_sha256": "6e4b77250b16a7c67ecc8c288ce12828f2ac3775c6e39721d7424418bf5b67ed",
     "label": "Estimated"
   },
   {
     "engine": "trl",
-    "version": "0.2.5",
+    "version": "0.2.6",
     "algorithm": "rloo",
     "hardware": "apple",
-    "bundle_sha256": "4b8556ec514457a44c1bd61c878a8573bd7853aa37c578f1026493402aaea2b2",
+    "bundle_sha256": "6e4b77250b16a7c67ecc8c288ce12828f2ac3775c6e39721d7424418bf5b67ed",
     "label": "Estimated"
   },
   {
     "engine": "trl",
-    "version": "0.2.5",
+    "version": "0.2.6",
     "algorithm": "rloo",
     "hardware": "cpu",
-    "bundle_sha256": "4b8556ec514457a44c1bd61c878a8573bd7853aa37c578f1026493402aaea2b2",
+    "bundle_sha256": "6e4b77250b16a7c67ecc8c288ce12828f2ac3775c6e39721d7424418bf5b67ed",
     "label": "Estimated"
   },
   {
     "engine": "trl",
-    "version": "0.2.5",
+    "version": "0.2.6",
     "algorithm": "rloo",
     "hardware": "nvidia",
-    "bundle_sha256": "4b8556ec514457a44c1bd61c878a8573bd7853aa37c578f1026493402aaea2b2",
+    "bundle_sha256": "6e4b77250b16a7c67ecc8c288ce12828f2ac3775c6e39721d7424418bf5b67ed",
     "label": "Estimated"
   },
   {
     "engine": "trl",
-    "version": "0.2.5",
+    "version": "0.2.6",
     "algorithm": "reinforce_pp",
     "hardware": "apple",
-    "bundle_sha256": "4b8556ec514457a44c1bd61c878a8573bd7853aa37c578f1026493402aaea2b2",
+    "bundle_sha256": "6e4b77250b16a7c67ecc8c288ce12828f2ac3775c6e39721d7424418bf5b67ed",
     "label": "Estimated"
   },
   {
     "engine": "trl",
-    "version": "0.2.5",
+    "version": "0.2.6",
     "algorithm": "reinforce_pp",
     "hardware": "cpu",
-    "bundle_sha256": "4b8556ec514457a44c1bd61c878a8573bd7853aa37c578f1026493402aaea2b2",
+    "bundle_sha256": "6e4b77250b16a7c67ecc8c288ce12828f2ac3775c6e39721d7424418bf5b67ed",
     "label": "Estimated"
   },
   {
     "engine": "trl",
-    "version": "0.2.5",
+    "version": "0.2.6",
     "algorithm": "reinforce_pp",
     "hardware": "nvidia",
-    "bundle_sha256": "4b8556ec514457a44c1bd61c878a8573bd7853aa37c578f1026493402aaea2b2",
+    "bundle_sha256": "6e4b77250b16a7c67ecc8c288ce12828f2ac3775c6e39721d7424418bf5b67ed",
     "label": "Estimated"
   },
   {
     "engine": "trl",
-    "version": "0.2.5",
+    "version": "0.2.6",
     "algorithm": "sft",
     "hardware": "apple",
-    "bundle_sha256": "4b8556ec514457a44c1bd61c878a8573bd7853aa37c578f1026493402aaea2b2",
+    "bundle_sha256": "6e4b77250b16a7c67ecc8c288ce12828f2ac3775c6e39721d7424418bf5b67ed",
     "label": "Estimated"
   },
   {
     "engine": "trl",
-    "version": "0.2.5",
+    "version": "0.2.6",
     "algorithm": "sft",
     "hardware": "cpu",
-    "bundle_sha256": "4b8556ec514457a44c1bd61c878a8573bd7853aa37c578f1026493402aaea2b2",
+    "bundle_sha256": "6e4b77250b16a7c67ecc8c288ce12828f2ac3775c6e39721d7424418bf5b67ed",
     "label": "Estimated"
   },
   {
     "engine": "trl",
-    "version": "0.2.5",
+    "version": "0.2.6",
     "algorithm": "sft",
     "hardware": "nvidia",
-    "bundle_sha256": "4b8556ec514457a44c1bd61c878a8573bd7853aa37c578f1026493402aaea2b2",
+    "bundle_sha256": "6e4b77250b16a7c67ecc8c288ce12828f2ac3775c6e39721d7424418bf5b67ed",
     "label": "Estimated"
   },
   {
     "engine": "trl",
-    "version": "0.2.5",
+    "version": "0.2.6",
     "algorithm": "cpt",
     "hardware": "apple",
-    "bundle_sha256": "4b8556ec514457a44c1bd61c878a8573bd7853aa37c578f1026493402aaea2b2",
+    "bundle_sha256": "6e4b77250b16a7c67ecc8c288ce12828f2ac3775c6e39721d7424418bf5b67ed",
     "label": "Estimated"
   },
   {
     "engine": "trl",
-    "version": "0.2.5",
+    "version": "0.2.6",
     "algorithm": "cpt",
     "hardware": "cpu",
-    "bundle_sha256": "4b8556ec514457a44c1bd61c878a8573bd7853aa37c578f1026493402aaea2b2",
+    "bundle_sha256": "6e4b77250b16a7c67ecc8c288ce12828f2ac3775c6e39721d7424418bf5b67ed",
     "label": "Estimated"
   },
   {
     "engine": "trl",
-    "version": "0.2.5",
+    "version": "0.2.6",
     "algorithm": "cpt",
     "hardware": "nvidia",
-    "bundle_sha256": "4b8556ec514457a44c1bd61c878a8573bd7853aa37c578f1026493402aaea2b2",
+    "bundle_sha256": "6e4b77250b16a7c67ecc8c288ce12828f2ac3775c6e39721d7424418bf5b67ed",
     "label": "Estimated"
   }
 ]

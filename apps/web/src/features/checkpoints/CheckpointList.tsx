@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Button, ConfirmDialog, StateChip } from '@mrl/ui';
+import { Button, ConfirmDialog, Dialog, StateChip } from '@mrl/ui';
 import { mrl, type Schemas } from '../../app/session';
-import { Failure, linkClass, recordHref, usePages } from '../../app/shared';
+import { Failure, Field, formValue, linkClass, recordHref, usePages } from '../../app/shared';
 import { useRegistrySubmission } from '../models/submission';
 import { submitTrainingAction } from '../training/actions';
 
@@ -18,20 +18,30 @@ function Checkpoint({
   const path = { ckpt: row.id };
   const query = useQueryClient();
   const [confirm, setConfirm] = useState(false);
-  const promote = useRegistrySubmission(() =>
-    submitTrainingAction('promote checkpoint:' + row.id, (headers) =>
-      mrl().POST('/api/v1/checkpoints/{ckpt}:promote', { path, headers }),
+  const [choosing, setChoosing] = useState(false);
+  // An empty name adds the version to the model named after the run.
+  const promote = useRegistrySubmission((name: string) =>
+    submitTrainingAction(`promote checkpoint:${row.id}:${name}`, (headers) =>
+      mrl().POST('/api/v1/checkpoints/{ckpt}:promote', {
+        path,
+        headers,
+        body: name ? { name } : {},
+      }),
     ),
   );
   const action = useMutation({
     mutationFn: async (verb: 'verify' | 'delete') => {
       if (verb === 'verify') {
         const checked = await mrl().POST('/api/v1/checkpoints/{ckpt}:verify', { path });
+        // A large checkpoint is checked in the background (202): its time stays the same.
+        const done = checked.verified_at != null && checked.verified_at !== row.verified_at;
         return {
           message:
-            checked.state === 'COMMITTED'
-              ? 'Checkpoint verified.'
-              : (checked.corrupt_reason ?? 'Verification found a problem.'),
+            checked.state !== 'COMMITTED'
+              ? (checked.corrupt_reason ?? 'Verification found a problem.')
+              : done
+                ? 'Checkpoint verified.'
+                : 'Checking every file in the background. Refresh checkpoints in a minute.',
         };
       }
       await mrl().DELETE('/api/v1/checkpoints/{ckpt}', { path });
@@ -72,7 +82,7 @@ function Checkpoint({
               variant="secondary"
               disabled={action.isPending || promote.isPending}
               onClick={() => {
-                promote.mutate(undefined);
+                setChoosing(true);
               }}
             >
               Promote to Model Registry
@@ -105,6 +115,40 @@ function Checkpoint({
           action.mutate('delete');
         }}
       />
+      <Dialog
+        open={choosing}
+        onClose={() => {
+          setChoosing(false);
+        }}
+        title="Promote to Model Registry"
+      >
+        <form
+          className="grid gap-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            setChoosing(false);
+            promote.mutate(formValue(new FormData(e.currentTarget), 'name'));
+          }}
+        >
+          <p>
+            The checkpoint becomes a new version of this model. Type an existing model&apos;s name
+            to add a version to it, or leave it empty to use the run&apos;s name.
+          </p>
+          <Field label="Model name" name="name" required={false} />
+          <div className="flex gap-2">
+            <Button type="submit">Promote</Button>
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => {
+                setChoosing(false);
+              }}
+            >
+              Cancel
+            </Button>
+          </div>
+        </form>
+      </Dialog>
       <Failure error={action.error ?? promote.error} />
       {action.data && <p role="status">{action.data.message}</p>}
       {promote.data && (

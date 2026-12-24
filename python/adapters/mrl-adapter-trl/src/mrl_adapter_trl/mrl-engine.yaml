@@ -14,7 +14,7 @@ apiVersion: mrl.dev/engine/v1
 kind: EngineManifest
 metadata:
   name: trl
-  version: 0.2.5
+  version: 0.2.6
   displayName: Hugging Face TRL
   description: Supervised fine-tuning, continued pre-training and reinforcement learning on Transformers.
   license: Apache-2.0
@@ -90,4 +90,5 @@ spec:
   checkpoint: { format: hf-trainer-v1, resumable: true, portableWeights: true, stateFiles: keep }
   exports: [hf-safetensors, hf-peft-adapter, merged-safetensors]
   validate: { l1: true }
-  hardware: { os: [linux, macos], accelerators: [nvidia, apple, cpu], apple_silicon: true, wsl2: true }
+  # One GPU per machine, also in multi-machine gangs (ADR-048).
+  hardware: { os: [linux, macos], accelerators: [nvidia, apple, cpu], apple_silicon: true, wsl2: true, maxGpus: 1 }
