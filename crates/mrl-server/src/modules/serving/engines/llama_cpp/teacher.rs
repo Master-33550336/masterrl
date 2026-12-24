@@ -134,7 +134,7 @@ mod tests {
     use crate::modules::providers::notices;
     #[test]
     fn other_methods_keep_their_engine_step_settings() {
-        for (method, engine) in [("sft", "trl"), ("grpo", "trl"), ("grpo", "verl")] {
+        for (method, engine) in [("sft", "trl"), ("grpo", "trl"), ("grpo", "mrl-rl-reference")] {
             let cfg = serde_json::json!({"common":{"engine":engine,"max_steps":10},"engine":{"max_steps":2}});
             assert_eq!(super::normalize_steps(method, cfg.clone()).unwrap(), cfg);
         }

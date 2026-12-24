@@ -16,9 +16,9 @@ async fn advanced_checkpoint_recovery() {
         .await
         .unwrap();
     // Compare the unchanged resolution rule (layer defaults, then pin the engine)
-    // with the full resolver, including a verl choice on installations without verl.
+    // with the full resolver, including an mrl-rl-reference choice on installations without it.
     use mrl_server::modules::submission::resolve::{layer, resolve};
-    for (method, engine) in [("sft", "trl"), ("grpo", "trl"), ("grpo", "verl")] {
+    for (method, engine) in [("sft", "trl"), ("grpo", "trl"), ("grpo", "mrl-rl-reference")] {
         let cfg = json!({"common":{"engine":engine,"max_steps":10},"engine":{"max_steps":2}});
         let result = resolve(env.db.db(), Some(method), &cfg, None, None)
             .await
@@ -28,7 +28,7 @@ async fn advanced_checkpoint_recovery() {
             expected = layer(&cfg, None, selected.schema.as_ref());
             expected["common"]["engine"] = json!(selected.engine_ref());
         } else {
-            assert_eq!(engine, "verl");
+            assert_eq!(engine, "mrl-rl-reference");
         }
         assert_eq!(result.config, expected);
     }

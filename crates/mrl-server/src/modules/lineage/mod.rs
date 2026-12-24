@@ -25,7 +25,7 @@
 use crate::app::AppState;
 use crate::db::{DbError, Tx};
 use crate::error::{ApiError, ErrorCode};
-use crate::modules::artifacts::{field, org_of, owned, ArtifactStore, Error, READ};
+use crate::modules::artifacts::{caller_orgs, field, owned, ArtifactStore, Error, READ};
 use crate::seams::{Decision, RequestContext, Resource};
 use axum::extract::{Path, Query, State};
 use axum::{Extension, Json};
@@ -338,14 +338,31 @@ pub(crate) async fn query(
     };
     let root = NodeRef::parse(&id)
         .map_err(|_| ApiError::new(ErrorCode::NotFound, "No item with this id exists."))?;
-    let org = org_of(&ctx)?;
-    s.authorize(&ctx, READ, &graph_resource(&org)).await?;
+    // The Solo owner reads every org on its core; others their own (`caller_orgs`).
+    let orgs = caller_orgs(&ctx, store.db()).await?;
+    for org in &orgs {
+        s.authorize(&ctx, READ, &graph_resource(org)).await?;
+    }
     let gone = || ApiError::new(ErrorCode::NotFound, "No item with this id exists.");
-    let (action, res) = access(&store, &org, root).await?.ok_or_else(gone)?;
+    let (action, res) = access_in(&store, &orgs, root).await?.ok_or_else(gone)?;
     s.authorize(&ctx, action, &res).await?;
     Ok(Json(
-        walk(&s, &store, &ctx, &org, root, up, down, depth).await?,
+        walk(&s, &store, &ctx, &orgs, root, up, down, depth).await?,
     ))
+}
+
+/// [`access`] in the first of `orgs` that holds `node`.
+async fn access_in(
+    store: &ArtifactStore,
+    orgs: &[String],
+    node: NodeRef,
+) -> Result<Option<(&'static str, Resource)>, Error> {
+    for org in orgs {
+        if let Some(found) = access(store, org, node).await? {
+            return Ok(Some(found));
+        }
+    }
+    Ok(None)
 }
 
 /// The lineage graph of `org` as a whole.
@@ -363,7 +380,7 @@ async fn walk(
     s: &AppState,
     store: &ArtifactStore,
     ctx: &RequestContext,
-    org: &str,
+    orgs: &[String],
     root: NodeRef,
     up: bool,
     down: bool,
@@ -415,7 +432,7 @@ async fn walk(
             "WITH u(kind, id) AS (SELECT * FROM unnest($2::text[], $3::uuid[])),
                   d(kind, id) AS (SELECT * FROM unnest($4::text[], $5::uuid[]))
              SELECT from_kind, from_id, relation, to_kind, to_id FROM lineage_edges e
-             WHERE e.org_id = $1 AND (
+             WHERE e.org_id = ANY($1) AND (
                    (e.relation = ANY($6) AND (e.from_kind, e.from_id) IN (SELECT kind, id FROM u))
                 OR (e.relation <> ALL($6) AND (e.to_kind, e.to_id) IN (SELECT kind, id FROM u))
                 OR (e.relation = ANY($6) AND (e.to_kind, e.to_id) IN (SELECT kind, id FROM d))
@@ -423,7 +440,7 @@ async fn walk(
              ORDER BY e.created_at, e.from_id, e.to_id
              LIMIT $7",
         )
-        .bind(org)
+        .bind(orgs)
         .bind(&uk)
         .bind(&ui)
         .bind(&dk)
@@ -467,7 +484,7 @@ async fn walk(
                 let visible = match shown.get(&n) {
                     Some(node) => !node.redacted,
                     None => {
-                        let visible = match access(store, org, n).await? {
+                        let visible = match access_in(store, orgs, n).await? {
                             Some((action, res)) => {
                                 s.seams.authorizer.authorize(ctx, action, &res).await?
                                     == Decision::Allow
