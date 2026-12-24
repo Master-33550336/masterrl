@@ -50,6 +50,7 @@ impl ServerModule for RolloutModule {
         Router::new()
             .route("/runs/{run}/policy-versions", get(api::versions))
             .route("/runs/{run}/rollout-batches", get(api::batches))
+            .route("/runs/{run}/isolation", get(api::isolation))
             .route_layer(axum::middleware::from_fn(
                 crate::modules::jobs::error::render,
             ))

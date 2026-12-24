@@ -5873,6 +5873,43 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Problem'
+  /api/v1/reward-versions/{rwdv}:calibrate:
+    post:
+      tags:
+      - rewards
+      operationId: calibrate_reward_version
+      parameters:
+      - name: rwdv
+        in: path
+        description: Reward version id, `rwdv_…`.
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RewardCalibrationRequest'
+        required: true
+      responses:
+        '202':
+          description: The calibration started. When it ends, the version's `calibration` holds the agreement with the human choices and whether it passed; a judge trains only after a pass.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RewardReport'
+        '404':
+          description: No such reward version.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: The gold set is not a human pairwise feedback export of this project (MRL-RWD-922), or `n` is out of range (MRL-VAL-*).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/reward-versions/{rwdv}:deprecate:
     post:
       tags:
@@ -6273,6 +6310,31 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/RunConfig'
+  /api/v1/runs/{run}/isolation:
+    get:
+      tags:
+      - rl
+      operationId: get_run_isolation
+      parameters:
+      - name: run
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunIsolation'
+        '403':
+          description: You cannot read this run
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: No such run
   /api/v1/runs/{run}/logs:
     get:
       tags:
@@ -16437,6 +16499,7 @@ components:
             - request
             - created_by
             - created_at
+            - dev_isolation
             properties:
               artifact_id:
                 type:
@@ -16450,6 +16513,9 @@ components:
               created_by:
                 type: string
                 description: Who asked.
+              dev_isolation:
+                type: boolean
+                description: 'The rewards ran with no sandbox: the job ran on a macOS or native Windows machine.'
               finished_at:
                 type:
                 - string
@@ -18324,6 +18390,28 @@ components:
           type: integer
           format: int64
           description: The copy used.
+    RewardCalibrationRequest:
+      type: object
+      description: '`POST /reward-versions/{rwdv}:calibrate`.'
+      required:
+      - dataset_version_id
+      properties:
+        dataset_version_id:
+          type: string
+          description: |-
+            The human gold set, `dsv_…`: a pairwise feedback export of this project that kept
+            human labels only. Its rows have `prompt`, `chosen` and `rejected`.
+        n:
+          type: integer
+          format: int32
+          description: Gold pairs drawn at random (with `seed`); each scores two answers.
+          minimum: 0
+        seed:
+          type: integer
+          format: int64
+          description: Seed for drawing pairs.
+          minimum: 0
+      additionalProperties: false
     RewardCaseExpect:
       type: object
       description: What a test case expects (Doc 06 §1.4.2).
@@ -18639,6 +18727,7 @@ components:
       - request
       - created_by
       - created_at
+      - dev_isolation
       properties:
         artifact_id:
           type:
@@ -18652,6 +18741,9 @@ components:
         created_by:
           type: string
           description: Who asked.
+        dev_isolation:
+          type: boolean
+          description: 'The rewards ran with no sandbox: the job ran on a macOS or native Windows machine.'
         finished_at:
           type:
           - string
@@ -18735,10 +18827,18 @@ components:
       - model_refs
       - notes
       - publishable
+      - non_reproducible
       - test_cases
       - created_by
       - created_at
       properties:
+        calibration:
+          type:
+          - object
+          - 'null'
+          description: |-
+            The latest judge calibration against human gold labels: agreement, its 95% interval,
+            pairs scored, the threshold and whether it passed. A judge trains only after a pass.
         code:
           oneOf:
           - $ref: '#/components/schemas/RewardCodeBundle'
@@ -18776,6 +18876,11 @@ components:
           items:
             type: string
           description: Model versions the policy reads.
+        non_reproducible:
+          type: boolean
+          description: |-
+            A judge without a pinned model version scores it: the same inputs may not give the
+            same scores later (Doc 06 §1.6).
         notes:
           type: string
           description: Notes.
@@ -19371,6 +19476,17 @@ components:
           - $ref: '#/components/schemas/EstimateRange'
             description: Wall time, seconds.
           - type: 'null'
+    RunIsolation:
+      type: object
+      description: Whether the run's rewards and workers ran without a sandbox (Doc 06 §1.8.2 `dev_isolation`).
+      required:
+      - dev_isolation
+      properties:
+        dev_isolation:
+          type: boolean
+          description: |-
+            An attempt ran on a macOS or native Windows machine: built-in rewards and the worker
+            ran as plain processes, with no sandbox.
     RunKind:
       type: string
       description: Run kinds (other job kinds have no run).

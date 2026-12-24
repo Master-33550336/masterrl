@@ -1207,6 +1207,23 @@ pub const REGISTRY: &[(ErrorCode, &str)] = &[
     // <mrl:errors P48> rows for P48 go right below this line.
     // <mrl:errors P49> rows for P49 go right below this line.
     // <mrl:errors P50> rows for P50 go right below this line.
+    // <mrl:errors fix-rl> rows for the rl architecture fixes go right below this line.
+    (
+        code(ErrorFamily::Rwd, 920),
+        "This judge has not passed its calibration.",
+    ),
+    (
+        code(ErrorFamily::Rwd, 921),
+        "The judge's model changed after this reward version was made.",
+    ),
+    (
+        code(ErrorFamily::Rwd, 922),
+        "Calibrate the judge with a human pairwise feedback export.",
+    ),
+    (
+        code(ErrorFamily::Rwd, 923),
+        "This judge reward version was made before judges were pinned.",
+    ),
 ];
 
 /// Every code with its title: the registry plus every capability rejection.

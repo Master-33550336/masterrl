@@ -158,6 +158,18 @@ async fn check_with_inventory(
     // artifact inputs, secrets): validate answers exactly as submit would.
     crate::modules::runs::api::check_inputs(state, &ctx.db, req, (org, project), sub).await?;
     let mut issues = Vec::new();
+    if let Some(reward) = sub.reward_version_id {
+        use crate::modules::reward_compare as rc;
+        if rc::needs_calibration(&ctx.db, (org, project), reward.as_uuid()).await? {
+            issues.push(ValidateIssue {
+                severity: IssueSeverity::Error,
+                code: crate::modules::rewards::codes::JUDGE_UNCALIBRATED.to_string(),
+                path: Some("/reward_version_id".into()),
+                message: rc::UNCALIBRATED.into(),
+                hint: "Calibrate the judge with a human pairwise feedback export.".into(),
+            });
+        }
+    }
     let resources = sub.resources.clone().unwrap_or_else(default_resources);
     let unchecked = |issues: Vec<ValidateIssue>, config: Value, why: &str| ValidateResponse {
         ok: false,

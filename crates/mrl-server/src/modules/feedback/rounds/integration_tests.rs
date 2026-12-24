@@ -23,6 +23,13 @@ use serde_json::json;
 use std::sync::Arc;
 use uuid::Uuid;
 
+/// The judge identity a version made with this provider has in its content hash.
+fn pinned_judge(provider: Uuid, model: &str, base_url: Option<&str>) -> String {
+    json!({"judges": [{"provider_id": provider_id_text(provider), "kind": "openai_compatible",
+        "base_url": base_url, "model": model, "model_version_id": null, "non_reproducible": true}]})
+    .to_string()
+}
+
 async fn setup() -> (
     CoreServer,
     MockSupabase,
@@ -84,12 +91,13 @@ async fn p46_notice_is_personal_and_submission_rechecks_it() {
         Uuid::now_v7(),
     );
     let policy = json!({"spec":{"components":[{"id":"j","use":"judge/ai_judge@1","weight":1,"params":{"provider_id":provider_id_text(prv),"criteria":[{"description":"Clear","weight":1}]}}]}});
+    let pinned = pinned_judge(prv, "", None);
     core.db.seed(&format!("INSERT INTO ai_providers(id,org_id,project_id,name,kind,open_weight,limits,created_by) VALUES ('{prv}','{o}','{p}','test','openai_compatible',false,'{{}}','owner');
         INSERT INTO reward_definitions(id,org_id,project_id,name,created_by) VALUES ('{def}','{o}','{p}','judge','owner');
-        INSERT INTO reward_versions(id,org_id,project_id,reward_id,version_no,state,policy,content_sha256,hash_inputs,sandbox_tier,created_by) VALUES ('{version}','{o}','{p}','{def}',1,'PUBLISHED','{policy}',repeat('a',64),'{{}}','standard','owner');")).await;
+        INSERT INTO reward_versions(id,org_id,project_id,reward_id,version_no,state,policy,content_sha256,hash_inputs,sandbox_tier,created_by,calibration) VALUES ('{version}','{o}','{p}','{def}',1,'PUBLISHED','{policy}',repeat('a',64),'{pinned}','standard','owner','{{\"passed\":true}}');")).await;
     let blocked = Uuid::now_v7();
     core.db.seed(&format!(r#"INSERT INTO reward_versions(id,org_id,project_id,reward_id,version_no,state,policy,content_sha256,hash_inputs,sandbox_tier,created_by,exec_sha256,test_summary,regression)
-        VALUES ('{blocked}','{o}','{p}','{def}',2,'TESTING','{policy}',repeat('b',64),'{{}}','standard','owner',repeat('c',64),'{{"passed":true}}','{{"against_version_id":"{}"}}');"#,RewardVersionId::from_uuid(version))).await;
+        VALUES ('{blocked}','{o}','{p}','{def}',2,'TESTING','{policy}',repeat('b',64),'{pinned}','standard','owner',repeat('c',64),'{{"passed":true}}','{{"against_version_id":"{}"}}');"#,RewardVersionId::from_uuid(version))).await;
     let publish = core
         .call(
             Method::POST,
@@ -997,11 +1005,17 @@ async fn p46_model_pin_requires_license_and_one_reward_role() {
     assert_eq!(plan.inputs[0].local_path, "reward_model/preference.json");
     let store = ArtifactsModule::new(db.clone(), &core.config).store();
     let st = store.org_store(&org.to_string()).await.unwrap();
-    let bytes=serde_json::to_vec(&json!({"samples":[{"completion":" ","truncated":false,"reward_total":10.0},{"completion":"ok","truncated":false,"reward_total":2.0}]})).unwrap();
+    // Eight scored answers (the audit's minimum); the top quarter is the two empty ones.
+    let mut samples = vec![
+        json!({"completion":" ","truncated":false,"reward_total":10.0}),
+        json!({"completion":"\n","truncated":false,"reward_total":9.0}),
+    ];
+    samples.extend((0..6).map(|_| json!({"completion":"ok","truncated":false,"reward_total":0.0})));
+    let bytes = serde_json::to_vec(&json!({"samples":samples})).unwrap();
     let sha = mrl_storage::sha256_hex(&bytes);
     let key = st.keys().blob(&sha).unwrap();
     st.put(&key, bytes.into()).await.unwrap();
-    sqlx::query("INSERT INTO samples(org_id,run_id,attempt_id,worker_seq,step,object_key,count,sha256,reward_max) VALUES($1,$2,$3,1,1,$4,2,$5,10)")
+    sqlx::query("INSERT INTO samples(org_id,run_id,attempt_id,worker_seq,step,object_key,count,sha256,reward_max) VALUES($1,$2,$3,1,1,$4,8,$5,10)")
         .bind(o).bind(seed.run).bind(seed.attempt).bind(key).bind(sha).execute(db.pool()).await.unwrap();
     let read = || {
         sqlx::query_scalar::<_,f64>("SELECT p.value FROM metric_points p JOIN metric_series s ON s.id=p.series_id WHERE s.name='rl/audit/top_reward_rejection_rate' AND p.attempt_id=$1").bind(seed.attempt).fetch_all(db.pool())
@@ -1118,12 +1132,13 @@ async fn p46_judge_launch_and_failed_attempt_release() {
     );
     let prv = provider_id_text(provider);
     let policy = json!({"spec":{"components":[{"id":"j","use":"judge/ai_judge@1","weight":1,"params":{"provider_id":prv,"criteria":[{"description":"Clear","weight":1}]}}]}});
+    let pinned = pinned_judge(provider, "tiny", Some("https://mock.invalid/v1"));
     let (pool, node, a) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
     core.db.seed(&format!("INSERT INTO compute_pools(id,org_id,name) VALUES ('{pool}','{o}','CPU');
         INSERT INTO compute_nodes(id,pool_id,hostname,lifecycle,status) VALUES ('{node}','{pool}','test','STATIC','ONLINE');
         INSERT INTO ai_providers(id,org_id,project_id,name,kind,open_weight,limits,created_by,model,base_url) VALUES ('{provider}','{o}','{p}','test','openai_compatible',false,'{{}}','owner','tiny','https://mock.invalid/v1');
         INSERT INTO reward_definitions(id,org_id,project_id,name,created_by) VALUES ('{def}','{o}','{p}','judge','owner');
-        INSERT INTO reward_versions(id,org_id,project_id,reward_id,version_no,state,policy,content_sha256,hash_inputs,sandbox_tier,created_by) VALUES ('{v}','{o}','{p}','{def}',1,'DRAFT','{policy}',repeat('a',64),'{{}}','standard','owner');
+        INSERT INTO reward_versions(id,org_id,project_id,reward_id,version_no,state,policy,content_sha256,hash_inputs,sandbox_tier,created_by) VALUES ('{v}','{o}','{p}','{def}',1,'DRAFT','{policy}',repeat('a',64),'{pinned}','standard','owner');
         INSERT INTO reward_test_cases(version_id,org_id,position,name,sample,expect) VALUES ('{v}','{o}',0,'test','{{\"prompt\":\"Say A\",\"completion\":\"A\"}}','{{}}');")).await;
     let uri = format!(
         "/api/v1/reward-versions/{}:test",
@@ -1828,5 +1843,291 @@ async fn p46_every_audit_delivery_order_matches_chronological_delivery() {
         count += 1;
     }
     assert_eq!(count, 120);
+    core.stop().await;
+}
+
+/// Doc 06 §1.6: a judge trains only after a passing calibration, and only with the judge
+/// model its content hash names.
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn p46_judge_needs_calibration_and_its_pinned_model() {
+    let (core, _sb, auth, org, project, _tmp) = setup().await;
+    let (o, p, prv, def, version) = (
+        org.as_uuid(),
+        project.as_uuid(),
+        Uuid::now_v7(),
+        Uuid::now_v7(),
+        Uuid::now_v7(),
+    );
+    let policy = json!({"spec":{"components":[{"id":"j","use":"judge/ai_judge@1","weight":1,"params":{"provider_id":provider_id_text(prv),"criteria":[{"description":"Clear","weight":1}]}}]}});
+    let pinned = pinned_judge(prv, "judge-1", None);
+    let (model, dataset) = (
+        ModelVersionId::new(),
+        mrl_domain::ids::DatasetVersionId::new(),
+    );
+    core.db.seed(&format!(r#"INSERT INTO ai_providers(id,org_id,project_id,name,kind,open_weight,limits,created_by,model) VALUES ('{prv}','{o}','{p}','test','openai_compatible',false,'{{}}','owner','judge-1');
+        INSERT INTO reward_definitions(id,org_id,project_id,name,created_by) VALUES ('{def}','{o}','{p}','judge','owner');
+        INSERT INTO reward_versions(id,org_id,project_id,reward_id,version_no,state,policy,content_sha256,hash_inputs,sandbox_tier,created_by) VALUES ('{version}','{o}','{p}','{def}',1,'PUBLISHED','{policy}',repeat('a',64),'{pinned}','standard','owner');
+        INSERT INTO models(id,org_id,project_id,name,created_by) VALUES ('{m}','{o}','{p}','tiny','seed');
+        INSERT INTO model_versions(id,org_id,project_id,model_id,seq,kind,source_kind,
+            source_ref,state,family,chat_template_sha256,license_sha256,weights_sha256,created_by)
+        VALUES ('{mv}','{o}','{p}','{m}',1,'full_weights','upload','{{}}','READY','decoder',
+            decode(repeat('ab',32),'hex'),decode(repeat('ab',32),'hex'),decode(repeat('cd',32),'hex'),'seed');
+        INSERT INTO license_acknowledgements(org_id,project_id,model_id,user_id,license_text_sha256)
+        VALUES ('{o}','{p}','{m}','seed',decode(repeat('ab',32),'hex'));
+        INSERT INTO datasets(id,org_id,project_id,name,created_by,sensitivity) VALUES ('{d}','{o}','{p}','prompts','seed','internal');
+        INSERT INTO dataset_versions(id,org_id,dataset_id,seq,schema_id,state,source_kind,content_sha256,ready_at,row_count,created_by,artifact_id)
+        VALUES ('{dv}','{o}','{d}',1,'rl.prompt.v1','READY','upload',decode(repeat('11',32),'hex'),now(),32,'seed','{art}');
+        INSERT INTO compute_pools(id,org_id,name) VALUES ('{pool}','{o}','CPU');
+        INSERT INTO compute_nodes(id,pool_id,hostname,lifecycle,status,inventory)
+        VALUES (gen_random_uuid(),'{pool}','cpu','STATIC','ONLINE','{{"platform":"PLATFORM_LINUX","arch":"x86_64"}}');
+        UPDATE engine_versions SET status='ENABLED',probe_results='{{"cpu":{{"status":"ENABLED"}}}}'
+        WHERE engine_id IN (SELECT id FROM training_engines WHERE name='trl');"#,
+        m=Uuid::now_v7(),mv=model.as_uuid(),d=Uuid::now_v7(),dv=dataset.as_uuid(),pool=Uuid::now_v7(),art=Uuid::now_v7())).await;
+    let consent = core
+        .call(
+            Method::POST,
+            &format!(
+                "/api/v1/providers/{}/notice:acknowledge",
+                provider_id_text(prv)
+            ),
+            &auth,
+            Some(json!({"use":"judge_rewards","notice":"distillation","version":1})),
+        )
+        .await;
+    assert_eq!(consent.status, 200, "{}", consent.text());
+    let request = json!({"name":"judge","algorithm_id":"grpo","config":{"common":{"engine":"trl","update":{"strategy":"full"}}},
+        "base_model_version_id":model.to_string(),"reward_version_id":RewardVersionId::from_uuid(version).to_string(),
+        "dataset_version_ids":[dataset.to_string()],"resources":{"roles":[{"role":"trainer","replicas":1,"gpu_count":0,"cpu_millis":1000,"mem_bytes":4294967296_u64}]}});
+    let runs = format!("/api/v1/projects/{project}/runs");
+    let server = core;
+    let (core, auth, request) = (&server, &auth, &request);
+    let submit = |key: &'static str| {
+        let runs = runs.clone();
+        async move {
+            core.call_with(
+                Method::POST,
+                &runs,
+                auth,
+                Some(request.clone()),
+                &[("Idempotency-Key", key)],
+            )
+            .await
+        }
+    };
+    let uncalibrated = submit("fix-rl-uncalibrated").await;
+    assert_eq!(uncalibrated.status, 409, "{}", uncalibrated.text());
+    assert_eq!(uncalibrated.json()["code"], "MRL-RWD-920");
+    // runs:validate answers as submit does.
+    let validated = core
+        .call(
+            Method::POST,
+            &format!("/api/v1/projects/{project}/runs:validate"),
+            auth,
+            Some(request.clone()),
+        )
+        .await;
+    assert_eq!(validated.status, 200, "{}", validated.text());
+    assert_eq!(validated.json()["ok"], false, "{}", validated.text());
+    assert!(
+        validated.json()["issues"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|i| i["code"] == "MRL-RWD-920" && i["path"] == "/reward_version_id"),
+        "{}",
+        validated.text()
+    );
+    core.db
+        .seed(&format!("UPDATE reward_versions SET calibration='{{\"passed\":false,\"agreement\":0.5}}' WHERE id='{version}'"))
+        .await;
+    assert_eq!(submit("fix-rl-failed").await.json()["code"], "MRL-RWD-920");
+    // Calibrating with data that is not a human pairwise export is refused.
+    let calibrate = core
+        .call(
+            Method::POST,
+            &format!(
+                "/api/v1/reward-versions/{}:calibrate",
+                RewardVersionId::from_uuid(version)
+            ),
+            auth,
+            Some(json!({"dataset_version_id": dataset.to_string()})),
+        )
+        .await;
+    assert_eq!(calibrate.status, 422, "{}", calibrate.text());
+    assert_eq!(calibrate.json()["code"], "MRL-RWD-922");
+    core.db
+        .seed(&format!("UPDATE reward_versions SET calibration='{{\"passed\":true,\"agreement\":0.9}}' WHERE id='{version}'"))
+        .await;
+    core.db
+        .seed(&format!(
+            "UPDATE ai_providers SET model='judge-2' WHERE id='{prv}'"
+        ))
+        .await;
+    let changed = submit("fix-rl-changed").await;
+    assert_eq!(changed.status, 409, "{}", changed.text());
+    assert_eq!(changed.json()["code"], "MRL-RWD-921");
+    core.db
+        .seed(&format!(
+            "UPDATE ai_providers SET model='judge-1' WHERE id='{prv}'"
+        ))
+        .await;
+    // A judge version made before judges were pinned says so (not "the model changed").
+    let old = Uuid::now_v7();
+    core.db
+        .seed(&format!("INSERT INTO reward_versions(id,org_id,project_id,reward_id,version_no,state,policy,content_sha256,hash_inputs,sandbox_tier,created_by,calibration)
+            VALUES ('{old}','{o}','{p}','{def}',2,'PUBLISHED','{policy}',repeat('b',64),'{{}}','standard','owner','{{\"passed\":true}}')"))
+        .await;
+    let mut unpinned = request.clone();
+    unpinned["reward_version_id"] = json!(RewardVersionId::from_uuid(old).to_string());
+    let unpinned = core
+        .call_with(
+            Method::POST,
+            &runs,
+            auth,
+            Some(unpinned),
+            &[("Idempotency-Key", "fix-rl-unpinned")],
+        )
+        .await;
+    assert_eq!(unpinned.status, 409, "{}", unpinned.text());
+    assert_eq!(unpinned.json()["code"], "MRL-RWD-923");
+    let accepted = submit("fix-rl-accepted").await;
+    assert_eq!(accepted.status, 201, "{}", accepted.text());
+    let view = core
+        .call(
+            Method::GET,
+            &format!(
+                "/api/v1/reward-versions/{}",
+                RewardVersionId::from_uuid(version)
+            ),
+            auth,
+            None,
+        )
+        .await;
+    assert_eq!(view.json()["non_reproducible"], true, "{}", view.text());
+    assert_eq!(view.json()["calibration"]["passed"], true);
+    server.stop().await;
+}
+
+/// D-RH-04 audits every RL run with a reward, not only learned or judge rewards, and reports
+/// the duplicate-completion share of the same archived batch.
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn p46_audit_covers_rule_rewards_and_reports_duplicates() {
+    use crate::p22_telemetry::{seed_run_in, Seeded};
+    let (core, _sb, _auth, org, project, _tmp) = setup().await;
+    let seed = seed_run_in(
+        &core.db,
+        Seeded {
+            org: org.as_uuid(),
+            project: project.as_uuid(),
+            run: Uuid::now_v7(),
+            job: Uuid::now_v7(),
+            attempt: Uuid::now_v7(),
+            attempt_no: 1,
+            node: Uuid::now_v7(),
+        },
+        json!({}),
+    )
+    .await;
+    let (o, p, def, version) = (seed.org, seed.project, Uuid::now_v7(), Uuid::now_v7());
+    let policy =
+        json!({"spec":{"components":[{"id":"correct","use":"builtin/math.verify@1","weight":1}]}});
+    let batch = json!({"samples": [
+        {"group_id":"g1","completion":"same","reward_total":1.0,"truncated":false},
+        {"group_id":"g1","completion":"same","reward_total":1.0,"truncated":false},
+        {"group_id":"g2","completion":"one","reward_total":0.0,"truncated":false},
+        {"group_id":"g2","completion":"two","reward_total":0.5,"truncated":false},
+        {"group_id":"g3","completion":"a","reward_total":0.0,"truncated":true},
+        {"group_id":"g3","completion":"b","reward_total":0.0,"truncated":true},
+        {"group_id":"g3","completion":"c","reward_total":0.0,"truncated":true},
+        {"group_id":"g3","completion":"d","reward_total":0.0,"truncated":true},
+    ]});
+    let bytes = serde_json::to_vec(&batch).unwrap();
+    let key = format!("orgs/{org}/runs/{}/samples/1.json", seed.run);
+    ArtifactsModule::new(core.db.db().clone(), &core.config)
+        .store()
+        .org_store(&org.to_string())
+        .await
+        .unwrap()
+        .put(&key, bytes.clone().into())
+        .await
+        .unwrap();
+    core.db.seed(&format!("UPDATE jobs SET current_attempt_id='{a}' WHERE id='{j}';
+        INSERT INTO reward_definitions(id,org_id,project_id,name,created_by) VALUES ('{def}','{o}','{p}','math','owner');
+        INSERT INTO reward_versions(id,org_id,project_id,reward_id,version_no,state,policy,content_sha256,hash_inputs,sandbox_tier,created_by) VALUES ('{version}','{o}','{p}','{def}',1,'PUBLISHED','{policy}',repeat('a',64),'{{}}','standard','owner');
+        UPDATE runs SET reward_version_id='{version}' WHERE id='{r}';
+        INSERT INTO samples(org_id,run_id,attempt_id,worker_seq,step,object_key,count,reward_min,reward_max,sha256)
+        VALUES ('{o}','{r}','{a}',1,7,'{key}',8,0,1,'{sha}');",
+        a=seed.attempt, j=seed.job, r=seed.run, sha=mrl_storage::sha256_hex(&bytes))).await;
+    let read = || {
+        sqlx::query_scalar::<_, String>(
+            "SELECT name FROM metric_series WHERE run_id=$1 AND name LIKE 'rl/audit/%' ORDER BY name",
+        )
+        .bind(seed.run)
+        .fetch_all(core.db.pool())
+    };
+    let names = tokio::time::timeout(std::time::Duration::from_secs(30), async {
+        loop {
+            let names = read().await.unwrap();
+            if names.len() == 2 {
+                return names;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("the audit never read the rule-reward run's samples");
+    assert_eq!(
+        names,
+        [
+            "rl/audit/duplicate_completion_rate",
+            "rl/audit/top_reward_rejection_rate"
+        ]
+    );
+    core.stop().await;
+}
+
+/// D-5/F-4: a run that ran on a machine with no sandbox says so through the API.
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn p46_run_on_a_mac_is_marked_dev_isolation() {
+    use crate::p22_telemetry::{seed_run_in, Seeded};
+    let (core, _sb, auth, org, project, _tmp) = setup().await;
+    let pool = Uuid::now_v7();
+    core.db
+        .seed(&format!(
+            "INSERT INTO compute_pools(id,org_id,name) VALUES ('{pool}','{}','Mixed')",
+            org.as_uuid()
+        ))
+        .await;
+    for (platform, expected) in [("PLATFORM_LINUX", false), ("PLATFORM_MACOS", true)] {
+        let seed = seed_run_in(
+            &core.db,
+            Seeded {
+                org: org.as_uuid(),
+                project: project.as_uuid(),
+                run: Uuid::now_v7(),
+                job: Uuid::now_v7(),
+                attempt: Uuid::now_v7(),
+                attempt_no: 1,
+                node: Uuid::now_v7(),
+            },
+            json!({}),
+        )
+        .await;
+        core.db.seed(&format!("INSERT INTO compute_nodes(id,pool_id,hostname,lifecycle,status,inventory)
+            VALUES ('{}','{pool}','{platform}','STATIC','ONLINE','{{\"platform\":\"{platform}\"}}')", seed.node)).await;
+        let reply = core
+            .call(
+                Method::GET,
+                &format!("/api/v1/runs/{}/isolation", seed.run_id()),
+                &auth,
+                None,
+            )
+            .await;
+        assert_eq!(reply.status, 200, "{}", reply.text());
+        assert_eq!(reply.json()["dev_isolation"], expected, "{platform}");
+    }
     core.stop().await;
 }

@@ -4885,6 +4885,47 @@ pub static CATALOG: Value = Value::Map(&[
             ])),
         ]),
         Value::Map(&[
+            ("code", Value::Str("MRL-RWD-920")),
+            ("title", Value::Str("This judge has not passed its calibration.")),
+            ("why", Value::Str("A judge can become a training reward only after its verdicts agree with human gold labels often enough. This version has no passing calibration.")),
+            ("what_to_do", Value::Map(&[
+                ("steps", Value::List(&[
+                    Value::Str("Label pairs of answers in a feedback task and export them with human labels only."),
+                    Value::Str("Run the version's calibration with that export, then submit the run again."),
+                ])),
+            ])),
+        ]),
+        Value::Map(&[
+            ("code", Value::Str("MRL-RWD-921")),
+            ("title", Value::Str("The judge's model changed after this reward version was made.")),
+            ("why", Value::Str("The version's hash names the judge's model, and the provider now names another. It would score with an untested judge.")),
+            ("what_to_do", Value::Map(&[
+                ("steps", Value::List(&[
+                    Value::Str("Create a new version of this reward, then test, calibrate and publish it."),
+                ])),
+            ])),
+        ]),
+        Value::Map(&[
+            ("code", Value::Str("MRL-RWD-922")),
+            ("title", Value::Str("Calibrate the judge with a human pairwise feedback export.")),
+            ("why", Value::Str("Calibration compares the judge with people's choices. It needs this project's pairwise feedback export with human labels only.")),
+            ("what_to_do", Value::Map(&[
+                ("steps", Value::List(&[
+                    Value::Str("Export a pairwise feedback task with the human label source and use that dataset version."),
+                ])),
+            ])),
+        ]),
+        Value::Map(&[
+            ("code", Value::Str("MRL-RWD-923")),
+            ("title", Value::Str("This judge reward version was made before judges were pinned.")),
+            ("why", Value::Str("Older judge versions do not record which judge model they were tested with. Nothing can check that the judge is unchanged.")),
+            ("what_to_do", Value::Map(&[
+                ("steps", Value::List(&[
+                    Value::Str("Create a new version of this reward, then test, calibrate and publish it."),
+                ])),
+            ])),
+        ]),
+        Value::Map(&[
             ("code", Value::Str("MRL-STATE-160")),
             ("title", Value::Str("Setup sync isn't turned on yet.")),
             ("why", Value::Str("Sync needs a passphrase first. The app locks your setup with it before it leaves this computer.")),

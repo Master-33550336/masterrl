@@ -269,11 +269,39 @@ impl Scorer {
     }
 }
 
-fn managed_start(
+const PYTHON_PATHS: &str = "import json\nfrom mrl_rewards.server_bundle import python_paths\nprint(json.dumps([str(p) for p in python_paths()]))";
+
+/// D-6: on an isolating bubblewrap machine the managed scorer runs in the Tier-1 `reward`
+/// profile: no GPU, read-only bundle and Python, writes only its socket folder and `/tmp`.
+/// A judge keeps the network: it calls the agent's loopback relay.
+/// ponytail: no seccomp filter or cgroup caps here (the scorer takes its startup on stdin,
+/// which the executor cannot pass); the ADR draft records it as a 1.0 known limit.
+fn scorer_spec(
+    backend: &dyn crate::sandbox::SandboxBackend,
+    judge: bool,
+    spec: crate::exec::ExecSpec,
+    read_paths: &[PathBuf],
+) -> Result<crate::exec::ExecSpec, AttemptError> {
+    if !(backend.isolates() && backend.name() == "bubblewrap") {
+        return Ok(spec);
+    }
+    let profile = crate::sandbox::SandboxProfile {
+        network: judge,
+        ..reward::profile()
+    };
+    backend
+        .wrap(&profile, spec, read_paths)
+        .map_err(AttemptError::Agent)
+}
+
+async fn managed_start(
     runner: &mut Runner,
     envs: &HashMap<String, Materialized>,
 ) -> Result<(), AttemptError> {
     use std::process::Stdio;
+    let backend =
+        crate::sandbox::select(&runner.sh.ctx.config.sandbox).map_err(AttemptError::Agent)?;
+    let isolating = backend.isolates() && backend.name() == "bubblewrap";
     let rec = &mut runner.rec;
     let spec = &rec.spec;
     let workers = spec.workers();
@@ -298,6 +326,25 @@ fn managed_start(
     });
     let (dir, short) = socket_directory(&rec.socket)?;
     std::fs::create_dir_all(&dir).map_err(|e| crate::AgentError::state(&dir, e))?;
+    let read_paths: Vec<PathBuf> = if isolating {
+        let mut command = tokio::process::Command::new(&python);
+        command
+            .kill_on_drop(true)
+            .env_clear()
+            .args(["-I", "-c", PYTHON_PATHS]);
+        let output = tokio::time::timeout(Duration::from_secs(15), command.output())
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .filter(|o| o.status.success())
+            .ok_or_else(|| {
+                invalid("The managed reward runtime did not report its Python folders.")
+            })?;
+        serde_json::from_slice(&output.stdout)
+            .map_err(|_| invalid("The managed reward runtime did not report its Python folders."))?
+    } else {
+        Vec::new()
+    };
     let mut scorers = Vec::new();
     let mut grants = HashMap::new();
     runner.secrets.retain(|(name, value)| {
@@ -328,29 +375,26 @@ fn managed_start(
             pin["policy"].to_string().as_bytes(),
         )
         .map_err(|e| crate::AgentError::state(&bundle, e))?;
-        let mut command = tokio::process::Command::new(&python);
-        command
-            .env_clear()
-            .kill_on_drop(true)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .env("CUDA_VISIBLE_DEVICES", "")
-            .env("OMP_NUM_THREADS", "1")
-            .env("HF_HUB_OFFLINE", "1")
-            .args([
-                "-I",
-                "-m",
-                "mrl_rewards.scorers",
-                "--supervised",
-                "--bundle",
-            ])
-            .arg(&bundle)
-            .args(["--reward-version-id", version, "--listen"])
-            .arg(format!("unix:{}", socket.display()));
+        let mut args: Vec<String> = [
+            "-I",
+            "-m",
+            "mrl_rewards.scorers",
+            "--supervised",
+            "--bundle",
+        ]
+        .map(str::to_owned)
+        .into();
+        args.push(bundle.display().to_string());
+        args.extend([
+            "--reward-version-id".into(),
+            version.to_owned(),
+            "--listen".into(),
+        ]);
+        args.push(format!("unix:{}", socket.display()));
         if preview {
-            command.arg("--preview");
+            args.push("--preview".into());
         }
+        let mut paths = read_paths.clone();
         if let Some(model) = pin["policy"]["spec"]["components"]
             .as_array()
             .and_then(|list| list.iter().find(|c| c["use"] == "builtin/learned_rm@1"))
@@ -365,14 +409,48 @@ fn managed_start(
                 .get(name)
                 .ok_or_else(|| invalid("The reward model was not staged."))?;
             let params = &model["params"];
-            command.arg("--model").arg(path).args([
-                "--model-version",
-                params["model_version_id"].as_str().unwrap_or_default(),
-                "--manifest-sha256",
-                params["manifest_sha256"].as_str().unwrap_or_default(),
+            args.extend([
+                "--model".into(),
+                path.clone(),
+                "--model-version".into(),
+                params["model_version_id"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned(),
+                "--manifest-sha256".into(),
+                params["manifest_sha256"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned(),
             ]);
+            paths.push(path.into());
         }
         let mut provider = pin["judge_provider"].clone();
+        let mut exec = crate::exec::ExecSpec::new(
+            &format!("managed-{slot}"),
+            &python.display().to_string(),
+            &[],
+            &runner.job_dir,
+        );
+        exec.args = args;
+        exec.work_dir = bundle.clone();
+        exec.staging_dir = dir.clone();
+        let exec = scorer_spec(backend.as_ref(), !provider.is_null(), exec, &paths)?;
+        let mut command = tokio::process::Command::new(&exec.program);
+        command
+            .env_clear()
+            .kill_on_drop(true)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .env("CUDA_VISIBLE_DEVICES", "")
+            .env("OMP_NUM_THREADS", "1")
+            .env("HF_HUB_OFFLINE", "1")
+            .args(&exec.args);
+        if isolating {
+            // Only /tmp is writable inside the sandbox.
+            command.env("HOME", "/tmp").env("HF_HOME", "/tmp/hf");
+        }
         if !provider.is_null() {
             let missing = || invalid("The judge grant changed. Restart the job.");
             let rev = provider["revision"].as_i64().ok_or_else(missing)?;
@@ -455,7 +533,7 @@ impl RewardService {
             return Ok(());
         }
         if spec.managed_rewards().next().is_some() {
-            return managed_start(runner, envs);
+            return managed_start(runner, envs).await;
         }
         let pin = &spec.job_spec["reward"];
         let workers = spec.workers();
@@ -714,6 +792,35 @@ mod tests {
                 ));
                 assert_eq!(std::fs::read_to_string(&log).unwrap(), "nonce\n".repeat(4));
             }
+        }
+    }
+
+    #[test]
+    fn managed_scorer_runs_in_the_reward_profile_with_network_only_for_a_judge() {
+        use crate::sandbox::{bwrap::Bubblewrap, NoSandbox};
+        let dir = tempfile::tempdir().unwrap();
+        let mut exec =
+            crate::exec::ExecSpec::new("managed-A", "/env/bin/python", &["-I"], dir.path());
+        exec.work_dir = dir.path().join("managed-A");
+        exec.staging_dir = dir.path().join("sock");
+        let paths = [PathBuf::from("/env"), PathBuf::from("/models/rm")];
+        let plain = scorer_spec(&NoSandbox, false, exec.clone(), &paths).unwrap();
+        assert_eq!(plain.program, "/env/bin/python", "no sandbox, no wrapper");
+        let bwrap = Bubblewrap::new(Some("/usr/bin/bwrap".into()));
+        for judge in [false, true] {
+            let wrapped = scorer_spec(&bwrap, judge, exec.clone(), &paths).unwrap();
+            let a = &wrapped.args;
+            assert_eq!(wrapped.program, "/usr/bin/bwrap");
+            assert_eq!(a.iter().any(|x| x == "--share-net"), judge);
+            assert!(!a.iter().any(|x| x == "--dev-bind-try"), "no GPU");
+            let has = |w: &[&str]| a.windows(w.len()).any(|x| x == w);
+            assert!(has(&["--ro-bind-try", "/models/rm", "/models/rm"]));
+            let bundle = exec.work_dir.display().to_string();
+            assert!(has(&["--ro-bind", &bundle, &bundle]));
+            let sock = exec.staging_dir.display().to_string();
+            assert!(has(&["--bind", &sock, &sock]));
+            assert_eq!(a.iter().filter(|x| *x == "--bind").count(), 1);
+            assert!(a.ends_with(&["--".into(), "/env/bin/python".into(), "-I".into()]));
         }
     }
 

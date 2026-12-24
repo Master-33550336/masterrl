@@ -106,6 +106,14 @@ OPERATIONS: dict[str, Operation] = {
         ("Idempotency-Key",),
         True,
     ),
+    "calibrate_reward_version": Operation(
+        "POST",
+        "/api/v1/reward-versions/{rwdv}:calibrate",
+        ("rwdv",),
+        (),
+        (),
+        True,
+    ),
     "callback": Operation(
         "POST",
         "/api/v1/auth/callback",
@@ -927,6 +935,14 @@ OPERATIONS: dict[str, Operation] = {
     "get_run_config": Operation(
         "GET",
         "/api/v1/runs/{run}/config",
+        ("run",),
+        (),
+        (),
+        False,
+    ),
+    "get_run_isolation": Operation(
+        "GET",
+        "/api/v1/runs/{run}/isolation",
         ("run",),
         (),
         (),

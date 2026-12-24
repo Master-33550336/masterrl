@@ -1672,3 +1672,58 @@ async fn p29_checks_need_their_inputs_and_a_job_that_ends_early_fails_its_tests(
     }
     env.core.stop().await;
 }
+
+/// D-1: a calibration preview settles on its version (thresholds copied from the request the
+/// core wrote from config), and the later calibration job wins over an earlier one.
+#[tokio::test]
+#[ignore = "needs DATABASE_URL"]
+async fn fix_rl_calibration_settles_on_the_version_and_the_later_job_wins() {
+    let env = env().await;
+    let prj = env.prj;
+    let made = env
+        .call(
+            Method::POST,
+            &format!("/api/v1/projects/{prj}/rewards"),
+            Some(json!({"name": "calibrated", "version": {"policy": policy(1.0)}})),
+        )
+        .await
+        .json();
+    let version = uuid_of(made["versions"][0]["id"].as_str().unwrap());
+    let earlier = preview_job(&env, version, "preview", None).await;
+    let later = preview_job(&env, version, "preview", None).await;
+    let stage = |job: Uuid, agreement: f64| {
+        let pool = env.core.db.pool().clone();
+        async move {
+            let request = json!({"calibration": {"min_pairs": 3, "min_agreement": 0.7,
+                "dataset_version_id": "dsv_00000000000000000000000000"}});
+            let prepared = json!({"Ok": {"Preview": {"golden_samples": [], "results": {"calibration":
+                {"pairs": 4, "agreement": agreement, "lo": 0.1, "hi": 0.9}}}}});
+            sqlx::query("UPDATE reward_reports SET request=$2, prepared_result=$3 WHERE job_id=$1")
+                .bind(job)
+                .bind(request)
+                .bind(prepared)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+    };
+    let calibration = || async {
+        sqlx::query_scalar::<_, Value>("SELECT calibration FROM reward_versions WHERE id=$1")
+            .bind(version)
+            .fetch_one(env.core.db.pool())
+            .await
+            .unwrap()
+    };
+    stage(later.id, 0.75).await;
+    stage(earlier.id, 0.5).await;
+    settle_check(&env, &later, "job.completed").await;
+    let after_later = calibration().await;
+    assert_eq!(after_later["passed"], true, "{after_later}");
+    assert_eq!(after_later["min_pairs"], 3);
+    assert_eq!(after_later["min_agreement"], 0.7);
+    assert_eq!(after_later["agreement"], 0.75);
+    // The earlier job settles last but does not replace the later result.
+    settle_check(&env, &earlier, "job.completed").await;
+    assert_eq!(calibration().await, after_later);
+    env.core.stop().await;
+}

@@ -28,6 +28,14 @@ METHODS: dict[str, dict[str, str]] = {
 }
 
 
+def trainer_switches(algorithm: str) -> dict[str, Any]:
+    """The trainer constructor options of a method. DAPO masks truncated completions out of
+    the loss (Doc 06 §2.2); RLOO takes no loss_type."""
+    if algorithm == "rloo":
+        return {}
+    return {**METHODS[algorithm], "mask_truncated_completions": algorithm == "dapo"}
+
+
 class Settings(BaseModel):
     """Closed set of supported training settings."""
 

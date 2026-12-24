@@ -4837,6 +4837,47 @@ export const catalog = deepFreeze({
       }
     },
     {
+      "code": "MRL-RWD-920",
+      "title": "This judge has not passed its calibration.",
+      "why": "A judge can become a training reward only after its verdicts agree with human gold labels often enough. This version has no passing calibration.",
+      "what_to_do": {
+        "steps": [
+          "Label pairs of answers in a feedback task and export them with human labels only.",
+          "Run the version's calibration with that export, then submit the run again."
+        ]
+      }
+    },
+    {
+      "code": "MRL-RWD-921",
+      "title": "The judge's model changed after this reward version was made.",
+      "why": "The version's hash names the judge's model, and the provider now names another. It would score with an untested judge.",
+      "what_to_do": {
+        "steps": [
+          "Create a new version of this reward, then test, calibrate and publish it."
+        ]
+      }
+    },
+    {
+      "code": "MRL-RWD-922",
+      "title": "Calibrate the judge with a human pairwise feedback export.",
+      "why": "Calibration compares the judge with people's choices. It needs this project's pairwise feedback export with human labels only.",
+      "what_to_do": {
+        "steps": [
+          "Export a pairwise feedback task with the human label source and use that dataset version."
+        ]
+      }
+    },
+    {
+      "code": "MRL-RWD-923",
+      "title": "This judge reward version was made before judges were pinned.",
+      "why": "Older judge versions do not record which judge model they were tested with. Nothing can check that the judge is unchanged.",
+      "what_to_do": {
+        "steps": [
+          "Create a new version of this reward, then test, calibrate and publish it."
+        ]
+      }
+    },
+    {
       "code": "MRL-STATE-160",
       "title": "Setup sync isn't turned on yet.",
       "why": "Sync needs a passphrase first. The app locks your setup with it before it leaves this computer.",
