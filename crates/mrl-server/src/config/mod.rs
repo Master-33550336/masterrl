@@ -220,7 +220,8 @@ impl Default for ListenersConfig {
     }
 }
 
-/// `[server.rate_limit]`: token buckets per principal and per org.
+/// `[server.rate_limit]`: token buckets per principal and per org, plus stricter
+/// per-principal buckets for job submission and upload creation (Doc 09 §6.1).
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct RateLimitConfig {
@@ -228,6 +229,10 @@ pub struct RateLimitConfig {
     pub principal: BucketConfig,
     /// Bucket per org.
     pub org: BucketConfig,
+    /// Extra bucket per principal for starting runs, branches and evaluations.
+    pub submit: BucketConfig,
+    /// Extra bucket per principal for creating uploads.
+    pub upload: BucketConfig,
 }
 
 impl Default for RateLimitConfig {
@@ -240,6 +245,15 @@ impl Default for RateLimitConfig {
             org: BucketConfig {
                 per_second: 100,
                 burst: 200,
+            },
+            // Same burst as `principal`; the slower refill is what makes them stricter.
+            submit: BucketConfig {
+                per_second: 2,
+                burst: 40,
+            },
+            upload: BucketConfig {
+                per_second: 5,
+                burst: 40,
             },
         }
     }
@@ -490,6 +504,8 @@ impl Config {
         for (name, b) in [
             ("principal", s.rate_limit.principal),
             ("org", s.rate_limit.org),
+            ("submit", s.rate_limit.submit),
+            ("upload", s.rate_limit.upload),
         ] {
             for (field, v) in [("per_second", b.per_second), ("burst", b.burst)] {
                 if !(1..=100_000).contains(&v) {
@@ -899,6 +915,11 @@ mod tests {
         assert_eq!(code(parse(zero)), ErrorCode::ConfigValue);
         let missing = "[server.rate_limit.org]\nper_second = 5";
         assert_eq!(code(parse(missing)), ErrorCode::ConfigParse);
+        let submit = "[server.rate_limit.submit]\nper_second = 2\nburst = 5";
+        assert_eq!(parse(submit).unwrap().server.rate_limit.submit.burst, 5);
+        assert_eq!(parse("").unwrap().server.rate_limit.upload.per_second, 5);
+        let zero = "[server.rate_limit.upload]\nper_second = 0\nburst = 10";
+        assert_eq!(code(parse(zero)), ErrorCode::ConfigValue);
     }
 
     #[test]

@@ -228,3 +228,45 @@ test('wave 10 runs M3 and distillation on one laptop, M4 on two, or one chosen s
   delete process.env.MRL_PROJECT;
   assert.throws(() => milestones(pair, 'dir'), /MRL_PROJECT/);
 });
+
+test('finished suites leave unsigned owner-run records for the cells they trained', async (t) => {
+  const { ownerRecords, command } = await import('../../tools/gpu-session/run.mjs');
+  const calls = [];
+  const run = (file, args) => calls.push([file, ...args].join(' '));
+  const steps = { m3: 'passed', distillation: 'failed', soak: 'running' };
+  const wrote = ownerRecords({ suite: 'wave-10', names: ['a'], steps }, '/x/session-1', run);
+  assert.deepEqual(wrote, [
+    'trl-dpo-nvidia',
+    'trl-reward_model-nvidia',
+    'trl-grpo-nvidia',
+    'trl-rloo-nvidia',
+    'trl-distill_logit-nvidia',
+  ]);
+  assert.ok(
+    calls.every((c) => c.includes('--owner-run session-1 ') || c.endsWith('--owner-run session-1')),
+  );
+  assert.ok(calls[0].includes('--passed true') && calls.at(-1).includes('--passed false'));
+  // Doctors failed before the suite ran: nothing was trained, so nothing is recorded.
+  assert.deepEqual(ownerRecords({ suite: 'wave-09', names: ['a'], passed: false }, 'd', run), []);
+  const s13 = { suite: 'wave-09', names: ['a'], code: 0, passed: true };
+  assert.deepEqual(ownerRecords(s13, 'd', run), ['trl-dpo-nvidia', 'trl-reward_model-nvidia']);
+  const m2 = { suite: 'wave-08', names: ['a', 'b'], code: 0, validated: true };
+  assert.deepEqual(ownerRecords(m2, 'd', run), [], 'archived M2 results are not a new run');
+  for (const key of ['MRL_PROJECT', 'MODEL', 'MRL_VRAM']) {
+    const old = process.env[key];
+    process.env[key] = key.toLowerCase();
+    t.after(() => (old === undefined ? delete process.env[key] : (process.env[key] = old)));
+  }
+  if (process.platform === 'linux') {
+    const s13run = command('wave-09', [{ id: 'a' }], 'dir');
+    assert.deepEqual(s13run.slice(0, 7), [
+      'uv',
+      'run',
+      '--locked',
+      'python',
+      'tests/gpu/s13/readiness.py',
+      '--project',
+      'mrl_project',
+    ]);
+  }
+});

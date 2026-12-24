@@ -13,8 +13,16 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read # the signed capability-evidence artifacts of main runs
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Support matrix from signed CI evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MRL_TC7_PUBLIC_KEY: ${{ vars.MRL_TC7_PUBLIC_KEY }}
+        run: python3 tools/capability-evidence/matrix.py --from-actions
       - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
