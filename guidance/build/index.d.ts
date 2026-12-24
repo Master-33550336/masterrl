@@ -24,7 +24,7 @@ export interface RecipeProfile {
 export interface Recipe {
   id: string;
   name: string;
-  method: "sft" | "dpo" | "grpo" | "distillation";
+  method: "sft" | "dpo" | "grpo" | "distill_offline";
   summary: string;
   peft: "none" | "lora" | "qlora";
   precision: Precision;

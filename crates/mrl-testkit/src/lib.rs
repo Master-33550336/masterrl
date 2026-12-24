@@ -163,6 +163,9 @@ mod p49_weightlab;
 // <mrl:testkit P50> P50 `pub mod` lines go right below this line.
 
 #[cfg(test)]
+#[path = "../../mrl-server/src/modules/tenancy/integration_tests.rs"]
+mod gap_org_settings;
+#[cfg(test)]
 #[path = "../../mrl-server/src/modules/lineage/integration_tests.rs"]
 mod lineage_solo;
 #[cfg(test)]

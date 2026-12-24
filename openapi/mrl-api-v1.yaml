@@ -3635,6 +3635,68 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Problem'
+  /api/v1/orgs/{org}/settings:
+    get:
+      tags:
+      - tenancy
+      operationId: org_settings
+      parameters:
+      - name: org
+        in: path
+        description: '`org_…`'
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrgSettings'
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+    patch:
+      tags:
+      - tenancy
+      summary: Replace the settings named in the body. Workspaces must belong to the org.
+      operationId: set_org_settings
+      parameters:
+      - name: org
+        in: path
+        description: '`org_…`'
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OrgSettings'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrgSettings'
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/orgs/{org}/workspaces:
     get:
       tags:
@@ -11594,6 +11656,15 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/ExperimentSession'
+    ExperimentalMethods:
+      oneOf:
+      - type: boolean
+        description: '`true`: every workspace of the org; `false`: none.'
+      - type: array
+        items:
+          type: string
+        description: Only these workspaces (`ws_…`).
+      description: 'Where experimental methods (manifest `maturity: experimental`) may be picked.'
     ExportModel:
       type: object
       description: '`POST /model-versions/{mv}:export` body.'
@@ -14975,6 +15046,16 @@ components:
         slug:
           type: string
           description: Slug, unique on this core.
+    OrgSettings:
+      type: object
+      description: Org settings.
+      required:
+      - experimental_methods
+      properties:
+        experimental_methods:
+          $ref: '#/components/schemas/ExperimentalMethods'
+          description: Experimental methods are hidden and refused (MRL-CAP-022) outside these workspaces.
+      additionalProperties: false
     Os:
       type: string
       description: Operating systems the agent runs on.

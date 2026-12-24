@@ -297,11 +297,39 @@ pub enum SubCode {
     LeaseExpired,
     /// `HARNESS_ERROR/REQUIRED_ROLE_EXITED`: a companion worker stopped before the primary.
     RequiredRoleExited,
+    /// `NUMERIC_DIVERGENCE/NAN_LOSS`: the loss stayed NaN or infinite.
+    NanLoss,
+    /// `HARDWARE/GPU_FAULT`: the GPU driver reported a fault (Xid, GPU lost).
+    GpuFault,
+    /// `INFRA_TRANSIENT/COMMIT_TIMEOUT`: the final checkpoint was not confirmed in time.
+    CommitTimeout,
+    /// `VERIFICATION_FAILED/CHECKPOINT_CORRUPT`: the final checkpoint failed its checksums.
+    CheckpointCorrupt,
+    /// `VERIFICATION_FAILED/CHECKPOINT_REJECTED`: the core rejected the final checkpoint.
+    CheckpointRejected,
+    /// `STALLED/NO_PROGRESS`: no new steps within the stall timeout.
+    NoProgress,
+    /// `DEPENDENCY_ENV/IMPORT_FAILED`: a library the engine needs did not import.
+    ImportFailed,
+    /// `DEPENDENCY_ENV/PROBE_FAILED`: the environment failed the worker's startup probe.
+    ProbeFailed,
+    /// `DATA/DATA_DECODE`: a dataset file was not valid JSON or text.
+    DataDecode,
+    /// `INFRA_TRANSIENT/CONNECTION`: a connection the run needs failed.
+    Connection,
+    /// `USER_CONFIG/CONFIG_INVALID`: the engine refused a setting while setting up.
+    ConfigInvalid,
+    /// `ENGINE_ERROR/UNCAUGHT_EXCEPTION`: the engine raised an error no rule matched.
+    UncaughtException,
+    /// `INFRA_TRANSIENT/PAUSE_NOT_SAVED`: the run stopped to pause but its checkpoint did not commit.
+    PauseNotSaved,
+    /// `INFRA_TRANSIENT/OUTPUTS_NOT_UPLOADED`: a job's results could not be saved.
+    OutputsNotUploaded,
 }
 
 impl SubCode {
     /// Every sub-code.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 22] = [
         Self::OomGpu,
         Self::OomHost,
         Self::ShmExhausted,
@@ -310,16 +338,42 @@ impl SubCode {
         Self::NodeRebooted,
         Self::LeaseExpired,
         Self::RequiredRoleExited,
+        Self::NanLoss,
+        Self::GpuFault,
+        Self::CommitTimeout,
+        Self::CheckpointCorrupt,
+        Self::CheckpointRejected,
+        Self::NoProgress,
+        Self::ImportFailed,
+        Self::ProbeFailed,
+        Self::DataDecode,
+        Self::Connection,
+        Self::ConfigInvalid,
+        Self::UncaughtException,
+        Self::PauseNotSaved,
+        Self::OutputsNotUploaded,
     ];
 
     /// The class this sub-code belongs to.
     pub const fn class(self) -> FailureClass {
         match self {
             Self::OomGpu | Self::OomHost => FailureClass::Oom,
-            Self::ShmExhausted | Self::DiskFull => FailureClass::InfraTransient,
-            Self::GpuContended => FailureClass::Hardware,
+            Self::ShmExhausted
+            | Self::DiskFull
+            | Self::CommitTimeout
+            | Self::Connection
+            | Self::PauseNotSaved
+            | Self::OutputsNotUploaded => FailureClass::InfraTransient,
+            Self::GpuContended | Self::GpuFault => FailureClass::Hardware,
             Self::NodeRebooted | Self::LeaseExpired => FailureClass::NodeLost,
             Self::RequiredRoleExited => FailureClass::HarnessError,
+            Self::NanLoss => FailureClass::NumericDivergence,
+            Self::CheckpointCorrupt | Self::CheckpointRejected => FailureClass::VerificationFailed,
+            Self::NoProgress => FailureClass::Stalled,
+            Self::ImportFailed | Self::ProbeFailed => FailureClass::DependencyEnv,
+            Self::DataDecode => FailureClass::Data,
+            Self::ConfigInvalid => FailureClass::UserConfig,
+            Self::UncaughtException => FailureClass::EngineError,
         }
     }
 
@@ -334,6 +388,20 @@ impl SubCode {
             Self::NodeRebooted => "NODE_REBOOTED",
             Self::LeaseExpired => "LEASE_EXPIRED",
             Self::RequiredRoleExited => "REQUIRED_ROLE_EXITED",
+            Self::NanLoss => "NAN_LOSS",
+            Self::GpuFault => "GPU_FAULT",
+            Self::CommitTimeout => "COMMIT_TIMEOUT",
+            Self::CheckpointCorrupt => "CHECKPOINT_CORRUPT",
+            Self::CheckpointRejected => "CHECKPOINT_REJECTED",
+            Self::NoProgress => "NO_PROGRESS",
+            Self::ImportFailed => "IMPORT_FAILED",
+            Self::ProbeFailed => "PROBE_FAILED",
+            Self::DataDecode => "DATA_DECODE",
+            Self::Connection => "CONNECTION",
+            Self::ConfigInvalid => "CONFIG_INVALID",
+            Self::UncaughtException => "UNCAUGHT_EXCEPTION",
+            Self::PauseNotSaved => "PAUSE_NOT_SAVED",
+            Self::OutputsNotUploaded => "OUTPUTS_NOT_UPLOADED",
         }
     }
 }
@@ -652,6 +720,33 @@ mod tests {
         assert!(shm.class().is_retryable(false));
         assert_eq!(policy.next_delay(0, false), Some(Duration::from_secs(10)));
         assert_eq!(policy.next_delay(5, false), None);
+    }
+
+    /// GA-9: every `CLASS/SUB` the Python harness sends is a known sub-code (so the guidance
+    /// catalog, which `failure_codes_match_guidance_catalog` keeps equal to `SubCode::ALL`,
+    /// has plain advice for it).
+    #[test]
+    fn every_harness_sub_code_is_known() {
+        let sources = [
+            include_str!("../../../python/mrl-runtime/src/mrl_runtime/harness/classify.py"),
+            include_str!("../../../python/mrl-runtime/src/mrl_runtime/harness/worker.py"),
+        ];
+        let mut seen = 0;
+        for source in sources {
+            for chunk in source.split("FAILURE_CLASS_").skip(1) {
+                let Some((class, rest)) = chunk.split_once(',') else {
+                    continue;
+                };
+                let Some(sub) = rest.trim_start().strip_prefix('"') else {
+                    continue;
+                };
+                let sub = &sub[..sub.find('"').unwrap()];
+                let code = format!("{class}/{sub}");
+                assert!(code.parse::<FailureCode>().is_ok(), "{code} is not known");
+                seen += 1;
+            }
+        }
+        assert!(seen >= 14, "found only {seen} harness sub-codes");
     }
 
     #[test]

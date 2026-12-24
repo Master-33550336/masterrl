@@ -1872,6 +1872,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/orgs/{org}/settings': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get: operations['org_settings'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    /** Replace the settings named in the body. Workspaces must belong to the org. */
+    patch: operations['set_org_settings'];
+    trace?: never;
+  };
   '/api/v1/orgs/{org}/workspaces': {
     parameters: {
       query?: never;
@@ -5601,6 +5618,8 @@ export interface components {
        */
       version: number;
     };
+    /** @description Where experimental methods (manifest `maturity: experimental`) may be picked. */
+    ExperimentalMethods: boolean | string[];
     ExperimentCall: {
       arguments: {
         [key: string]: unknown;
@@ -7669,6 +7688,11 @@ export interface components {
       name: string;
       /** @description Slug, unique on this core. */
       slug: string;
+    };
+    /** @description Org settings. */
+    OrgSettings: {
+      /** @description Experimental methods are hidden and refused (MRL-CAP-022) outside these workspaces. */
+      experimental_methods: components['schemas']['ExperimentalMethods'];
     };
     /**
      * @description Operating systems the agent runs on.
@@ -15489,6 +15513,86 @@ export interface operations {
         };
       };
       409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  org_settings: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description `org_…` */
+        org: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['OrgSettings'];
+        };
+      };
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  set_org_settings: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description `org_…` */
+        org: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['OrgSettings'];
+      };
+    };
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['OrgSettings'];
+        };
+      };
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Problem'];
+        };
+      };
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Problem'];
+        };
+      };
+      422: {
         headers: {
           [name: string]: unknown;
         };

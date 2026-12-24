@@ -132,3 +132,26 @@ def test_hostile_lora_targets_are_refused() -> None:
     _, issues = parse("sft", common, {}, {}, {})
     assert issues
     assert issues[0].path.startswith("/common/update/lora/target_modules")
+
+
+@pytest.mark.parametrize("method", ["grpo", "rloo"])
+def test_rl_laptop_presets_parse_and_use_the_hf_rollout(method: str) -> None:
+    """GC-5: 4 GB and 6 GB presets (Doc 28 L1/L2) need no vLLM (DG-20 is paused)."""
+    from mrl_adapter_trl.rl.config import parse as rl_parse  # noqa: PLC0415
+    from mrl_adapter_trl.rl.config import rollout_mode  # noqa: PLC0415
+    from mrl_runtime.adapter import ResolvedConfig  # noqa: PLC0415
+
+    entry = _algorithm(method)
+    presets = {p["id"]: p for p in entry["config"]["presets"]}
+    strategies = {"4gb": "lora", "6gb": "qlora"}
+    for size, strategy in strategies.items():
+        preset = presets[f"{method}-{strategy}-{size}"]
+        assert f"gpu_mem_gib >= {size[0]}" in preset["when"]
+        patch = preset["patch"]
+        config = ResolvedConfig(
+            method, patch["common"], patch["engine"], entry.get("switch", {}), patch
+        )
+        common, settings = rl_parse(config)
+        assert common.update.strategy == strategy
+        assert settings.num_generations >= 4
+        assert rollout_mode(config, "cuda") == "hf"

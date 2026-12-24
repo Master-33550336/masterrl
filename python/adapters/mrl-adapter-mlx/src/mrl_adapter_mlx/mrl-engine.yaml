@@ -11,7 +11,7 @@ apiVersion: mrl.dev/engine/v1
 kind: EngineManifest
 metadata:
   name: mlx
-  version: 0.1.3
+  version: 0.1.4
   displayName: Apple MLX
   description: Fine-tuning on Apple Silicon Macs with MLX, with LoRA, QLoRA or full updates.
   license: Apache-2.0
@@ -32,7 +32,7 @@ spec:
       - id: mlx-uv
         kind: uv
         lockfile: uv.lock
-        lockSha256: 0a980ac7fabd804a8bed1b23a0ae677aeeae5f54b6080916dad1b07966f7c949
+        lockSha256: 8bc3971d9f2a7ced5fc840df6ecf4c3d6e3447d356975dbf3ed9b08cf2242986
         python: "3.12"
         platform: darwin/arm64
         accelerator: { vendor: apple, runtime: mlx }
@@ -42,7 +42,7 @@ spec:
       - id: mlx-check-uv
         kind: uv
         lockfile: uv.lock
-        lockSha256: 0a980ac7fabd804a8bed1b23a0ae677aeeae5f54b6080916dad1b07966f7c949
+        lockSha256: 8bc3971d9f2a7ced5fc840df6ecf4c3d6e3447d356975dbf3ed9b08cf2242986
         python: "3.12"
         platform: darwin/arm64
         accelerator: { vendor: cpu }
@@ -75,4 +75,5 @@ spec:
   # trained again (inference only).
   exports: [hf-safetensors, hf-peft-adapter, merged-safetensors, mlx]
   validate: { l1: true }
-  hardware: { os: [macos], accelerators: [apple], apple_silicon: true, wsl2: false }
+  # One GPU per machine (ADR-048).
+  hardware: { os: [macos], accelerators: [apple], apple_silicon: true, wsl2: false, maxGpus: 1 }

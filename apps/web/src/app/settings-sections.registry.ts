@@ -50,6 +50,16 @@ export const settingsSections: readonly SettingsSection[] = [
     description: 'How the app behaves on this computer.',
     load: () => import('../features/settings/AppSettings'),
   },
+  // Gap part 1 (GB-1): the org's experimental-method toggle.
+  {
+    id: 'experimental',
+    title: 'Experimental methods',
+    description:
+      'Choose whether this workspace offers training methods that are still experimental.',
+    level: 'advanced',
+    load: () =>
+      import('../features/settings/AppSettings').then((m) => ({ default: m.ExperimentalMethods })),
+  },
   // <mrl:entries P37> P37 entries go right below this line.
   // <mrl:entries P39> P39 entries go right below this line.
   {

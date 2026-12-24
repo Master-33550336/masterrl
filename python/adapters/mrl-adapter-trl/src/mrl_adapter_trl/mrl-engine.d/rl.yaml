@@ -23,6 +23,24 @@ spec:
             patch:
               common: { update: { strategy: lora, lora: { r: 4, alpha: 8 } } }
               engine: { num_generations: 2, per_device_train_batch_size: 2, max_completion_length: 64, gradient_checkpointing: true, learning_rate: 0.000005, beta: 0.04 }
+          # Laptop presets (Doc 28 L1/L2). The trainer writes the answers itself (HF generate):
+          # vLLM rollouts wait on DG-20, so no colocated-vLLM or two-machine preset yet.
+          - id: grpo-lora-4gb
+            title: 4 GB LoRA, the trainer writes the answers
+            tier: beginner
+            when: "hardware.accelerator == 'nvidia' && hardware.gpu_mem_gib >= 4"
+            patch: &rl-4gb
+              common: { update: { strategy: lora, lora: { r: 8, alpha: 16 } } }
+              rollout: { mode: hf }
+              engine: { num_generations: 4, per_device_train_batch_size: 4, max_completion_length: 128, gradient_checkpointing: true, learning_rate: 0.000005, beta: 0.04 }
+          - id: grpo-qlora-6gb
+            title: 6 GB QLoRA, the trainer writes the answers
+            tier: beginner
+            when: "hardware.accelerator == 'nvidia' && hardware.gpu_mem_gib >= 6"
+            patch: &rl-6gb
+              common: { update: { strategy: qlora, lora: { r: 16, alpha: 32 } } }
+              rollout: { mode: hf }
+              engine: { num_generations: 8, per_device_train_batch_size: 8, max_completion_length: 128, gradient_checkpointing: true, learning_rate: 0.000005, beta: 0.04 }
       metrics: &metrics
         - { name: train/loss, source: loss, kind: live, required: true }
         - { name: train/learning_rate, source: learning_rate, kind: live, required: true }
@@ -108,6 +126,16 @@ spec:
             patch:
               common: { update: { strategy: lora, lora: { r: 4, alpha: 8 } } }
               engine: { num_generations: 2, per_device_train_batch_size: 2, max_completion_length: 64, gradient_checkpointing: true, learning_rate: 0.000005, beta: 0.04 }
+          - id: rloo-lora-4gb
+            title: 4 GB LoRA, the trainer writes the answers
+            tier: beginner
+            when: "hardware.accelerator == 'nvidia' && hardware.gpu_mem_gib >= 4"
+            patch: *rl-4gb
+          - id: rloo-qlora-6gb
+            title: 6 GB QLoRA, the trainer writes the answers
+            tier: beginner
+            when: "hardware.accelerator == 'nvidia' && hardware.gpu_mem_gib >= 6"
+            patch: *rl-6gb
       metrics: *metrics
       resume: true
       pause: true
