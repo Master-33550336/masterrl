@@ -63,3 +63,20 @@ errors:
         - Wait a moment; the app reconnects on its own.
         - If it keeps failing, choose Try again, or restart the app.
         - If it still fails, open Settings, then Privacy, and share the newest crash report.
+
+  - code: MRL-ENV-996
+    title: The data folder is missing.
+    why: The app keeps its data in a folder you chose, and that folder can't be found. The drive it is on may be disconnected, or the folder was moved or renamed.
+    what_to_do:
+      steps:
+        - Connect the drive with the data folder, then choose Try again.
+        - If the folder is somewhere else now, open Settings, then Data, and choose Locate the folder.
+        - To start without it, choose Use the default folder there. The data on the missing drive is not changed.
+
+  - code: MRL-ENV-997
+    title: The data folder could not be moved.
+    why: The new place is inside the current folder, already has a MasterRL folder, or is too small. Your data stays in the current folder, and the app keeps using it.
+    what_to_do:
+      steps:
+        - Choose an empty folder on a drive with enough free space.
+        - Make sure the drive stays connected while the data is copied.

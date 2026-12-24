@@ -5,6 +5,7 @@ export type {
   CoreStatus,
   CrashSummary,
   DesktopSettings,
+  MoveResult,
   SignInResult,
   UpdateStatus,
 } from '../../../../desktop/src/main/ipc.registry';
