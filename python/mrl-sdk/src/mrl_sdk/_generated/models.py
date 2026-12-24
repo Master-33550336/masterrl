@@ -1477,6 +1477,9 @@ class DownloadRequest(TypedDict):
     path: str
     """A file path from the manifest."""
 
+    proxy: NotRequired[bool]
+    """True: the ticket goes through this server (`/api/v1/transfer/…`) even when storage"""
+
 
 class Edge(TypedDict):
     """An edge in the answer; `from` and `to` are node ids from `nodes`."""

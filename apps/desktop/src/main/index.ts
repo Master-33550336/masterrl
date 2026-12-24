@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { appendFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -7,6 +8,7 @@ import {
   BrowserWindow,
   clipboard,
   crashReporter,
+  dialog,
   net,
   Notification,
   powerSaveBlocker,
@@ -22,18 +24,33 @@ import { proxyToCore } from './core/proxy';
 import { GrpcPortMemory } from './core/ports';
 import { CoreSupervisor, type CoreLaunch } from './core/supervisor';
 import { NativeCrashes } from './crash/native';
+import {
+  dataFolderEnv,
+  folderBytes,
+  moveDataFolder,
+  MOVE_FAILED,
+  overlaps,
+  pickedForTests,
+  readDataId,
+  removeOldCopy,
+  switchDataFolder,
+  type MoveSteps,
+} from './data-folder';
 import { agentCrashFolder, CrashReports } from './crash/reports';
 import { deepLinkIn, routeDeepLink, SCHEME } from './deeplinks';
 import { registerIpc } from './ipc';
+import type { MoveResult } from './ipc.registry';
 import { NavQueue } from './nav';
 import { SleepGuard } from './power';
 import { APP_URL, resolveAppFile } from './protocol';
 import {
   browserLogFile,
-  CONTENT_SECURITY_POLICY,
+  contentSecurityPolicy,
   DEV_CONTENT_SECURITY_POLICY,
   isAllowedExternal,
+  pageNonce,
   windowOptions,
+  withNonceMeta,
 } from './security';
 import { SettingsStore } from './settings';
 import { AppTray } from './tray';
@@ -140,6 +157,8 @@ async function coreLaunch(): Promise<CoreLaunch> {
       ? path.join(process.resourcesPath, 'bin', exe('mrl-server'))
       : path.join(app.getAppPath(), '../../target/debug', exe('mrl-server')));
   const config = process.env.MRL_CORE_CONFIG;
+  // The folder chosen with "Move data folder" (Settings, Data); else the core's default.
+  const data = dataFolderEnv(settings.get().dataDir);
   return {
     program,
     args: ['--mode', 'solo', '--stop-on-stdin-close', ...(config ? ['--config', config] : [])],
@@ -150,6 +169,7 @@ async function coreLaunch(): Promise<CoreLaunch> {
       ...(process.env.MRL_AGENT_CONFIG ? { MRL_DESKTOP__AGENT_CONFIG: agentConfig } : {}),
       // The same gRPC port as last time, so running agents keep reaching the gateway.
       [GRPC_ENV]: process.env[GRPC_ENV] ?? `127.0.0.1:${String(await grpcPorts.choose())}`,
+      ...data,
     },
   };
 }
@@ -288,6 +308,115 @@ async function stopCore(): Promise<void> {
   await supervisor.stop();
 }
 
+/** The data folder the core reports, or null (it runs a database the person runs). */
+async function coreDataDir(): Promise<string | null> {
+  const s = await core.call<{ data_dir?: string | null }>('GET', '/api/v1/desktop/state');
+  return s.ok ? (s.value.data_dir ?? null) : null;
+}
+
+/** Starts the core; its data folder once it is ready, or null when it does not start. */
+async function startCore(): Promise<string | null> {
+  supervisor.start();
+  let s = supervisor.status();
+  const end = Date.now() + 180_000;
+  while (s.phase === 'starting' && Date.now() < end) s = await supervisor.watch(s.version);
+  return s.phase === 'ready' ? coreDataDir() : null;
+}
+
+/** Asks for a folder (an unpackaged build under test reads `MRL_PICK_FOLDER`). */
+async function pickFolder(options: Electron.OpenDialogOptions): Promise<string | undefined> {
+  const preset = pickedForTests(app.isPackaged, process.env);
+  if (preset) return preset;
+  const pick = await (win ? dialog.showOpenDialog(win, options) : dialog.showOpenDialog(options));
+  return pick.canceled ? undefined : pick.filePaths[0];
+}
+
+const dataSteps = (): MoveSteps => ({
+  previous: settings.get().dataDir,
+  stop: stopCore,
+  save: async (dataDir) => {
+    await settings.set({ dataDir });
+  },
+  start: startCore,
+});
+
+/** One data-folder action at a time; each stops and starts the core. */
+let dataBusy = false;
+async function dataAction(run: () => Promise<MoveResult>): Promise<MoveResult> {
+  if (dataBusy)
+    return { status: 'failed', code: MOVE_FAILED, detail: 'Another data action is running.' };
+  dataBusy = true;
+  try {
+    return await run();
+  } finally {
+    dataBusy = false;
+  }
+}
+
+const moveData = () =>
+  dataAction(async () => {
+    if (supervisor.status().phase !== 'ready') {
+      return {
+        status: 'failed',
+        code: MOVE_FAILED,
+        detail:
+          'The core is not running. Wait until it has started (or fix what it shows), then try again.',
+      };
+    }
+    const left = await oldCopy();
+    if (left) {
+      return {
+        status: 'failed',
+        code: MOVE_FAILED,
+        detail: `The copy from the last move is still in ${left}. Remove it or keep it (Settings, Data), then move again.`,
+      };
+    }
+    const from = await coreDataDir();
+    if (!from) {
+      return {
+        status: 'failed',
+        code: MOVE_FAILED,
+        detail: 'This core uses a database you run yourself, so the app does not keep its data.',
+      };
+    }
+    const chosen = await pickFolder({
+      title: 'Choose where to keep the MasterRL data',
+      buttonLabel: 'Move here',
+      properties: ['openDirectory', 'createDirectory'],
+    });
+    if (!chosen) return { status: 'cancelled' };
+    const result = await moveDataFolder(from, chosen, dataSteps());
+    if (result.status === 'moved') {
+      const wasDefault = settings.get().dataDir === undefined;
+      await settings.set({ oldDataDir: from, ...(wasDefault ? { defaultDataDir: from } : {}) });
+    }
+    return result;
+  });
+
+/** Switches folders; a folder back in use is no longer a copy left behind. */
+const switchData = (folder: string | undefined) => switchDataFolder(folder, dataSteps());
+
+/**
+ * The copy the last move left behind, while it exists and is not the folder in use (after
+ * "Use the default folder" the default may be that copy).
+ */
+async function oldCopy(): Promise<string | null> {
+  const { dataDir, oldDataDir, defaultDataDir } = settings.get();
+  if (!oldDataDir || !existsSync(oldDataDir)) return null;
+  const inUse = dataDir ?? defaultDataDir;
+  return inUse && (await overlaps(oldDataDir, inUse)) !== false ? null : oldDataDir;
+}
+
+const locateData = () =>
+  dataAction(async () => {
+    const chosen = await pickFolder({
+      title: 'Where is the MasterRL data folder now?',
+      buttonLabel: 'Use this folder',
+      properties: ['openDirectory'],
+    });
+    return chosen ? switchData(chosen) : { status: 'cancelled' };
+  });
+
 void app.whenReady().then(async () => {
   if (!primary) return;
   await native.collect(reports, app.getVersion()).catch(() => null);
@@ -319,9 +448,15 @@ void app.whenReady().then(async () => {
     try {
       const response = await net.fetch(pathToFileURL(file).toString());
       const headers = new Headers(response.headers);
-      headers.set('Content-Security-Policy', CONTENT_SECURITY_POLICY);
+      const nonce = pageNonce();
+      headers.set('Content-Security-Policy', contentSecurityPolicy(nonce));
       headers.set('X-Content-Type-Options', 'nosniff');
-      return new Response(response.body, { status: response.status, headers });
+      if (!file.endsWith('.html')) {
+        return new Response(response.body, { status: response.status, headers });
+      }
+      headers.delete('Content-Length');
+      const html = withNonceMeta(await response.text(), nonce);
+      return new Response(html, { status: response.status, headers });
     } catch {
       return new Response('Not found', { status: 404 });
     }
@@ -413,6 +548,32 @@ void app.whenReady().then(async () => {
     'update:status': () => updates.status(),
     'update:check': () => updates.check(),
     'update:install': () => updates.install(),
+    'data:move': moveData,
+    'data:status': async () => {
+      const { dataDir, oldDataDir, defaultDataDir } = settings.get();
+      const left = await oldCopy();
+      return {
+        folder: dataDir ?? null,
+        missing: dataDir !== undefined && readDataId(dataDir) === null,
+        oldCopy: left ? { folder: left, bytes: await folderBytes(left) } : null,
+        defaultIsOldCopy:
+          !!oldDataDir && !!defaultDataDir && (await overlaps(oldDataDir, defaultDataDir)) === true,
+      };
+    },
+    'data:locate': locateData,
+    'data:useDefault': () => dataAction(() => switchData(undefined)),
+    'data:removeOldCopy': async () => {
+      const old = await oldCopy();
+      if (!old) return { status: 'failed', detail: 'There is no old copy that is not in use.' };
+      const current = supervisor.status().phase === 'ready' ? await coreDataDir() : null;
+      const done = await removeOldCopy(old, current);
+      if (done.status === 'removed') await settings.set({ oldDataDir: undefined });
+      return done;
+    },
+    'data:keepOldCopy': async () => {
+      await settings.set({ oldDataDir: undefined });
+      return true;
+    },
     'settings:get': () => settings.get(),
     'settings:set': (patch) => settings.set(patch),
   });

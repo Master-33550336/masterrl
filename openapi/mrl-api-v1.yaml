@@ -10526,6 +10526,11 @@ components:
         path:
           type: string
           description: A file path from the manifest.
+        proxy:
+          type: boolean
+          description: |-
+            True: the ticket goes through this server (`/api/v1/transfer/…`) even when storage
+            could sign a direct address. For app clients that may reach only their own origin.
       additionalProperties: false
     Edge:
       type: object

@@ -259,11 +259,7 @@ class LmEvalEngine(BaseEngine):
         subject = ctx.staged_paths.get(plan.subject)
         if subject is None:
             raise _bad(f"The {plan.subject} to evaluate was not staged.", code=FIELD_MISSING)
-        dtype = (
-            torch.bfloat16
-            if self._device == "cuda" and torch.cuda.is_bf16_supported()
-            else torch.float32
-        )
+        dtype = _dtype(torch, self._device)
         if plan.subject == "model":
             subject = ctx.staged_paths.get("model_adapter", subject)
         adapter = (subject / "adapter_config.json").is_file()
@@ -601,3 +597,9 @@ def _dist_version(name: str) -> str:
 
 
 __all__ = ["LmEvalEngine"]
+
+
+def _dtype(torch: Any, device: str) -> Any:
+    """Native bf16 only: torch's default check counts emulation and says yes on a T4."""
+    native = device == "cuda" and torch.cuda.is_bf16_supported(including_emulation=False)
+    return torch.bfloat16 if native else torch.float32

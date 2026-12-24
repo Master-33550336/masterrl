@@ -1276,6 +1276,31 @@ async fn artifacts_register_and_download(kind: Kind) {
         }
         Kind::S3 => assert_eq!(t["presigned"], true),
     }
+    // `proxy`: through this server on every backend, audited the same (the desktop app's CSP
+    // reaches only its own origin, so a presigned S3 address would be refused there).
+    let r = e
+        .call(
+            Method::POST,
+            &format!("/api/v1/artifacts/{id}:download"),
+            A,
+            Some(json!({"path": "notes.txt", "proxy": true})),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    let t = r.json();
+    assert_eq!(
+        (t["presigned"].clone(), t["headers"].clone()),
+        (json!(false), json!({}))
+    );
+    let r = e.srv.get(&token_of(&t)).await;
+    assert_eq!((r.status, r.text().as_str()), (200, "hello world"));
+    let issued = e
+        .audit
+        .events()
+        .into_iter()
+        .filter(|a| a.action == "transfer.ticket_issued" && a.target == blob)
+        .count();
+    assert_eq!(issued, 2);
     // The reserved blob area can't be written, however it is spelled (on a case-insensitive
     // disk `BLOBS` is the same folder): neither issued nor redeemed.
     let key = e.ticket_key().await;

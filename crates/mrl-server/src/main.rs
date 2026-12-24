@@ -11,7 +11,6 @@ use mrl_server::pgbundle::{
 };
 use mrl_server::seams::{SecretStore, LAUNCH_SECRET_ENV};
 use mrl_server::{app, openapi, registry, telemetry, App};
-use sha2::{Digest, Sha256};
 use sqlx::postgres::PgConnectOptions;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -346,7 +345,8 @@ fn writes_migrations(command: Option<&Command>, auto_migrate: bool) -> bool {
 }
 
 /// The bundled database's password lives in the keychain under a service named after the
-/// data folder, so two data folders never share one. A password an older build kept in
+/// data folder's id ([`pgbundle::data_id`]), so two data folders never share one and a moved
+/// folder keeps its own. A password an older build kept in
 /// `<data>/secrets/` moves to the keychain once. After a switch to `keychain.backend = "file"`
 /// the password is copied once from the OS keychain, so the existing database still opens.
 async fn bundle_secrets(
@@ -355,8 +355,12 @@ async fn bundle_secrets(
     data_dir: &std::path::Path,
     secrets_dir: &std::path::Path,
 ) -> Result<Arc<dyn SecretStore>, Failure> {
-    let digest = Sha256::digest(data_dir.to_string_lossy().as_bytes());
-    let tag: String = digest[..8].iter().map(|b| format!("{b:02x}")).collect();
+    let tag = pgbundle::data_id(data_dir).map_err(|e| {
+        ServerError::new(
+            ErrorCode::StartupStep,
+            format!("database password: the data folder's id: {e}"),
+        )
+    })?;
     let name = format!("{service}-db-{tag}");
     let store = KeychainStore::open(&name, secrets_dir, backend).await;
     let fail = |e: mrl_server::seams::SeamError| {

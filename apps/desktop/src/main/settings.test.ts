@@ -22,3 +22,17 @@ it('keeps the committed settings and recovers after a failed write', async () =>
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+it('keeps the chosen data folder across starts, and forgets it when set back', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'mrl-settings-'));
+  const file = path.join(dir, 'settings.json');
+  try {
+    const store = new SettingsStore(file);
+    await store.set({ dataDir: '/Volumes/Big/MasterRL' });
+    expect((await new SettingsStore(file).load()).dataDir).toBe('/Volumes/Big/MasterRL');
+    await store.set({ dataDir: undefined });
+    expect((await new SettingsStore(file).load()).dataDir).toBeUndefined();
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

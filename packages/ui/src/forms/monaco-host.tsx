@@ -1,4 +1,5 @@
 import { useEffect, useEffectEvent, useRef } from 'react';
+import './csp-nonce';
 import * as monaco from 'monaco-editor/editor/editor.api.js';
 import 'monaco-editor/languages/definitions/yaml/register.js';
 import EditorWorker from 'monaco-editor/editor/editor.worker.js?worker';
@@ -6,6 +7,9 @@ import { resolvedTheme } from '../lib/theme';
 import type { Diagnostic } from './yaml-diagnostics';
 
 globalThis.MonacoEnvironment = { getWorker: () => new EditorWorker() };
+
+/** For the packaged app's CSP smoke test (apps/desktop/e2e/smoke.e2e.ts). */
+export { monaco };
 
 export interface MonacoHostProps {
   value: string;

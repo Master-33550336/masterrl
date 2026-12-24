@@ -75,6 +75,17 @@ describe('onboarding', () => {
     ]);
   });
 
+  it('offers to keep the data on another drive at first run', async () => {
+    const user = userEvent.setup();
+    const fake = fakeBridge();
+    await renderDesktop('/welcome', { core: fakeCore(), bridge: fake });
+    expect(await screen.findByText(/keeps its data in .*Application Support/)).toBeDefined();
+    await user.click(screen.getByRole('button', { name: 'Keep the data on another drive' }));
+    await user.click(await screen.findByRole('button', { name: 'Choose a folder' }));
+    expect(fake.bridge.data.move).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText(/now keeps its data in \/Volumes\/Big\/MasterRL/)).toBeDefined();
+  });
+
   it('comes back to the saved step after a restart', async () => {
     await renderDesktop('/welcome', { core: fakeCore({ step: 'check' }) });
     expect(await screen.findByText('Step 4 of 4: Check this computer')).toBeDefined();

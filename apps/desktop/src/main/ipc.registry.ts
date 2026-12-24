@@ -52,6 +52,28 @@ const settingsSchema = z.object({
   checkForUpdates: z.boolean(),
 });
 
+const moveResultSchema = z.union([
+  z.object({ status: z.literal('moved'), folder: z.string() }),
+  z.object({ status: z.literal('cancelled') }),
+  z.object({ status: z.literal('failed'), code: z.string(), detail: z.string() }),
+]);
+
+const dataStatusSchema = z.object({
+  /** The folder chosen with "Move data folder", or null for the core's default. */
+  folder: z.nullable(z.string()),
+  /** The chosen folder can't be found (its drive is disconnected); the core can't start. */
+  missing: z.boolean(),
+  /** The copy a move left behind and not in use, until the person removes or keeps it. */
+  oldCopy: z.nullable(z.object({ folder: z.string(), bytes: z.number() })),
+  /** The default folder holds the copy from before a move (stale once the data changed). */
+  defaultIsOldCopy: z.boolean(),
+});
+
+const removeResultSchema = z.union([
+  z.object({ status: z.literal('removed') }),
+  z.object({ status: z.literal('failed'), detail: z.string() }),
+]);
+
 /** Ids of files in the crash report folder: `<program>-<number>-<number>`. */
 const crashId = z.string().check(z.regex(/^[a-z][a-z0-9-]{0,40}-\d{1,16}-\d{1,10}$/));
 
@@ -114,6 +136,22 @@ export const ipcRegistry = {
   'update:check': { input: z.tuple([]), output: updateStatusSchema },
   /** Saves checkpoints and a backup through the core, then installs and restarts. */
   'update:install': { input: z.tuple([]), output: updateStatusSchema },
+  /**
+   * Asks for a folder (the system's folder picker), then moves the core's data folder into
+   * `<folder>/MasterRL`: the core stops, the data is copied and checked, and the core starts
+   * on the copy. On failure the old folder stays in use. Resolves when done.
+   */
+  'data:move': { input: z.tuple([]), output: moveResultSchema },
+  /** Where the data is, whether that folder is missing, and the copy a move left behind. */
+  'data:status': { input: z.tuple([]), output: dataStatusSchema },
+  /** Use another data folder the core used (with its data-id), e.g. a missing one found again. */
+  'data:locate': { input: z.tuple([]), output: moveResultSchema },
+  /** A missing data folder: go back to the core's default folder (its data, or none yet). */
+  'data:useDefault': { input: z.tuple([]), output: moveResultSchema },
+  /** Removes the copy a move left behind (never the folder in use). */
+  'data:removeOldCopy': { input: z.tuple([]), output: removeResultSchema },
+  /** Keeps the copy a move left behind: the app stops offering to remove it. */
+  'data:keepOldCopy': { input: z.tuple([]), output: z.boolean() },
   'settings:get': { input: z.tuple([]), output: settingsSchema },
   'settings:set': { input: z.tuple([z.partial(settingsSchema)]), output: settingsSchema },
 } as const;
@@ -126,6 +164,8 @@ export type UpdateStatus = z.output<typeof updateStatusSchema>;
 export type DesktopSettings = z.output<typeof settingsSchema>;
 export type SignInResult = z.output<typeof signInResultSchema>;
 export type CrashSummary = z.output<typeof crashSummarySchema>;
+export type MoveResult = z.output<typeof moveResultSchema>;
+export type DataStatus = z.output<typeof dataStatusSchema>;
 
 type Area<C extends Channel> = C extends `${infer A}:${string}` ? A : never;
 type Action<C extends Channel> = C extends `${string}:${infer M}` ? M : never;

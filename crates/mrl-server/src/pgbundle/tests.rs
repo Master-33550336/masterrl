@@ -631,3 +631,34 @@ async fn a_server_started_through_pg_ctl_is_watched() {
     ended(server).await;
     cluster::stop_leftover(&bins, &pgdata).await;
 }
+
+#[test]
+fn the_data_id_keeps_the_old_path_key_and_moves_with_the_folder() {
+    use sha2::{Digest, Sha256};
+    let root = tempfile::tempdir().unwrap();
+    let old = root.path().join("old");
+    // A folder from before ids existed: its id is the old path-based key, so its saved
+    // password is still found.
+    std::fs::create_dir_all(&old).unwrap();
+    let legacy: String = Sha256::digest(old.to_string_lossy().as_bytes())[..8]
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    assert_eq!(data_id(&old).unwrap(), legacy);
+    assert_eq!(
+        std::fs::read_to_string(old.join("data-id")).unwrap(),
+        legacy
+    );
+    assert_eq!(data_id(&old).unwrap(), legacy, "stable");
+    // Moved (copied) elsewhere: the same id, not one from the new path.
+    let moved = root.path().join("drive").join("MasterRL");
+    std::fs::create_dir_all(&moved).unwrap();
+    std::fs::copy(old.join("data-id"), moved.join("data-id")).unwrap();
+    assert_eq!(data_id(&moved).unwrap(), legacy);
+    // A damaged id never silently becomes a new one (that would lose the password).
+    std::fs::write(moved.join("data-id"), "../x\n").unwrap();
+    assert_eq!(
+        data_id(&moved).unwrap_err().kind(),
+        std::io::ErrorKind::InvalidData
+    );
+}
