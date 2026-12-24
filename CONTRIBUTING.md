@@ -8,7 +8,7 @@ You need: git, [just](https://just.systems) 1.59+, Docker, Rust via rustup,
 Node 26 with pnpm 11, and [uv](https://docs.astral.sh/uv/).
 
 ```bash
-git clone git@github.com:01fe25bec239-collab/masterrl.git
+git clone git@github.com:Master-33550336/masterrl.git
 cd masterrl
 just dev        # start Postgres, S3 (SeaweedFS) and the OpenTelemetry collector
 just test       # unit tests for Rust, TypeScript and Python

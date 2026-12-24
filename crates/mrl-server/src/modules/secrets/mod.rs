@@ -107,7 +107,7 @@ pub struct GrantedSecret {
     pub id: SecretId,
     /// Its name.
     pub name: String,
-    /// `env` or `file`.
+    /// `env` (the only mount runs get).
     pub mount: String,
     /// The value.
     pub value: Secret,
@@ -244,9 +244,9 @@ impl SecretResolver {
         Ok(())
     }
 
-    /// Lets `run` receive `secret` of `org`, mounted as `env` or `file`. Call it inside the
-    /// transaction where the run's owner checked that `run` is a real run of `org` and that
-    /// the caller may attach secrets to it. The secret must allow the `run` use and not be
+    /// Lets `run` receive `secret` of `org` as an environment variable (`env`, the only mount).
+    /// Call it inside the transaction where the run's owner checked that `run` is a real run
+    /// of `org` and that the caller may attach secrets to it. The secret must allow the `run` use and not be
     /// being deleted (its row is locked until `tx` ends, so a delete waits).
     #[allow(clippy::too_many_arguments)]
     pub async fn grant(
@@ -259,9 +259,7 @@ impl SecretResolver {
         run: RunId,
         mount: &str,
     ) -> Result<(), Error> {
-        if !matches!(mount, "env" | "file") {
-            return Err(field("/mount", "Use env or file."));
-        }
+        check_mount(mount)?;
         let row: Row = sqlx::query_as(concat!(
             "SELECT ",
             columns!(),
@@ -288,6 +286,7 @@ impl SecretResolver {
         mount: &str,
         job_scope: Option<(ProjectId, &str)>,
     ) -> Result<AuthorizedGrant, Error> {
+        check_mount(mount)?;
         let row: Row = sqlx::query_as(concat!(
             "SELECT ",
             columns!(),
@@ -414,7 +413,22 @@ impl AuthorizedGrant {
     }
 }
 
+/// Run secrets reach the worker as environment variables only (ADR, arch-fix 2026-12-23,
+/// F-3): the agent has no file mount, so a `file` grant is refused here, where it is made,
+/// instead of failing the run at launch.
+fn check_mount(mount: &str) -> Result<(), Error> {
+    match mount {
+        "env" => Ok(()),
+        "file" => Err(field(
+            "/mount",
+            "Secrets reach a run as environment variables only. File mounts are not available in this version; use env.",
+        )),
+        _ => Err(field("/mount", "Use env.")),
+    }
+}
+
 async fn write_grant(tx: &mut Tx, run: RunId, row: &Row, mount: &str) -> Result<(), Error> {
+    check_mount(mount)?;
     if row.deleting {
         return Err(deleting(row));
     }
@@ -1020,3 +1034,14 @@ pub(crate) async fn delete(
     tags((name = "secrets", description = "Secret references. Values are write-only."))
 )]
 pub(crate) struct Doc;
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn runs_get_env_mounts_only() {
+        assert!(super::check_mount("env").is_ok());
+        for mount in ["file", "tmpfs", ""] {
+            assert_eq!(super::check_mount(mount).unwrap_err().code(), "MRL-VAL-004");
+        }
+    }
+}

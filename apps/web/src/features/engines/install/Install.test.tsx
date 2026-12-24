@@ -33,12 +33,12 @@ it('keeps signing and approval separate and lets an owner turn off a version', a
   expect(api.POST).toHaveBeenCalledExactlyOnceWith('/api/v1/engines', { body });
   expect((await axe.run(container)).violations).toEqual([]);
   await user.click(approve);
-  await screen.findByText('Waiting for a machine to pass its check');
+  await screen.findByText('Testing on hardware');
   expect(api.POST).toHaveBeenLastCalledWith('/api/v1/engine-versions/{ev}:approve', {
     path: { ev: 'ext-hello@1' },
   });
   await user.click(screen.getByRole('button', { name: /Turn off/ }));
-  await screen.findByText('Turned off');
+  await screen.findByText('Disabled');
   expect(api.POST).toHaveBeenLastCalledWith('/api/v1/engine-versions/{ev}:disable', {
     path: { ev: 'ext-hello@1' },
   });

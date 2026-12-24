@@ -1,9 +1,8 @@
 import { Link } from '@tanstack/react-router';
 import { useId, useState } from 'react';
 import { describeError } from '@mrl/api-client';
-import { Button, KeyValueList, PlainError, formatDateTime } from '@mrl/ui';
+import { Button, KeyValueList, PlainError, formatDateTime, StateChip } from '@mrl/ui';
 import type { Schemas } from '../../app/session';
-import { StateBadge } from '../evals/parts';
 import { stageWords, useDecide, usePromotions, useRequestPromotion, type Promotion } from './api';
 
 function Gates({ p }: { p: Promotion }) {
@@ -198,7 +197,7 @@ export default function PromotionPage({ version: v }: { version: Schemas['ModelV
             Latest request
           </h3>
           <span className="flex flex-wrap items-center gap-2">
-            <StateBadge state={latest.state} />
+            <StateChip machine="evaluation" state={latest.state} />
             <span className="text-sm text-fg-muted">
               asked by {latest.requested_by} on {formatDateTime(new Date(latest.requested_at))}
               {' · '}

@@ -5,7 +5,9 @@ use crate::pg::TestDb;
 use crate::supabase::core::{Auth, CoreServer};
 use crate::supabase::{MockSupabase, MockUser};
 use axum::http::Method;
-use mrl_domain::ids::{GpuId, NodeId, OrgId, ProjectId, RunId, UserId, WorkspaceId};
+use mrl_domain::ids::{
+    GpuId, NodeId, OrgId, ProjectId, RewardVersionId, RunId, UserId, WorkspaceId,
+};
 use mrl_domain::rbac::Role;
 use mrl_server::config::Mode;
 use mrl_server::modules::tenancy::{self, Scope};
@@ -369,6 +371,73 @@ async fn ranking_cannot_borrow_another_machines_runtime_or_launch_a_probe() {
                 .iter()
                 .any(|plan| plan["submission"]["resources"]["roles"][0]["gpu_count"] == count),
             "{answer}"
+        );
+    }
+    // Only a published reward of this project is accepted, and only methods that use a
+    // reward get it: this goal's SFT plans are built without it.
+    let mut with_reward = body(prj);
+    with_reward["reward_version_id"] = json!(RewardVersionId::new());
+    let refused = core
+        .call(
+            Method::POST,
+            "/api/v1/guided/plan",
+            &auth,
+            Some(with_reward.clone()),
+        )
+        .await;
+    assert_eq!(refused.status, 404, "{}", refused.text());
+    // Another project's published reward and this project's draft are not visible either.
+    let (other, foreign, draft) = (
+        ProjectId::new(),
+        RewardVersionId::new(),
+        RewardVersionId::new(),
+    );
+    core.db.seed(&format!(
+        "INSERT INTO projects (id, org_id, workspace_id, slug, name)
+           SELECT '{other}', org_id, workspace_id, 'other', 'Other' FROM projects WHERE id = '{p}';
+         INSERT INTO reward_definitions(id,org_id,project_id,name,created_by) VALUES
+           ('{d1}','{o}','{other}','theirs','owner'), ('{d2}','{o}','{p}','draft','owner');
+         INSERT INTO reward_versions(id,org_id,project_id,reward_id,version_no,state,policy,content_sha256,hash_inputs,sandbox_tier,created_by) VALUES
+           ('{f}','{o}','{other}','{d1}',1,'PUBLISHED','{{}}',repeat('a',64),'{{}}','standard','owner'),
+           ('{r}','{o}','{p}','{d2}',1,'DRAFT','{{}}',repeat('a',64),'{{}}','standard','owner');",
+        o = org.as_uuid(), p = prj.as_uuid(), other = other.as_uuid(), d1 = Uuid::now_v7(),
+        d2 = Uuid::now_v7(), f = foreign.as_uuid(), r = draft.as_uuid(),
+    )).await;
+    for hidden in [foreign, draft] {
+        with_reward["reward_version_id"] = json!(hidden);
+        let res = core
+            .call(
+                Method::POST,
+                "/api/v1/guided/plan",
+                &auth,
+                Some(with_reward.clone()),
+            )
+            .await;
+        assert_eq!(res.status, 404, "{}", res.text());
+    }
+    let (def, version) = (Uuid::now_v7(), RewardVersionId::new());
+    core.db.seed(&format!(
+        "INSERT INTO reward_definitions(id,org_id,project_id,name,created_by) VALUES ('{def}','{o}','{p}','exact','owner');
+         INSERT INTO reward_versions(id,org_id,project_id,reward_id,version_no,state,policy,content_sha256,hash_inputs,sandbox_tier,created_by)
+           VALUES ('{v}','{o}','{p}','{def}',1,'PUBLISHED','{{}}',repeat('a',64),'{{}}','standard','owner');",
+        o = org.as_uuid(), p = prj.as_uuid(), v = version.as_uuid(),
+    )).await;
+    with_reward["reward_version_id"] = json!(version);
+    let planned = core
+        .call(
+            Method::POST,
+            "/api/v1/guided/plan",
+            &auth,
+            Some(with_reward),
+        )
+        .await;
+    assert_eq!(planned.status, 200, "{}", planned.text());
+    let plans = planned.json()["plans"].as_array().unwrap().clone();
+    assert!(plans.iter().any(|p| !p["submission"].is_null()));
+    for plan in plans {
+        assert!(
+            plan["submission"].get("reward_version_id").is_none(),
+            "{plan}"
         );
     }
     let probes: i64 =

@@ -61,8 +61,8 @@ def chat(s, path, session):
 
 def quantize(s, version):
     begin = time.monotonic()
-    job = s.api("POST", f"/gguf/{version}/exports", {"format": "q8_0"})
-    s.wait_job(job["id"])
+    job = s.api("POST", f"/model-versions/{version}:export", {"format": "gguf-q8_0"})
+    s.wait_job(job["job_id"])
     print(f"Q8_0 job completed in {time.monotonic() - begin:.2f}s", flush=True)
 
 

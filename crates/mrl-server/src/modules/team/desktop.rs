@@ -1,4 +1,5 @@
-//! The access token never enters the renderer. An invite cannot grant an origin trust.
+//! The access token never enters the renderer. An invite cannot grant an origin trust:
+//! only this computer's owner can, by confirming the address in the app.
 use super::{api::*, projects};
 use crate::{
     db::Db,
@@ -22,6 +23,7 @@ use mrl_domain::{
     ids::{OrgId, UserId},
 };
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use serde_json::Value;
 
 #[derive(Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -32,6 +34,9 @@ pub(super) struct TeamConnect {
     project: Option<String>,
     /// Empty for the first history page. Omit for normal team operations.
     history_after: Option<String>,
+    /// The owner confirmed this address in the app: trust it from now on.
+    #[serde(default)]
+    trust: bool,
 }
 pub(super) async fn access(
     db: &Db,
@@ -68,6 +73,51 @@ fn offline() -> JobsError {
         None => bad("Check your team connection."),
     }
 }
+fn untrusted() -> JobsError {
+    match mrl_domain::errors::ErrorCode::new(ErrorFamily::Link, 951) {
+        Some(code) => JobsError::domain(
+            code,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Check the address with the team owner, then confirm you trust this server.",
+        ),
+        None => bad("Check the address with the team owner."),
+    }
+}
+
+/// Refuses an address this computer's owner has not trusted. `confirm` records the
+/// owner's confirmation (from the app's trust prompt) first.
+pub(super) async fn trust(
+    db: &Db,
+    state: &AppState,
+    ctx: &RequestContext,
+    owner: UserId,
+    address: &str,
+    confirm: bool,
+) -> Result<(), JobsError> {
+    if !super::origin(address) {
+        return Err(bad(
+            "Use the team server’s HTTPS address, like https://lab.example.org:8443.",
+        ));
+    }
+    if confirm {
+        let mut tx = db.begin().await?;
+        let added = sqlx::query(
+            "INSERT INTO team_trusted_cores(address,trusted_by) VALUES($1,$2) ON CONFLICT DO NOTHING",
+        )
+        .bind(address)
+        .bind(owner.as_uuid())
+        .execute(&mut *tx)
+        .await?;
+        if added.rows_affected() > 0 {
+            api::audit(&mut tx, state, ctx, "team.trust", address).await?;
+        }
+        tx.commit().await?;
+    } else if !super::trusted(db, &state.config.team, address).await? {
+        return Err(untrusted());
+    }
+    Ok(())
+}
+
 async fn send<T: DeserializeOwned>(
     req: reqwest::RequestBuilder,
     access: &Access,
@@ -153,9 +203,7 @@ pub(super) async fn connect(
     Json(b): Json<TeamConnect>,
 ) -> Result<Json<TeamReply>, JobsError> {
     let (owner, account) = access(&db, &state, &ctx).await?;
-    if !state.config.team.trusted_cores.contains(&b.address) || !super::origin(&b.address) {
-        return Err(bad("Check the address with your owner, then add it to team.trusted_cores in your app settings."));
-    }
+    trust(&db, &state, &ctx, owner, &b.address, b.trust).await?;
     if [
         b.invite.is_some(),
         b.change.is_some(),
@@ -230,6 +278,95 @@ pub(super) async fn connect(
     Ok(Json(reply))
 }
 
+#[derive(Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct TeamCheckRequest {
+    address: String,
+    /// lan, ssh, tailscale or cloudflare_tunnel: picks the fix to suggest.
+    transport: Option<String>,
+}
+
+/// Doc 23 §5: a connection test with a plain-language fix. Sends no sign-in.
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+pub(super) struct TeamCheck {
+    /// The address answered as a ready MasterRL server.
+    ok: bool,
+    /// address, reach, certificate, server or ready.
+    step: String,
+    /// What happened and what to do.
+    message: String,
+}
+
+#[utoipa::path(post,path="/team/check",tag="team",operation_id="team_check",request_body=TeamCheckRequest,responses((status=200,body=TeamCheck,description="Connection test result")))]
+pub(super) async fn check(
+    State(state): State<AppState>,
+    Caller(ctx): Caller,
+    Json(b): Json<TeamCheckRequest>,
+) -> Result<Json<TeamCheck>, JobsError> {
+    api::guard(&state, &ctx).await?;
+    Ok(Json(probe(&b.address, b.transport.as_deref()).await))
+}
+
+pub(super) async fn probe(address: &str, transport: Option<&str>) -> TeamCheck {
+    let result = |ok, step: &str, message: &str| TeamCheck {
+        ok,
+        step: step.into(),
+        message: message.into(),
+    };
+    if !super::origin(address) {
+        return result(
+            false,
+            "address",
+            "Use the team server’s HTTPS address with its port and no path, like https://lab.example.org:8443.",
+        );
+    }
+    let fix = match transport {
+        Some("ssh") => "Start the SSH port forward to port 8443 on the server, then test again.",
+        Some("tailscale") => {
+            "Check that Tailscale is connected on this computer and on the server."
+        }
+        Some("cloudflare_tunnel") => {
+            "Check that the tunnel is running and points at port 8443 on the server."
+        }
+        _ => "Check that the server machine is on, on the same network, and that its port is open.",
+    };
+    let Ok(client) = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(std::time::Duration::from_secs(10))
+        .build()
+    else {
+        return result(false, "reach", fix);
+    };
+    match client.get(format!("{address}/readyz")).send().await {
+        // ponytail: rustls hides its error type behind io::Error; the text is stable enough.
+        Err(e) if format!("{e:?}").to_lowercase().contains("certificate") => result(
+            false,
+            "certificate",
+            "This computer does not trust the server’s HTTPS certificate. Use the server’s Tailscale HTTPS address, or install a certificate this computer trusts on the server.",
+        ),
+        Err(_) => result(false, "reach", &format!("Could not reach the server. {fix}")),
+        Ok(r) => {
+            let status = r.status().as_u16();
+            let body: Value = r.json().await.unwrap_or_default();
+            if !body["checks"].is_array() {
+                result(
+                    false,
+                    "server",
+                    "Something answered at this address, but it is not a MasterRL team server. Check the address and port with the owner.",
+                )
+            } else if status == 200 && body["status"] == "ready" {
+                result(true, "ready", "The team server answered and is ready.")
+            } else {
+                result(
+                    false,
+                    "server",
+                    "The team server is starting or updating. Wait a minute, then test again.",
+                )
+            }
+        }
+    }
+}
+
 /// A generated API request for a saved workspace. Only the Solo core sees the account token.
 #[derive(Default, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -298,7 +435,7 @@ async fn relay(
     let (owner, account) = access(db, state, ctx).await?;
     let invalid = || bad("Choose a saved team and a valid workspace request.");
     if !super::origin(&req.address)
-        || !state.config.team.trusted_cores.contains(&req.address)
+        || !super::trusted(db, &state.config.team, &req.address).await?
         || !req.path.starts_with("/api/v1/")
     {
         return Err(invalid());

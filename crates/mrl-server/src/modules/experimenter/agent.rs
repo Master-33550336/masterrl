@@ -59,14 +59,7 @@ async fn choose(c: &Call, session: Uuid, id: Uuid, plan: &Plan) -> Result<Value>
         .await
         .map_err(|_| invalid("The provider changed. Review it again."))?;
     if limits.max_spend_usd_per_job.is_some_and(|cap| price > cap)
-        || sqlx::query("UPDATE experiment_sessions SET spend=spend+$2 WHERE id=$1 AND spend+$2<=$3")
-            .bind(session)
-            .bind(price)
-            .bind(plan.max_spend)
-            .execute(&mut *tx)
-            .await?
-            .rows_affected()
-            != 1
+        || !reserve_spend(&mut tx, session, price, plan.max_spend).await?
     {
         return Err(invalid("The provider request exceeds the spending limit."));
     }

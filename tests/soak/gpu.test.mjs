@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { command, doctors, prepareSoak, sample } from '../../tools/gpu-session/run.mjs';
+import { command, doctors, milestones, prepareSoak, sample } from '../../tools/gpu-session/run.mjs';
 test('require working GPUs and a measured link before starting the suite', async () => {
   const items = ['a', 'b'].map((id) => ({ id, status: 'ONLINE', gpu_count: 1 }));
   const report = { can: ['sft'], checks: [] };
@@ -199,4 +199,32 @@ test('isolated measurements come from the executed suite and its actual node', a
   measure('wave-07', node, m1);
   assert.equal(node.peakBytes, 2 * 2 ** 30);
   assert.equal(node.workloadNode, 'ssh-session');
+});
+
+import { hostname } from 'node:os';
+test('wave 10 runs M3 and distillation on one laptop, M4 on two, or one chosen suite', (t) => {
+  const keys = ['MODEL', 'MRL_VRAM', 'MRL_TEACHER', 'MRL_TRAIN', 'MRL_PROJECT', 'MRL_MODEL'];
+  for (const key of [...keys, 'MRL_DATASET']) {
+    const old = process.env[key];
+    process.env[key] = key.toLowerCase();
+    t.after(() => (old === undefined ? delete process.env[key] : (process.env[key] = old)));
+  }
+  const local = [{ id: 'a', hostname: hostname() }];
+  const pair = [{ id: 'a' }, { id: 'b' }];
+  const names = (list) => list.map(([name]) => name);
+  if (process.platform === 'linux') {
+    assert.deepEqual(names(milestones(local, 'dir')), ['m3', 'distillation']);
+    assert.deepEqual(names(milestones(local, 'dir', 'm3')), ['m3']);
+    const [, m3] = milestones(local, 'dir', 'm3')[0];
+    assert.deepEqual(m3.slice(1, 4), ['tests/gpu/m3/run_laptop.py', '--model', 'model']);
+  } else assert.throws(() => milestones(local, 'dir'), /Linux or WSL2/);
+  assert.throws(() => milestones([{ id: 'a', hostname: 'elsewhere' }], 'dir'), /CUDA laptop/);
+  const [[name, m4]] = milestones(pair, 'dir');
+  assert.equal(name, 'm4');
+  assert.ok(m4.includes('tests/gpu/distributed/laptops.py') && m4.at(-1) === 'b');
+  assert.deepEqual(milestones(pair, 'dir', 'soak'), []);
+  assert.throws(() => milestones(pair, 'dir', 'm3'), /one machine/);
+  assert.throws(() => milestones(pair, 'dir', 'verl'), /--only/);
+  delete process.env.MRL_PROJECT;
+  assert.throws(() => milestones(pair, 'dir'), /MRL_PROJECT/);
 });

@@ -15,7 +15,9 @@ Inputs (written by the server's rewards module):
      "cases": [{"position", "name", "sample", "expect"}], "baseline_cases": [...],
      "preview": {"n", "seed", "completions": "stored"|"generate", "num_generations",
                  "max_new_tokens", "dataset": <input name>, "model": <input name>,
-                 "prompt_field", "completion_field", "reference_field"}}
+                 "prompt_field", "completion_field", "reference_field",
+                 "rejected_field" (judge calibration: each row scores `completion_field`, then
+                 this field, as samples 2k and 2k+1)}}
 
 Staged files: `reward.code/<file>` (and `reward_b.code/<file>` for the second version), the
 dataset and the model inputs the preview names.
@@ -111,6 +113,15 @@ def _validate(inputs: Mapping[str, Any], staged: Mapping[str, Path]) -> list[Iss
         ds = p.get("dataset", "dataset")
         if ds not in staged:
             issues.append(_bad(f"No staged input is named {ds!r}.", "/inputs/preview/dataset"))
+        if p.get("rejected_field") is not None and (
+            mode != "preview" or p.get("completions", "stored") != "stored"
+        ):
+            issues.append(
+                _bad(
+                    "A calibration scores the rows' stored answers in a preview.",
+                    "/inputs/preview/rejected_field",
+                )
+            )
         if p.get("completions", "stored") == "generate":
             if p.get("model", "model") not in staged:
                 issues.append(
@@ -443,12 +454,21 @@ def _preview_samples(inputs: Mapping[str, Any], staged: Mapping[str, Path]) -> l
             for text, tokens, finish in gen(prompt, gens, int(p.get("max_new_tokens", 64))):
                 out.append(Sample(prompt, text, group, ref, tokens, finish, episode=episode))
         else:
-            completion = str(row.get(cf, ""))
-            out.append(
-                Sample(
-                    prompt, completion, group, ref, len(completion.split()), "stop", episode=episode
+            # A calibration pair: the chosen answer, then the rejected one, in one group.
+            fields = (cf, str(rejected)) if (rejected := p.get("rejected_field")) else (cf,)
+            for field in fields:
+                completion = str(row.get(field, ""))
+                out.append(
+                    Sample(
+                        prompt,
+                        completion,
+                        group,
+                        ref,
+                        len(completion.split()),
+                        "stop",
+                        episode=episode,
+                    )
                 )
-            )
     return out
 
 
@@ -565,7 +585,8 @@ def _run(ctx: TaskContext) -> Iterator[TaskEvent]:
             report["baseline_cases"] = _score_cases(b, base, twice=False)
         else:
             samples = _preview_samples(ctx.inputs, ctx.staged_paths)
-            if mode == "preview":
+            preview = cast(Mapping[str, Any], ctx.inputs.get("preview") or {})
+            if mode == "preview" and not preview.get("rejected_field"):
                 report["golden_samples"] = _golden_samples(samples)
             yield Progress(step=2, total_steps=3, phase="reward_preview")
             lines: list[str] = []

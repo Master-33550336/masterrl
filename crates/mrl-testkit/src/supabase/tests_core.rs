@@ -53,6 +53,22 @@ fn profile() -> Value {
 
 #[tokio::test]
 #[ignore = "needs DATABASE_URL"]
+async fn solo_first_start_opens_a_first_project() {
+    let sb = MockSupabase::start().await;
+    let core = solo(&sb).await;
+    let r = core
+        .call(Method::GET, "/api/v1/me/scopes", &Auth::Launch, None)
+        .await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    let tree = r.json();
+    let projects = &tree["orgs"][0]["workspaces"][0]["projects"];
+    assert_eq!(projects.as_array().map(Vec::len), Some(1), "{tree}");
+    assert_eq!(projects[0]["name"], "My first project");
+    assert!(projects[0]["id"].as_str().unwrap().starts_with("prj_"));
+}
+
+#[tokio::test]
+#[ignore = "needs DATABASE_URL"]
 async fn solo_sign_in_links_the_owner_and_issues_a_working_token() {
     let sb = MockSupabase::start().await;
     let core = solo(&sb).await;
@@ -1209,7 +1225,6 @@ async fn every_route_answers_by_role_in_team_mode() {
     // <mrl:roles-seed P47> P47 seed data for the role table goes right below this line.
     let p47_missing = "ext-missing@0.0.1";
     // <mrl:roles-seed P48> P48 seed data for the role table goes right below this line.
-    let gguf = format!("/api/v1/gguf/{p26_adapter}/exports");
     // <mrl:roles-seed P49> P49 seed data for the role table goes right below this line.
     let lab = format!("/api/v1/projects/{prj}");
     let session49 = uuid::Uuid::now_v7().to_string();
@@ -2486,6 +2501,7 @@ async fn every_route_answers_by_role_in_team_mode() {
         row(Method::POST, "/api/v1/team/join".into(), Action::AuthSession, Some(json!({"address":"https://core.example"}))),
         row(Method::POST, "/api/v1/team/workspace".into(), Action::AdminManage, Some(json!({"address":"https://core.example","path":"/api/v1/me/scopes","method":"GET"}))),
         row(Method::POST, "/api/v1/team/desktop".into(), Action::AdminManage, Some(json!({"address":"https://core.example"}))),
+        row(Method::POST, "/api/v1/team/check".into(), Action::AdminManage, Some(json!({"address":"https://core.example"}))),
         row(Method::POST, "/api/v1/team/install".into(), Action::AdminManage, Some(json!({"address":"https://core.example","node":"machine","transport":"lan","name":"Lab"}))),
         row(Method::GET, format!("/api/v1/team/{org}/overview"), Action::TenancyRead, None),
         row(Method::GET, format!("/api/v1/team/{org}/history"), Action::TenancyRead, None),
@@ -2516,7 +2532,6 @@ async fn every_route_answers_by_role_in_team_mode() {
         row(Method::POST, format!("/api/v1/engine-versions/{p47_missing}:approve"), Action::ComputeManage, None),
         row(Method::POST, format!("/api/v1/engine-versions/{p47_missing}:disable"), Action::EnginesManage, None),
         // <mrl:roles-routes P48> P48 role-table rows go right below this line.
-        row(Method::POST, gguf, Action::ModelsExport, Some(json!({"format":"q8_0"}))),
         // <mrl:roles-routes P49> P49 role-table rows go right below this line.
         row(Method::GET, format!("{lab}/weight-lab"), Action::ModelsRead,None),
         row(Method::POST, format!("{lab}/weight-lab"), Action::RunsSubmit,Some(json!({"id":session49,"model_version_id":"missing"}))),
@@ -2526,6 +2541,9 @@ async fn every_route_answers_by_role_in_team_mode() {
         row(Method::POST, format!("{lab}/tools"), Action::RunsRead,Some(json!({"session":session49,"id":session49,"name":"list_runs","arguments":{"project_id":prj}}))),
         row(Method::POST, format!("{lab}/mcp/{session49}"), Action::RunsRead,Some(json!({"jsonrpc":"2.0","method":"ping","id":1}))),
         // <mrl:roles-routes P50> P50 role-table rows go right below this line.
+        // <mrl:roles-routes fix-rl> Judge calibration and the run's sandbox marker.
+        row(Method::POST, format!("/api/v1/reward-versions/{p29_rwdv}:calibrate"), Action::RewardsWrite, Some(json!({"dataset_version_id":"dsv_x"}))),
+        row(Method::GET, format!("/api/v1/runs/{run}/isolation"), Action::RunsRead, None),
     ]);
     // A run submission needs an Idempotency-Key (keys are per person).
     let key_for = |method: &Method, path: &str| -> &'static [(&'static str, &'static str)] {
@@ -2605,6 +2623,8 @@ async fn every_route_answers_by_role_in_team_mode() {
             ("POST", p) if p.ends_with("/runs:validate") => &[200],
             ("POST", "/api/v1/runs:preflight") => &[200, 422],
             // <mrl:roles-expected P29> P29 expected-status arms go right below this line.
+            // fix-rl: `dsv_x` is no human pairwise feedback export (MRL-RWD-922).
+            ("POST", p) if p.ends_with(":calibrate") => &[422],
             ("POST", p) if p.starts_with("/api/v1/reward-versions/") && p.ends_with(":preview") => {
                 &[422]
             }
@@ -2709,7 +2729,10 @@ async fn every_route_answers_by_role_in_team_mode() {
             // <mrl:roles-expected P43> P43 expected-status arms go right below this line.
             (
                 "POST",
-                "/api/v1/team/install" | "/api/v1/team/desktop" | "/api/v1/team/workspace",
+                "/api/v1/team/install"
+                | "/api/v1/team/desktop"
+                | "/api/v1/team/check"
+                | "/api/v1/team/workspace",
             ) => &[409],
             ("PUT", p) if p.starts_with("/api/v1/team/workspace/uploads/") => &[409],
             ("POST", p) if p.starts_with("/api/v1/team/") => &[200],
@@ -2728,7 +2751,7 @@ async fn every_route_answers_by_role_in_team_mode() {
             ("POST", "/api/v1/engines") => &[404],
             ("POST", p) if p.starts_with("/api/v1/engine-versions/") => &[404],
             // <mrl:roles-expected P48> P48 expected-status arms go right below this line.
-            ("POST", p) if p.starts_with("/api/v1/gguf/") => &[409],
+            // GGUF exports are the `:export` action (B-8), covered by the P26 row.
             // <mrl:roles-expected P49> P49 expected-status arms go right below this line.
             ("GET", p)
                 if p.ends_with("/weight-lab")

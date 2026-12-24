@@ -1,0 +1,65 @@
+# Requirement -> milestone test map (Doc 12 §11, lighter 1.0 scope: milestone tests only).
+# `workflow` runs the test in CI; its latest run on main is the test's last result.
+# Tier G tests have no workflow: they run on laptop day through `just gpu-session`.
+# A test file may also claim requirements itself with a `req:` comment tag.
+- test: tests/e2e/m1/e2e1.py
+  milestone: M1
+  workflow: ci-m1.yml
+  requires: [FR-DS-1, FR-MOD-1, FR-TR-6, FR-TR-7, FR-CKPT-1, FR-EXP-1, FR-MOD-8, FR-EXT-3, NFR-1]
+- test: tests/chaos/chaos.py
+  milestone: M1
+  workflow: ci-m1.yml
+  requires: [NFR-1, NFR-2, FR-CKPT-1]
+- test: crates/mrl-server/src/modules/runs/branch/integration_tests.rs
+  milestone: M1
+  workflow: ci-m1.yml
+  requires: [FR-TR-7, FR-TR-8]
+- test: tests/e2e/evals/m1_before_after.py
+  milestone: M1
+  workflow: ci-evals.yml
+  requires: [FR-EVAL-1, FR-EVAL-2]
+- test: tests/gpu/m1/tier_g.py
+  milestone: M1
+  requires: [FR-TR-5, FR-MOD-8]
+- test: tests/e2e/m2
+  milestone: M2
+  workflow: ci-m2.yml
+  requires: [FR-TR-5, FR-RW-1]
+- test: tests/security/reward_escape
+  milestone: M2
+  workflow: ci-security-rewards.yml
+  requires: [FR-RW-3, NFR-6]
+- test: crates/mrl-server/src/modules/feedback/rounds/integration_tests.rs
+  milestone: M3
+  workflow: ci-m3.yml
+  requires: [FR-FB-1, FR-FB-3, FR-FB-4, FR-RW-4, FR-MOD-5]
+- test: tests/e2e/m3
+  milestone: M3
+  workflow: ci-m3.yml
+  requires: [FR-FB-3, FR-RW-4]
+- test: tests/gpu/m3/run_laptop.py
+  milestone: M3
+  requires: [FR-RW-4, FR-TR-5]
+- test: crates/mrl-server/src/modules/scheduler/gang/integration_tests.rs
+  milestone: M4
+  workflow: ci-distributed.yml
+  requires: [FR-GPU-4]
+- test: tests/chaos/distributed
+  milestone: M4
+  workflow: ci-distributed.yml
+  requires: [FR-GPU-4, NFR-2]
+- test: tests/gpu/distributed/laptops.py
+  milestone: M4
+  requires: [FR-GPU-4]
+- test: tests/upgrade/training.py
+  milestone: M5
+  workflow: ci-release-check.yml
+  requires: [NFR-11, FR-DESK-10]
+- test: crates/mrl-server/src/pgbundle/tests.rs
+  milestone: M5
+  workflow: ci-release-check.yml
+  requires: [FR-DESK-10, NFR-2]
+- test: tests/chaos/guardian/reboot.py
+  milestone: M5
+  workflow: ci-guardian.yml
+  requires: [FR-GUARD-6]

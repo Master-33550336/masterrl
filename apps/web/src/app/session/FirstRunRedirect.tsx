@@ -17,7 +17,8 @@ export function FirstRunRedirect() {
     const key = 'team.pending-invite';
     if (step === 'done') {
       const pending = sessionStorage.getItem(key);
-      if (path === '/' && pending?.startsWith('/team/join/')) {
+      // Onboarding ends in Guided training (Doc 25 §2: the default for new users).
+      if ((path === '/' || path === '/guided') && pending?.startsWith('/team/join/')) {
         sessionStorage.removeItem(key);
         void navigate({ to: pending, replace: true });
       } else if (path.startsWith('/team/join/')) sessionStorage.removeItem(key);

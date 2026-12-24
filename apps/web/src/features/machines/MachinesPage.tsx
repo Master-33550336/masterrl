@@ -1,7 +1,7 @@
 import { describeError } from '@mrl/api-client';
 import { Link } from '@tanstack/react-router';
 import { useState } from 'react';
-import { AsyncView, Button, PageHeader, StateChip, type StateOf } from '@mrl/ui';
+import { AsyncView, Button, PageHeader, StateChip } from '@mrl/ui';
 import { AddMachine } from './AddMachine';
 import { LinkDoctor } from './LinkDoctor';
 import { gb, platformWords, transportLabel, useMachines, type Machine } from './shared';
@@ -12,7 +12,7 @@ function MachineRow({ m }: { m: Machine }) {
       <Link to={`/machines/${m.id}`} className="font-medium text-accent underline">
         {m.hostname}
       </Link>
-      <StateChip machine="node" state={m.status as StateOf<'node'>} />
+      <StateChip machine="node" state={m.status} />
       <span>{m.platform ? (platformWords[m.platform] ?? m.platform) : 'System not known yet'}</span>
       <span>
         {m.gpu_count > 0 ? m.gpu_models.join(', ') : 'No GPU'}

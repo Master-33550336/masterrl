@@ -424,6 +424,88 @@ async fn signed_in_desktop_joins_and_keeps_no_token_in_the_profile() {
     lab.core.stop().await;
 }
 
+#[tokio::test]
+#[ignore = "PostgreSQL"]
+async fn email_invites_withdrawal_and_the_trust_prompt() {
+    let lab = Lab::new().await;
+    let token = |r: TestResponse| {
+        assert_eq!(r.status, 200, "{}", r.text());
+        r.json()["invite"].as_str().unwrap()["masterrl://team/join?invite=".len()..].to_owned()
+    };
+    let bound = token(
+        lab.change(
+            json!({"action":"invite","role":"viewer","hours":1,"email":" Mira@Example.com "}),
+        )
+        .await,
+    );
+    let open = lab.view(&lab.owner).await.json()["invites"].clone();
+    assert_eq!(open[0]["email"], "mira@example.com");
+    assert_eq!(open[0]["role"], "viewer");
+    let other = Auth::Bearer(
+        lab.sb
+            .access_token(&MockUser::new("o@example.com", "O"), 600),
+    );
+    let r = lab.redeem(&other, &bound).await;
+    assert_eq!(r.status, 422);
+    assert_eq!(r.json()["code"], "MRL-AUTH-950");
+    let mira = Auth::Bearer(
+        lab.sb
+            .access_token(&MockUser::new("mira@example.com", "Mira"), 600),
+    );
+    assert_eq!(lab.redeem(&mira, &bound).await.status, 200);
+    let spare = token(
+        lab.change(json!({"action":"invite","role":"researcher","hours":1}))
+            .await,
+    );
+    let id = lab.view(&lab.owner).await.json()["invites"][0]["id"].clone();
+    let withdraw = json!({"action":"withdraw","invite":id});
+    assert_eq!(lab.change(withdraw.clone()).await.status, 200);
+    assert_eq!(lab.change(withdraw).await.status, 404);
+    assert_eq!(lab.redeem(&other, &spare).await.status, 422);
+    assert_eq!(lab.view(&lab.owner).await.json()["invites"], json!([]));
+
+    let invite = token(
+        lab.change(json!({"action":"invite","role":"researcher","hours":1}))
+            .await,
+    );
+    lab.sb.set_user(MockUser::new("local@example.com", "Local"));
+    let solo = CoreServer::try_start(
+        config(Mode::Solo, &lab.sb),
+        TestDb::new().await,
+        Arc::default(),
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{}", e.explain()));
+    assert_eq!(
+        solo.sign_in(&lab.sb, &Auth::Launch, false).await.status,
+        200
+    );
+    let call = |b: Value| solo.call(Method::POST, "/api/v1/team/desktop", &Auth::Launch, Some(b));
+    let r = call(json!({"address":lab.address,"invite":invite})).await;
+    assert_eq!(r.status, 422);
+    assert_eq!(r.json()["code"], "MRL-LINK-951");
+    let r = call(json!({"address":lab.address,"invite":invite,"trust":true})).await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    assert_eq!(call(json!({"address":lab.address})).await.status, 200);
+    let check = |address: &str| {
+        solo.call(
+            Method::POST,
+            "/api/v1/team/check",
+            &Auth::Launch,
+            Some(json!({"address":address})),
+        )
+    };
+    let r = check(&lab.address).await;
+    assert_eq!(r.json()["step"], "ready", "{}", r.text());
+    assert_eq!(
+        check("https://lab.example/x").await.json()["step"],
+        "address"
+    );
+    assert_eq!(check("http://127.0.0.1:9").await.json()["step"], "reach");
+    solo.stop().await;
+    lab.core.stop().await;
+}
+
 struct Rig {
     org: Uuid,
     pool: Uuid,

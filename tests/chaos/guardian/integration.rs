@@ -19,12 +19,16 @@ use std::time::Duration;
 use uuid::Uuid;
 
 pub(crate) async fn running(db: &TestDb) -> p22_telemetry::Seeded {
-    let s = p22_telemetry::seed_run(
+    running_with(
         db,
-        Uuid::nil(),
         json!({"engine": {"per_device_train_batch_size": 4, "learning_rate": 0.001}}),
     )
-    .await;
+    .await
+}
+
+/// [`running`] with run config `config`.
+pub(crate) async fn running_with(db: &TestDb, config: serde_json::Value) -> p22_telemetry::Seeded {
+    let s = p22_telemetry::seed_run(db, Uuid::nil(), config).await;
     let pool = Uuid::now_v7();
     db.seed(&format!(
         "INSERT INTO compute_pools (id, name) VALUES ('{pool}', 'guard test');
@@ -337,7 +341,7 @@ async fn divergence_in_batched_history(action: &str, finished: bool) {
                 .fetch_one(db.pool())
                 .await
                 .unwrap();
-        assert_eq!(details["action"], "review_resume");
+        assert_eq!(details["action"], "review_resume", "{details}");
         assert_eq!(
             details["resume_checkpoint_id"],
             mrl_domain::ids::CheckpointId::from_uuid(earlier).to_string()
@@ -691,4 +695,358 @@ async fn p37_resume_replays_only_identical_safety_settings_and_keeps_history() {
         .unwrap();
     assert_eq!(original["memory_headroom"], 0.1);
     assert_eq!(db.count("safety_action_events").await, 1);
+}
+
+/// A TRL training run with run config `config` and retry rules `retry` whose running
+/// attempt just failed out of memory: the job after the failure, the attempt and its event.
+async fn oom_failure(
+    db: &TestDb,
+    config: serde_json::Value,
+    retry: serde_json::Value,
+) -> (
+    p22_telemetry::Seeded,
+    mrl_server::modules::jobs::model::JobRow,
+    mrl_server::modules::jobs::model::AttemptRow,
+    mrl_server::modules::events::Event,
+) {
+    use mrl_domain::{
+        failure::{FailureClass, FailureCode},
+        state::JobAttemptEvent,
+    };
+    use mrl_server::modules::{
+        engines,
+        jobs::transitions::{AttemptChange, JobTransitions},
+    };
+    let s = running_with(db, config).await;
+    let bundles = engines::embedded_bundles().unwrap();
+    let trl = bundles.iter().find(|b| b.name == "trl").unwrap();
+    engines::store::register(db.db(), &[trl], false)
+        .await
+        .unwrap();
+    db.seed(&format!(
+        "UPDATE runs SET engine_version_id = (SELECT ev.id FROM engine_versions ev
+            JOIN training_engines te ON te.id = ev.engine_id WHERE te.name = 'trl')
+          WHERE id = '{run}';
+         UPDATE jobs SET retry_policy = '{retry}' WHERE id = '{job}';",
+        run = s.run,
+        job = s.job,
+    ))
+    .await;
+    let oom = FailureCode::class_only(FailureClass::Oom);
+    let mut tx = db.db().begin().await.unwrap();
+    let attempt = JobTransitions::lock_attempt(&mut tx, s.org, s.attempt)
+        .await
+        .unwrap()
+        .unwrap();
+    JobTransitions::apply_attempt(
+        &mut tx,
+        &attempt,
+        JobAttemptEvent::ExitError,
+        AttemptChange {
+            failure: Some(oom),
+            ..AttemptChange::default()
+        },
+    )
+    .await
+    .unwrap();
+    let job = JobTransitions::lock(&mut tx, s.org, s.job)
+        .await
+        .unwrap()
+        .unwrap();
+    let job = JobTransitions::fail_or_retry(&mut tx, &job, oom, "out of memory")
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let event = sqlx::query_as(
+        "SELECT id, event_id, org_id, aggregate_kind, aggregate_id, aggregate_seq, type,
+                schema_version, payload, trace_context, created_at, xid::text::bigint AS xid
+         FROM outbox_events WHERE type = 'attempt.errored' AND aggregate_id = $1",
+    )
+    .bind(s.attempt)
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    (s, job, attempt, event)
+}
+
+/// Runs the out-of-memory consumer on `event` and returns the details of alert `code`.
+async fn oom_alert(
+    db: &TestDb,
+    event: &mrl_server::modules::events::Event,
+    code: &str,
+) -> serde_json::Value {
+    use mrl_server::modules::{events::EventConsumer, guardian::OomRecovery};
+    let consumer = OomRecovery(db.db().clone(), Arc::new(PgAuditSink::new(db.db().clone())));
+    let mut tx = db.db().begin().await.unwrap();
+    consumer.handle(&mut tx, event).await.unwrap();
+    tx.commit().await.unwrap();
+    sqlx::query_scalar("SELECT details FROM alerts WHERE code = $1")
+        .bind(code)
+        .fetch_one(db.pool())
+        .await
+        .unwrap()
+}
+
+/// Doc 24 §6 (arch-fix F-2): an out-of-memory failure of training retries by default, each
+/// retry launches with one more round of the §3 safety settings, the user is told which,
+/// and once the automatic tries are spent the alert offers a resume with the next round.
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn fix_sec_oom_resumes_with_safety_settings_then_asks() {
+    use mrl_server::modules::{
+        guardian::GuardianLaunch,
+        scheduler::pipeline::{LaunchContributor, LaunchPlan, Placement},
+    };
+
+    let db = TestDb::new().await;
+    let (s, job, attempt, event) = oom_failure(
+        &db,
+        json!({"engine": {"per_device_train_batch_size": 8}}),
+        json!({"auto_tune": true}),
+    )
+    .await;
+    let audit = Arc::new(PgAuditSink::new(db.db().clone()));
+    assert_eq!(
+        (job.state.as_str(), &job.retries_used["OOM"]),
+        ("RETRY_WAIT", &json!(1))
+    );
+
+    // The user is told the retry uses safer settings, and which.
+    let details = oom_alert(&db, &event, "MRL-ENV-940").await;
+    assert_eq!(details["action"], "oom_retry");
+    let message = details["message"].as_str().unwrap();
+    assert!(
+        message.contains("per_device_train_batch_size 8 → 4")
+            && message.contains("gradient_checkpointing false → true"),
+        "{message}"
+    );
+
+    // Each retry launches with one more round of the settings; a first try with none.
+    let contributor = GuardianLaunch(db.db().clone(), audit, 37);
+    let placement = Placement {
+        node_id: s.node,
+        roles: vec![("trainer".into(), vec![])],
+        cpu_millis: 1000,
+        mem_bytes: 1 << 30,
+    };
+    for (ooms, batch, accumulation, checkpointing) in [
+        (0, 8, json!(null), json!(null)),
+        (1, 4, json!(2), json!(true)),
+        (2, 2, json!(4), json!(true)),
+    ] {
+        let mut job = job.clone();
+        job.retries_used = json!({ "OOM": ooms });
+        let mut plan = LaunchPlan::default();
+        plan.launch.job_spec_json =
+            json!({"engine": {"per_device_train_batch_size": 8}}).to_string();
+        contributor
+            .contribute(&job, &attempt, &placement, &mut plan)
+            .await
+            .unwrap();
+        let spec: serde_json::Value = serde_json::from_str(&plan.launch.job_spec_json).unwrap();
+        assert_eq!(
+            (
+                &spec["engine"]["per_device_train_batch_size"],
+                &spec["engine"]["gradient_accumulation_steps"],
+                &spec["engine"]["gradient_checkpointing"],
+            ),
+            (&json!(batch), &accumulation, &checkpointing),
+            "after {ooms} out-of-memory failures"
+        );
+    }
+
+    // After the two automatic tries the job fails; the alert offers the next round.
+    // A committed TRL adapter save with its full training state.
+    let ckpt = trl_checkpoint(&db, &s).await;
+    db.seed(&format!(
+        "UPDATE jobs SET state = 'FAILED', failure_class = 'OOM', finished_at = now(),
+                retries_used = '{{\"OOM\": 2}}' WHERE id = '{job}'",
+        job = s.job,
+    ))
+    .await;
+    let details = oom_alert(&db, &event, "MRL-ENV-941").await;
+    assert_eq!(details["action"], "review_resume", "{details}");
+    assert_eq!(details["resume_batch_size"], 1);
+    assert_eq!(
+        details["resume_checkpoint_id"],
+        mrl_domain::ids::CheckpointId::from_uuid(ckpt).to_string()
+    );
+    assert_eq!(
+        details["resume_config_patch"]["engine"]["gradient_accumulation_steps"],
+        8
+    );
+}
+
+/// A committed TRL adapter save of `s` with its full training state (resumable).
+async fn trl_checkpoint(db: &TestDb, s: &p22_telemetry::Seeded) -> Uuid {
+    let ckpt = checkpoint(db, s, 20).await;
+    db.seed(&format!(
+        "UPDATE checkpoints SET layout = 'hf-trainer-v1', kind = 'adapter_only',
+                hf_resume_files = ARRAY['adapter_model.safetensors', 'adapter_config.json']
+          WHERE id = '{ckpt}';
+         INSERT INTO checkpoint_files (checkpoint_id, org_id, path, role, object_key, sha256, size_bytes)
+         SELECT '{ckpt}', '{org}', f.path, f.role, 'k/' || f.path, decode(repeat('00', 32), 'hex'), 1
+           FROM (VALUES ('optimizer.pt', 'optimizer'), ('scheduler.pt', 'scheduler'),
+                        ('rng_state.pth', 'rng'), ('trainer_state.json', 'trainer_state'),
+                        ('adapter_model.safetensors', 'adapter'), ('adapter_config.json', 'adapter'))
+                AS f(path, role);",
+        org = s.org,
+    ))
+    .await;
+    ckpt
+}
+
+/// Launches `job` after `ooms` out-of-memory failures with spec `spec` and returns the
+/// launch spec Guardian wrote.
+async fn oom_launch(
+    db: &TestDb,
+    s: &p22_telemetry::Seeded,
+    job: &mrl_server::modules::jobs::model::JobRow,
+    attempt: &mrl_server::modules::jobs::model::AttemptRow,
+    ooms: u64,
+    spec: serde_json::Value,
+) -> serde_json::Value {
+    use mrl_server::modules::{
+        guardian::GuardianLaunch,
+        scheduler::pipeline::{LaunchContributor, LaunchPlan, Placement},
+    };
+    let contributor = GuardianLaunch(
+        db.db().clone(),
+        Arc::new(PgAuditSink::new(db.db().clone())),
+        37,
+    );
+    let placement = Placement {
+        node_id: s.node,
+        roles: vec![("trainer".into(), vec![])],
+        cpu_millis: 1000,
+        mem_bytes: 1 << 30,
+    };
+    let mut job = job.clone();
+    job.retries_used = json!({ "OOM": ooms });
+    let mut plan = LaunchPlan::default();
+    plan.launch.job_spec_json = spec.to_string();
+    contributor
+        .contribute(&job, attempt, &placement, &mut plan)
+        .await
+        .unwrap();
+    serde_json::from_str(&plan.launch.job_spec_json).unwrap()
+}
+
+/// A multi-machine trainer group keeps its measured settings: the retry launches unpatched
+/// and the notice names no settings.
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn fix_sec_oom_multi_machine_trainers_stay_unpatched() {
+    let db = TestDb::new().await;
+    let config = json!({"engine": {"per_device_train_batch_size": 8}});
+    let (s, mut job, attempt, event) =
+        oom_failure(&db, config.clone(), json!({"auto_tune": true})).await;
+    job.resource_request = json!({"roles":[
+        {"role":"trainer","replicas":2,"gpu_count":1,"cpu_millis":1000,"mem_bytes":4294967296u64}
+    ]});
+    db.seed(&format!(
+        "UPDATE jobs SET resource_request = '{request}' WHERE id = '{job}'",
+        request = job.resource_request,
+        job = s.job,
+    ))
+    .await;
+    assert_eq!(
+        oom_launch(&db, &s, &job, &attempt, 1, config.clone()).await["engine"],
+        config["engine"]
+    );
+    let details = oom_alert(&db, &event, "MRL-ENV-940").await;
+    assert_eq!(details["settings"], json!([]), "{details}");
+    assert!(
+        !details["message"]
+            .as_str()
+            .unwrap()
+            .contains("safer settings:"),
+        "{details}"
+    );
+}
+
+/// With `auto_tune` off the first out-of-memory failure asks the user at once; with no
+/// saved checkpoint it offers no resume.
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn fix_sec_oom_without_auto_tune_asks_at_once() {
+    let db = TestDb::new().await;
+    let (_, job, _, event) = oom_failure(
+        &db,
+        json!({"engine": {"per_device_train_batch_size": 8}}),
+        json!({"auto_tune": false}),
+    )
+    .await;
+    assert_eq!(job.state, "FAILED");
+    let details = oom_alert(&db, &event, "MRL-ENV-941").await;
+    assert_eq!(details["action"], "oom_stopped", "{details}");
+    assert_eq!(details["resume_checkpoint_id"], json!(null));
+    assert_eq!(details["resume_config_patch"], json!(null));
+    assert!(
+        !details["message"]
+            .as_str()
+            .unwrap()
+            .contains("You can resume"),
+        "{details}"
+    );
+}
+
+/// At batch size 1 the resume still offers the other safety settings (gradient
+/// checkpointing), without a batch size.
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn fix_sec_oom_at_batch_one_offers_the_other_settings() {
+    let db = TestDb::new().await;
+    let (s, _, _, event) = oom_failure(
+        &db,
+        json!({"engine": {"per_device_train_batch_size": 1}}),
+        json!({"auto_tune": false}),
+    )
+    .await;
+    let ckpt = trl_checkpoint(&db, &s).await;
+    let details = oom_alert(&db, &event, "MRL-ENV-941").await;
+    assert_eq!(details["action"], "review_resume", "{details}");
+    assert_eq!(
+        details["resume_checkpoint_id"],
+        mrl_domain::ids::CheckpointId::from_uuid(ckpt).to_string()
+    );
+    assert_eq!(details["resume_batch_size"], json!(null));
+    assert_eq!(
+        details["resume_config_patch"]["engine"]["gradient_checkpointing"],
+        true
+    );
+}
+
+/// On NVIDIA the retry keeps the optimizer: the resume loads optimizer state that only the
+/// optimizer which wrote it can read (preflight still offers 8-bit before a run starts).
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn fix_sec_oom_retry_keeps_the_optimizer() {
+    let db = TestDb::new().await;
+    let spec = json!({"engine": {"per_device_train_batch_size": 8, "optim": "adamw_torch"}});
+    let (s, job, attempt, _) = oom_failure(&db, spec.clone(), json!({"auto_tune": true})).await;
+    db.seed(&format!(
+        "INSERT INTO gpu_devices (id, node_id, vendor, device_uuid, index_on_node, model, arch, vram_total_bytes)
+         VALUES (gen_random_uuid(), '{node}', 'nvidia', 'GPU-test', 0, 'test', 'sm80', 25769803776)",
+        node = s.node,
+    ))
+    .await;
+    // Preflight's safety settings would switch this optimizer to 8-bit.
+    let schema: serde_json::Value = sqlx::query_scalar(
+        "SELECT a.config_schema FROM runs r JOIN algorithm_definitions a
+            ON a.engine_version_id = r.engine_version_id AND a.algorithm_id = r.algorithm_id
+          WHERE r.id = $1",
+    )
+    .bind(s.run)
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    assert!(
+        mrl_server::modules::preflight::safety_changes(&spec, Some(&schema), true)
+            .iter()
+            .any(|c| c.path == "/engine/optim")
+    );
+    let launched = oom_launch(&db, &s, &job, &attempt, 1, spec).await;
+    assert_eq!(launched["engine"]["optim"], "adamw_torch");
+    assert_eq!(launched["engine"]["per_device_train_batch_size"], 4);
 }

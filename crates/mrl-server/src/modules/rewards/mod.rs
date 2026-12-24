@@ -62,6 +62,11 @@ pub struct RewardsConfig {
     /// Share of prompt groups without any reward spread above which a preview warns that
     /// group-based methods learn nothing (0–1).
     pub learnability_warn_share: f64,
+    /// Agreement with human gold labels a judge needs before it can be a training reward
+    /// (Doc 06 §1.6), 0.5–1.
+    pub judge_min_agreement: f64,
+    /// Fewest scored gold pairs a judge calibration needs (10–2500).
+    pub judge_min_pairs: u32,
 }
 
 impl Default for RewardsConfig {
@@ -72,6 +77,8 @@ impl Default for RewardsConfig {
             max_code_bytes: 16 << 20,
             max_preview_samples: 500,
             learnability_warn_share: 0.9,
+            judge_min_agreement: 0.7,
+            judge_min_pairs: 50,
         }
     }
 }
@@ -94,6 +101,21 @@ impl RewardsConfig {
             1,
             5000,
         );
+        range("judge_min_pairs", self.judge_min_pairs.into(), 10, 2500);
+        // `:calibrate` scores at most max_preview_samples / 2 pairs (two answers each).
+        if self.judge_min_pairs > self.max_preview_samples / 2 {
+            out.push(format!(
+                "rewards.judge_min_pairs: use at most max_preview_samples / 2 = {} (got {})",
+                self.max_preview_samples / 2,
+                self.judge_min_pairs
+            ));
+        }
+        if !(0.5..=1.0).contains(&self.judge_min_agreement) {
+            out.push(format!(
+                "rewards.judge_min_agreement: use 0.5–1 (got {})",
+                self.judge_min_agreement
+            ));
+        }
         if !(0.0..=1.0).contains(&self.learnability_warn_share) {
             out.push(format!(
                 "rewards.learnability_warn_share: use 0–1 (got {})",
@@ -139,6 +161,14 @@ pub mod codes {
     pub const BUNDLE_INVALID: ErrorCode = code(ErrorFamily::Rwd, 147);
     /// Step-by-step rewards aren't available (reused from P14).
     pub const STEP_UNSUPPORTED: ErrorCode = code(ErrorFamily::Rwd, 148);
+    /// A judge has no passing calibration against human gold labels (Doc 06 §1.6).
+    pub const JUDGE_UNCALIBRATED: ErrorCode = code(ErrorFamily::Rwd, 920);
+    /// The judge provider's model changed after the version was made (Doc 06 §1.6).
+    pub const JUDGE_CHANGED: ErrorCode = code(ErrorFamily::Rwd, 921);
+    /// The calibration set is not a human pairwise feedback export of this project.
+    pub const GOLD_INVALID: ErrorCode = code(ErrorFamily::Rwd, 922);
+    /// A judge version made before judge identities were pinned in its hash.
+    pub const JUDGE_UNPINNED: ErrorCode = code(ErrorFamily::Rwd, 923);
 }
 
 /// A problem with a domain code and, optionally, field problems.
@@ -471,9 +501,21 @@ mod tests {
         let bad = RewardsConfig {
             max_test_cases: 0,
             learnability_warn_share: 1.5,
+            judge_min_agreement: 0.4,
+            judge_min_pairs: 5,
             ..RewardsConfig::default()
         };
-        assert_eq!(bad.problems().len(), 2, "{:?}", bad.problems());
+        assert_eq!(bad.problems().len(), 4, "{:?}", bad.problems());
+        let unreachable = RewardsConfig {
+            judge_min_pairs: 300,
+            ..RewardsConfig::default()
+        };
+        assert_eq!(
+            unreachable.problems().len(),
+            1,
+            "{:?}",
+            unreachable.problems()
+        );
     }
 
     #[test]
@@ -491,6 +533,10 @@ mod tests {
             codes::PARAMS_INVALID,
             codes::BUNDLE_INVALID,
             codes::STEP_UNSUPPORTED,
+            codes::JUDGE_UNCALIBRATED,
+            codes::JUDGE_CHANGED,
+            codes::GOLD_INVALID,
+            codes::JUDGE_UNPINNED,
         ] {
             assert!(c.title().is_some(), "{c} missing from mrl-domain");
             assert!(

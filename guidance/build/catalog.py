@@ -1013,6 +1013,13 @@ CATALOG: dict[str, Any] = {'schema_version': 1,
              'why': 'The link has changed, expired, been used or been withdrawn.',
              'what_to_do': {'steps': ['Ask a team owner for a new invite and check the server '
                                       'address with them.']}},
+            {'code': 'MRL-AUTH-950',
+             'title': 'This team invite is for a different email.',
+             'why': 'The owner made this invite for one email address, and you are signed in with '
+                    'another.',
+             'what_to_do': {'steps': ['Sign in with the account the owner invited, then open the '
+                                      'link again.',
+                                      'Or ask the owner for a new invite for the email you use.']}},
             {'code': 'MRL-CAP-001',
              'title': 'No engine here supports this method.',
              'why': "The training engines on this machine can't run the method you picked.",
@@ -1799,6 +1806,20 @@ CATALOG: dict[str, Any] = {'schema_version': 1,
                                       'then run the job again.',
                                       'Check that the app runs as an Apple Silicon program, not '
                                       'under Rosetta.']}},
+            {'code': 'MRL-ENV-940',
+             'title': 'Training ran out of memory and resumes with safer settings.',
+             'why': 'The training step needed more memory than the machine had free. The app '
+                    'resumes from the last saved checkpoint with settings that use less memory, up '
+                    'to two times.',
+             'what_to_do': {'steps': ["You don't need to do anything. The alert lists the settings "
+                                      'that changed.']}},
+            {'code': 'MRL-ENV-941',
+             'title': 'Training ran out of memory and needs your choice.',
+             'why': 'Training ran out of memory again after the automatic tries, or automatic '
+                    'setting changes are off for this run.',
+             'what_to_do': {'steps': ['Resume from the last saved checkpoint with smaller batches.',
+                                      'Or choose a smaller model, QLoRA, or a machine with more '
+                                      'memory.']}},
             {'code': 'MRL-IDEM-001',
              'title': 'This request is already running.',
              'why': 'A request with the same request key started earlier and has not finished.',
@@ -2064,6 +2085,37 @@ CATALOG: dict[str, Any] = {'schema_version': 1,
              'what_to_do': {'steps': ['Your running jobs are safe. Check the server address and '
                                       'your network, then try again.',
                                       'For SSH or Cloudflare, make sure your tunnel is running.']}},
+            {'code': 'MRL-LINK-932',
+             'title': 'These machines need a private trainer network first.',
+             'why': 'Training across machines on Linux or WSL2 runs inside a private network that '
+                    'an admin sets up once. The app does not run admin steps.',
+             'what_to_do': {'steps': ['Ask an admin of the named machine to create the private '
+                                      'trainer network that Link Doctor names.',
+                                      'Run Link Doctor again to confirm.'],
+                            'linux': ['The admin pins a user and a network namespace at '
+                                      '`/run/<name>/user` and `/run/<name>/net`. They reach the '
+                                      'other machine.']}},
+            {'code': 'MRL-LINK-933',
+             'title': 'Separate rollout machines need the rollout network helper.',
+             'why': 'Using one machine for rollouts and another for training needs a small helper '
+                    'that an admin installs once. The app does not run admin steps.',
+             'what_to_do': {'steps': ['Ask an admin of the named machine to install the rollout '
+                                      'network helper with a rule for both machine addresses.',
+                                      'Run Link Doctor again to confirm.']}},
+            {'code': 'MRL-LINK-934',
+             'title': 'The link between these machines will slow training.',
+             'why': "Each training step sends the model's changes between machines. On this link, "
+                    'sending takes as long as the computing or longer.',
+             'what_to_do': {'steps': ['Connect the machines with network cables instead of Wi-Fi.',
+                                      'Train a smaller model or use an adapter like LoRA, which '
+                                      'sends much less data.',
+                                      'Or train on one machine.']}},
+            {'code': 'MRL-LINK-951',
+             'title': 'Confirm you trust this team server.',
+             'why': 'The app sends your sign-in to a team server only after you confirm its '
+                    'address.',
+             'what_to_do': {'steps': ['Check the address with the team owner. If it matches, '
+                                      'choose Trust this server.']}},
             {'code': 'MRL-MODEL-001',
              'title': "The app did not load this model's files, to keep your computer safe.",
              'why': 'The weights use the pickle format, which can run hidden code. The app allows '
@@ -2335,6 +2387,22 @@ CATALOG: dict[str, Any] = {'schema_version': 1,
              'why': 'The machine stopped and the run could not restart safely on its own.',
              'what_to_do': {'steps': ['Open the run and check the last committed checkpoint before '
                                       'resuming.']}},
+            {'code': 'MRL-NODE-930',
+             'title': 'A GPU stopped responding and is set aside.',
+             'why': 'The GPU failed or vanished from the driver, so new work skips it until the '
+                    'machine restarts.',
+             'what_to_do': {'steps': ['Save your work on that machine, then restart it.',
+                                      'If the GPU fails again, check its power cables, cooling and '
+                                      'driver.'],
+                            'linux': ['Run `nvidia-smi -q` and look for errors on that GPU.']}},
+            {'code': 'MRL-NODE-931',
+             'title': 'A GPU kept memory after a job ended.',
+             'why': 'A finished job left memory in use on the GPU, so new work skips it until that '
+                    'memory is free.',
+             'what_to_do': {'steps': ['Stop any leftover program that still uses the GPU. The GPU '
+                                      'returns on its own once its memory is free.',
+                                      'If the memory stays in use, restart the machine.'],
+                            'linux': ['Run `nvidia-smi` to see which programs use the GPU.']}},
             {'code': 'MRL-PERM-001',
              'title': "Your role doesn't allow this action.",
              'why': 'Each project role can do a set list of things. This action needs a different '
@@ -2646,6 +2714,32 @@ CATALOG: dict[str, Any] = {'schema_version': 1,
                     'training machine.',
              'what_to_do': {'steps': ['Choose a registered web provider, then read and accept its '
                                       'judge notice.']}},
+            {'code': 'MRL-RWD-920',
+             'title': 'This judge has not passed its calibration.',
+             'why': 'A judge can become a training reward only after its verdicts agree with human '
+                    'gold labels often enough. This version has no passing calibration.',
+             'what_to_do': {'steps': ['Label pairs of answers in a feedback task and export them '
+                                      'with human labels only.',
+                                      "Run the version's calibration with that export, then submit "
+                                      'the run again.']}},
+            {'code': 'MRL-RWD-921',
+             'title': "The judge's model changed after this reward version was made.",
+             'why': "The version's hash names the judge's model, and the provider now names "
+                    'another. It would score with an untested judge.',
+             'what_to_do': {'steps': ['Create a new version of this reward, then test, calibrate '
+                                      'and publish it.']}},
+            {'code': 'MRL-RWD-922',
+             'title': 'Calibrate the judge with a human pairwise feedback export.',
+             'why': "Calibration compares the judge with people's choices. It needs this project's "
+                    'pairwise feedback export with human labels only.',
+             'what_to_do': {'steps': ['Export a pairwise feedback task with the human label source '
+                                      'and use that dataset version.']}},
+            {'code': 'MRL-RWD-923',
+             'title': 'This judge reward version was made before judges were pinned.',
+             'why': 'Older judge versions do not record which judge model they were tested with. '
+                    'Nothing can check that the judge is unchanged.',
+             'what_to_do': {'steps': ['Create a new version of this reward, then test, calibrate '
+                                      'and publish it.']}},
             {'code': 'MRL-STATE-160',
              'title': "Setup sync isn't turned on yet.",
              'why': 'Sync needs a passphrase first. The app locks your setup with it before it '

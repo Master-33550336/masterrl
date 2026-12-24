@@ -1468,6 +1468,41 @@ pub fn org_of(ctx: &RequestContext) -> Result<String, Error> {
     }
 }
 
+/// The storage orgs whose items the caller may look up by id, its own first. A principal
+/// with an org has that one only. The Solo owner owns every org on its core: [`LOCAL_ORG`]
+/// (legacy items) and each org made with `POST /orgs` (`mrl dev seed`, onboarding), whose
+/// models, datasets, runs and outputs are stored under that org.
+pub async fn caller_orgs(ctx: &RequestContext, db: &Db) -> Result<Vec<String>, Error> {
+    let own = org_of(ctx)?;
+    if ctx.org.is_some() {
+        return Ok(vec![own]);
+    }
+    let ids: Vec<uuid::Uuid> =
+        sqlx::query_scalar("SELECT id FROM organizations ORDER BY created_at, id")
+            .fetch_all(db.pool())
+            .await?;
+    let mut orgs = vec![own];
+    orgs.extend(
+        ids.into_iter()
+            .filter_map(crate::modules::jobs::scope::org_text),
+    );
+    Ok(orgs)
+}
+
+/// The first of `orgs` that holds artifact `id`, with the artifact.
+async fn find_artifact(
+    store: &ArtifactStore,
+    orgs: Vec<String>,
+    id: uuid::Uuid,
+) -> Result<Option<(String, Artifact)>, Error> {
+    for org in orgs {
+        if let Some(found) = store.get(&org, id).await? {
+            return Ok(Some((org, found)));
+        }
+    }
+    Ok(None)
+}
+
 /// A resource of `kind` in the caller's org.
 pub(crate) fn resource(ctx: &RequestContext, kind: &str, id: Option<String>) -> Resource {
     Resource {
@@ -1784,9 +1819,8 @@ async fn get_one(
     Path(art): Path<String>,
 ) -> Result<Json<Artifact>, Error> {
     let id = parse_artifact_id(&art)?;
-    let org = org_of(&ctx)?;
-    let found = store
-        .get(&org, id)
+    let orgs = caller_orgs(&ctx, store.db()).await?;
+    let (org, found) = find_artifact(&store, orgs, id)
         .await?
         .ok_or_else(|| not_found("artifact"))?;
     s.authorize(&ctx, READ, &found.resource(&org)).await?;
@@ -1880,12 +1914,14 @@ async fn action(
         return Err(ApiError::new(ErrorCode::RouteNotFound, "No endpoint has this path.").into());
     }
     let id = parse_artifact_id(art)?;
-    let org = org_of(&ctx)?;
-    let found = store
-        .get(&org, id)
+    let orgs = caller_orgs(&ctx, store.db()).await?;
+    let (org, found) = find_artifact(&store, orgs, id)
         .await?
-        .filter(|a| a.state == "COMMITTED")
+        .filter(|(_, a)| a.state == "COMMITTED")
         .ok_or_else(|| not_found("artifact"))?;
+    // The ticket is signed for the artifact's org (the Solo owner's may differ from `local`).
+    let mut ctx = ctx;
+    ctx.org = Some(org.clone());
     use crate::modules::team::access::Membership;
     let (_, member) = Membership::authorize(store.db(), &ctx, Membership::org(&org), async {
         s.authorize(&ctx, READ, &found.resource(&org))

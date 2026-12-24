@@ -1,6 +1,7 @@
 //! Persistent session decisions. Reserve limits before any compute or provider call.
 mod agent;
 mod guard;
+mod runner;
 use crate::app::AppState;
 use crate::db::Tx;
 use crate::modules::{
@@ -17,14 +18,16 @@ use axum::{
 };
 pub(crate) use guard::expire;
 pub use guard::Guard;
-use mrl_domain::ids::{DatasetVersionId, NodeId};
-use serde::Deserialize;
+use mrl_domain::ids::{DatasetVersionId, NodeId, RewardVersionId};
+pub(crate) use runner::tick as run_automatic;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use uuid::Uuid;
 
-#[derive(Default, Debug, PartialEq, Deserialize, Clone, Copy)]
+#[derive(Default, Debug, PartialEq, Serialize, Deserialize, Clone, Copy, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
+#[schema(as = ExperimentMode)]
 enum Mode {
     #[default]
     AutoReview,
@@ -32,10 +35,14 @@ enum Mode {
     AskEveryTime,
 }
 
-#[derive(Deserialize)]
+/// A session's goal, search space and hard limits (Doc 27 §4.2–4.3). Fixed once opened.
+#[derive(Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
-struct Plan {
+#[schema(as = ExperimentPlan)]
+pub(crate) struct Plan {
     goal: String,
+    /// Each searched setting's `[min, max]`.
+    #[schema(value_type = BTreeMap<String, Vec<f64>>)]
     variables: BTreeMap<String, [f64; 2]>,
     success: String,
     guards: Vec<String>,
@@ -44,13 +51,24 @@ struct Plan {
     max_runs: i32,
     max_gpu_hours: f64,
     wall_seconds: i32,
+    #[schema(value_type = Vec<String>)]
     machines: Vec<NodeId>,
     providers: Vec<String>,
     max_spend: f64,
     #[serde(default)]
+    #[schema(value_type = Vec<String>)]
     datasets: Vec<DatasetVersionId>,
+    /// A Weight Control (`model_version_id`, `control`) or a run submission (`config`).
+    #[schema(value_type = Option<BTreeMap<String, Value>>)]
     template: Option<Value>,
     benchmark: Option<String>,
+    /// Doc 27 §4.2: the AI runs the plan on its own (see `runner`).
+    #[serde(default)]
+    auto: bool,
+    /// Reward versions RL trials may use, like `datasets`.
+    #[serde(default)]
+    #[schema(value_type = Vec<String>)]
+    rewards: Vec<RewardVersionId>,
 }
 impl Plan {
     fn valid(&self) -> bool {
@@ -75,6 +93,8 @@ impl Plan {
                 .iter()
                 .all(|p| crate::modules::providers::parse_provider_id(p).is_some())
             && (0.0..=100000.0).contains(&self.max_spend)
+            && (!self.auto || !self.providers.is_empty())
+            && self.rewards.len() <= 16
     }
 
     fn fits(&self, runs: i32, seconds: i64, extra: i64) -> bool {
@@ -150,17 +170,51 @@ pub(crate) struct ExperimentCommand {
     session: String,
     action: String,
     id: Option<String>,
-    #[schema(value_type=Option<Object>)]
+    #[schema(value_type = Option<Plan>)]
     plan: Option<Value>,
 }
 
-#[utoipa::path(get,path="/projects/{prj}/experimenter",operation_id="experiment_sessions",tag="weightlab",params(("prj"=String,Path)),responses((status=200,body=Object)))]
+/// One journal step: a tool request, its approval state and its outcome.
+#[derive(Serialize, Deserialize, utoipa::ToSchema)]
+pub(crate) struct JournalEntry {
+    id: String,
+    tool: String,
+    #[schema(value_type = BTreeMap<String, Value>)]
+    arguments: Value,
+    /// The tool's result, or `{error, status, message}` when it failed.
+    #[schema(value_type = Option<BTreeMap<String, Value>>)]
+    result: Option<Value>,
+    reason: String,
+    /// `pending`, `declined`, `reserved`, `done` or `failed`.
+    state: String,
+    at: String,
+    approved_at: Option<String>,
+    requested_by: String,
+    decided_by: Option<String>,
+}
+#[derive(Serialize, Deserialize, utoipa::ToSchema)]
+pub(crate) struct ExperimentSession {
+    id: String,
+    plan: Plan,
+    runs: i32,
+    gpu_seconds: i64,
+    spend: f64,
+    deadline: String,
+    stopped: bool,
+    journal: Vec<JournalEntry>,
+}
+#[derive(Serialize, Deserialize, utoipa::ToSchema)]
+pub(crate) struct ExperimentSessions {
+    sessions: Vec<ExperimentSession>,
+}
+
+#[utoipa::path(get,path="/projects/{prj}/experimenter",operation_id="experiment_sessions",tag="weightlab",params(("prj"=String,Path)),responses((status=200,body=ExperimentSessions)))]
 pub(crate) async fn list(
     State(state): State<AppState>,
     Extension(lab): Extension<Lab>,
     ctx: RequestContext,
     Path(prj): Path<String>,
-) -> Result<Json<Value>> {
+) -> Result<Json<ExperimentSessions>> {
     let c = Call::new(state, lab, ctx, prj, "runs.submit").await?;
     c.human()?;
     let rows:Vec<Value>=sqlx::query_scalar("SELECT jsonb_build_object('id',s.id,'plan',plan,'runs',runs,'gpu_seconds',gpu_seconds,'spend',spend,'deadline',deadline,
@@ -171,10 +225,14 @@ pub(crate) async fn list(
              (SELECT id FROM experiment_sessions WHERE org_id=$1 AND project_id=$2 AND owner_id=$3 ORDER BY created_at DESC LIMIT 30))
          ORDER BY created_at DESC")
         .bind(c.org).bind(c.project).bind(c.owner().await?).fetch_all(c.db().pool()).await?;
-    Ok(Json(json!({"sessions":rows})))
+    let sessions = rows
+        .into_iter()
+        .map(decode)
+        .collect::<Result<Vec<ExperimentSession>>>()?;
+    Ok(Json(ExperimentSessions { sessions }))
 }
 
-#[utoipa::path(post,path="/projects/{prj}/experimenter",operation_id="experiment_change",tag="weightlab",params(("prj"=String,Path)),request_body=ExperimentCommand,responses((status=200,body=Object)))]
+#[utoipa::path(post,path="/projects/{prj}/experimenter",operation_id="experiment_change",tag="weightlab",params(("prj"=String,Path)),request_body=ExperimentCommand,responses((status=200,body=BTreeMap<String, Value>,description="The action's result: the session id, a tool result or the report")))]
 pub(crate) async fn change(
     State(state): State<AppState>,
     Extension(lab): Extension<Lab>,
@@ -182,6 +240,16 @@ pub(crate) async fn change(
     Path(prj): Path<String>,
     Json(body): Json<ExperimentCommand>,
 ) -> Result<Json<Value>> {
+    command(state, lab, ctx, prj, body).await.map(Json)
+}
+
+async fn command(
+    state: AppState,
+    lab: Lab,
+    ctx: RequestContext,
+    prj: String,
+    body: ExperimentCommand,
+) -> Result<Value> {
     let c = Call::new(state, lab, ctx, prj, "runs.submit").await?;
     c.human()?;
     let session: Uuid = scope::parse_id(&body.session, "session")?;
@@ -217,7 +285,7 @@ pub(crate) async fn change(
             c.audit(&mut tx, "experiment.open", session).await?;
         }
         tx.commit().await?;
-        return Ok(Json(json!({"session":session.to_string()})));
+        return Ok(json!({"session":session.to_string()}));
     }
     let mut tx = c.db().begin().await?;
     let row = locked(&c, &mut tx, owner, session).await?;
@@ -229,7 +297,7 @@ pub(crate) async fn change(
         close_pending(&mut tx, c.org, session, c.actor()).await?;
         c.audit(&mut tx, "experiment.stop", session).await?;
         tx.commit().await?;
-        return Ok(Json(json!({"stopped":true})));
+        return Ok(json!({"stopped":true}));
     }
     row.live()?;
     let plan: Plan = decode(row.plan)?;
@@ -244,7 +312,7 @@ pub(crate) async fn change(
             && entry.tool != "suggest"
         {
             tx.commit().await?;
-            return Ok(Json(finish(&c, session, entry, &plan).await?));
+            return finish(&c, session, entry, &plan).await;
         }
         if entry.state != "pending" || action == "retry" {
             return Err(JobsError::illegal("This approval is no longer pending."));
@@ -283,18 +351,14 @@ pub(crate) async fn change(
         .await?;
         tx.commit().await?;
         if !yes {
-            return Ok(Json(json!({"state":"declined"})));
+            return Ok(json!({"state":"declined"}));
         }
-        return Ok(Json(finish(&c, session, entry, &plan).await?));
+        return finish(&c, session, entry, &plan).await;
     }
     tx.commit().await?;
     match action {
-        "step" | "advance" => Ok(Json(
-            agent::step(&c, session, id, &plan, action == "advance").await?,
-        )),
-        "report" | "apply" => Ok(Json(
-            agent::report(&c, session, id, &plan, action == "apply").await?,
-        )),
+        "step" | "advance" => agent::step(&c, session, id, &plan, action == "advance").await,
+        "report" | "apply" => agent::report(&c, session, id, &plan, action == "apply").await,
         _ => Err(invalid("Choose a session action.")),
     }
 }
@@ -363,14 +427,16 @@ fn charge(plan: &Plan, name: &str, args: &Value) -> Result<i64> {
     if sub.kind != RunKind::Train
         || !sub.secret_ids.is_empty()
         || !sub.artifact_inputs.is_empty()
-        || sub.reward_version_id.is_some()
+        || sub
+            .reward_version_id
+            .is_some_and(|r| !plan.rewards.contains(&r))
         || sub
             .dataset_version_ids
             .iter()
             .any(|d| !plan.datasets.contains(d))
     {
         return Err(invalid(
-            "Use approved training data without secret, provider or artifact grants.",
+            "Use approved training data and rewards without secret, provider or artifact grants.",
         ));
     }
     let seconds = sub
@@ -582,6 +648,26 @@ async fn finish(c: &Call, session: Uuid, item: Entry, plan: &Plan) -> Result<Val
     out
 }
 
+/// Adds `price` (USD) to the session's spend if the total stays within `cap`. Spend is
+/// `numeric(18,6)` like provider spend, so the cap compares exact amounts.
+pub async fn reserve_spend(
+    tx: &mut Tx,
+    session: Uuid,
+    price: f64,
+    cap: f64,
+) -> std::result::Result<bool, sqlx::Error> {
+    let done = sqlx::query(
+        "UPDATE experiment_sessions SET spend = spend + $2::float8::numeric(18,6)
+          WHERE id = $1 AND spend + $2::float8::numeric(18,6) <= $3::float8::numeric(18,6)",
+    )
+    .bind(session)
+    .bind(price)
+    .bind(cap)
+    .execute(&mut **tx)
+    .await?;
+    Ok(done.rows_affected() == 1)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -648,6 +734,16 @@ mod tests {
         resources.roles[0].node_ids = vec![node];
         let mut args = json!({"config":{"name":"Trial","algorithm_id":"sft","base_model_version_id":mrl_domain::ids::ModelVersionId::new(),"resources":resources,"max_runtime_seconds":50}});
         assert_eq!(charge(&plan, "start_run", &args).unwrap(), 50);
+        // RL trials may use only the plan's reward versions.
+        let reward = RewardVersionId::new();
+        args["config"]["reward_version_id"] = json!(reward);
+        assert!(charge(&plan, "start_run", &args).is_err());
+        let mut allowed = raw.clone();
+        allowed["rewards"] = json!([reward]);
+        assert_eq!(
+            charge(&decode(allowed).unwrap(), "start_run", &args).unwrap(),
+            50
+        );
         args["config"]["resources"]["roles"][0]["node_ids"] = json!([NodeId::new()]);
         assert!(charge(&plan, "start_run", &args).is_err());
     }

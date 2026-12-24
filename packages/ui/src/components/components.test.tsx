@@ -18,7 +18,8 @@ import { AppShell, LeftNav, PageHeader, ScopeSwitcher } from './Layout';
 import { LiveLogViewer } from './LiveLogViewer';
 import { LiveStatusBanner } from './LiveStatusBanner';
 import { StateChip, stateLabel, stateMachines, type StateMachine } from './StateChip';
-import { AsyncView, EmptyState, LoadingState, PlainError } from './States';
+import { AsyncView, EmptyState, LoadingState, PlainError, ReasonError } from './States';
+import { unknownErrorCounts } from '../hooks/useGuidance';
 import { Stepper, Wizard } from './Wizard';
 
 async function serious(container: HTMLElement) {
@@ -55,7 +56,7 @@ describe('StateChip', () => {
       'CORRUPT',
       'TOMBSTONED',
     ]);
-    expect(Object.keys(stateMachines)).toHaveLength(12);
+    expect(Object.keys(stateMachines)).toHaveLength(16);
   });
 });
 
@@ -332,6 +333,43 @@ describe('states', () => {
     await user.click(screen.getByRole('button', { name: 'Try again' }));
     expect(onRetry).toHaveBeenCalled();
     expect(await serious(container)).toEqual([]);
+  });
+
+  it('PlainError copies diagnostics and counts codes the catalog does not know', async () => {
+    const user = userEvent.setup();
+    localStorage.clear();
+    const writeText = vi.fn(() => Promise.resolve());
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    render(<PlainError code="MRL-NOPE-999" traceId="tr_1" diagnostics={['extra line']} />);
+    expect(unknownErrorCounts()['MRL-NOPE-999']).toBe(1);
+    await user.click(screen.getByText('Details'));
+    await user.click(screen.getByRole('button', { name: 'Copy diagnostics' }));
+    const copied = String((writeText.mock.calls[0] as unknown[])[0]);
+    expect(copied).toContain('MRL-NOPE-999');
+    expect(copied).toContain('tr_1');
+    expect(copied).toContain('extra line');
+    expect(screen.getByRole('status').textContent).toContain('Copied');
+  });
+
+  it('ReasonError explains a stopped run by its code, else its failure class, with problems', () => {
+    const { rerender } = render(
+      <ReasonError
+        reason={{
+          code: 'MRL-NOT-CATALOGUED',
+          message: 'Ran out of GPU memory at step 12.',
+          problems: [{ code: 'MRL-X-1', message: 'Batch too big.', hint: 'Lower it.' }],
+        }}
+        failureClass="OOM/OOM_GPU"
+      />,
+    );
+    const alert = screen.getByRole('alert');
+    expect(alert.textContent).toContain('OOM/OOM_GPU');
+    expect(alert.textContent).toContain('Ran out of GPU memory at step 12.');
+    expect(alert.textContent).toContain('Batch too big. Lower it.');
+    expect(alert.textContent).toContain('MRL-X-1');
+    expect(alert.textContent).toContain('What to do:');
+    rerender(<ReasonError reason={null} failureClass={null} />);
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('AsyncView picks loading, empty, error or content', () => {

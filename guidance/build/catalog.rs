@@ -2076,6 +2076,17 @@ pub static CATALOG: Value = Value::Map(&[
             ])),
         ]),
         Value::Map(&[
+            ("code", Value::Str("MRL-AUTH-950")),
+            ("title", Value::Str("This team invite is for a different email.")),
+            ("why", Value::Str("The owner made this invite for one email address, and you are signed in with another.")),
+            ("what_to_do", Value::Map(&[
+                ("steps", Value::List(&[
+                    Value::Str("Sign in with the account the owner invited, then open the link again."),
+                    Value::Str("Or ask the owner for a new invite for the email you use."),
+                ])),
+            ])),
+        ]),
+        Value::Map(&[
             ("code", Value::Str("MRL-CAP-001")),
             ("title", Value::Str("No engine here supports this method.")),
             ("why", Value::Str("The training engines on this machine can't run the method you picked.")),
@@ -3425,6 +3436,27 @@ pub static CATALOG: Value = Value::Map(&[
             ])),
         ]),
         Value::Map(&[
+            ("code", Value::Str("MRL-ENV-940")),
+            ("title", Value::Str("Training ran out of memory and resumes with safer settings.")),
+            ("why", Value::Str("The training step needed more memory than the machine had free. The app resumes from the last saved checkpoint with settings that use less memory, up to two times.")),
+            ("what_to_do", Value::Map(&[
+                ("steps", Value::List(&[
+                    Value::Str("You don't need to do anything. The alert lists the settings that changed."),
+                ])),
+            ])),
+        ]),
+        Value::Map(&[
+            ("code", Value::Str("MRL-ENV-941")),
+            ("title", Value::Str("Training ran out of memory and needs your choice.")),
+            ("why", Value::Str("Training ran out of memory again after the automatic tries, or automatic setting changes are off for this run.")),
+            ("what_to_do", Value::Map(&[
+                ("steps", Value::List(&[
+                    Value::Str("Resume from the last saved checkpoint with smaller batches."),
+                    Value::Str("Or choose a smaller model, QLoRA, or a machine with more memory."),
+                ])),
+            ])),
+        ]),
+        Value::Map(&[
             ("code", Value::Str("MRL-IDEM-001")),
             ("title", Value::Str("This request is already running.")),
             ("why", Value::Str("A request with the same request key started earlier and has not finished.")),
@@ -3859,6 +3891,53 @@ pub static CATALOG: Value = Value::Map(&[
                 ("steps", Value::List(&[
                     Value::Str("Your running jobs are safe. Check the server address and your network, then try again."),
                     Value::Str("For SSH or Cloudflare, make sure your tunnel is running."),
+                ])),
+            ])),
+        ]),
+        Value::Map(&[
+            ("code", Value::Str("MRL-LINK-932")),
+            ("title", Value::Str("These machines need a private trainer network first.")),
+            ("why", Value::Str("Training across machines on Linux or WSL2 runs inside a private network that an admin sets up once. The app does not run admin steps.")),
+            ("what_to_do", Value::Map(&[
+                ("steps", Value::List(&[
+                    Value::Str("Ask an admin of the named machine to create the private trainer network that Link Doctor names."),
+                    Value::Str("Run Link Doctor again to confirm."),
+                ])),
+                ("linux", Value::List(&[
+                    Value::Str("The admin pins a user and a network namespace at `/run/<name>/user` and `/run/<name>/net`. They reach the other machine."),
+                ])),
+            ])),
+        ]),
+        Value::Map(&[
+            ("code", Value::Str("MRL-LINK-933")),
+            ("title", Value::Str("Separate rollout machines need the rollout network helper.")),
+            ("why", Value::Str("Using one machine for rollouts and another for training needs a small helper that an admin installs once. The app does not run admin steps.")),
+            ("what_to_do", Value::Map(&[
+                ("steps", Value::List(&[
+                    Value::Str("Ask an admin of the named machine to install the rollout network helper with a rule for both machine addresses."),
+                    Value::Str("Run Link Doctor again to confirm."),
+                ])),
+            ])),
+        ]),
+        Value::Map(&[
+            ("code", Value::Str("MRL-LINK-934")),
+            ("title", Value::Str("The link between these machines will slow training.")),
+            ("why", Value::Str("Each training step sends the model's changes between machines. On this link, sending takes as long as the computing or longer.")),
+            ("what_to_do", Value::Map(&[
+                ("steps", Value::List(&[
+                    Value::Str("Connect the machines with network cables instead of Wi-Fi."),
+                    Value::Str("Train a smaller model or use an adapter like LoRA, which sends much less data."),
+                    Value::Str("Or train on one machine."),
+                ])),
+            ])),
+        ]),
+        Value::Map(&[
+            ("code", Value::Str("MRL-LINK-951")),
+            ("title", Value::Str("Confirm you trust this team server.")),
+            ("why", Value::Str("The app sends your sign-in to a team server only after you confirm its address.")),
+            ("what_to_do", Value::Map(&[
+                ("steps", Value::List(&[
+                    Value::Str("Check the address with the team owner. If it matches, choose Trust this server."),
                 ])),
             ])),
         ]),
@@ -4319,6 +4398,34 @@ pub static CATALOG: Value = Value::Map(&[
             ("what_to_do", Value::Map(&[
                 ("steps", Value::List(&[
                     Value::Str("Open the run and check the last committed checkpoint before resuming."),
+                ])),
+            ])),
+        ]),
+        Value::Map(&[
+            ("code", Value::Str("MRL-NODE-930")),
+            ("title", Value::Str("A GPU stopped responding and is set aside.")),
+            ("why", Value::Str("The GPU failed or vanished from the driver, so new work skips it until the machine restarts.")),
+            ("what_to_do", Value::Map(&[
+                ("steps", Value::List(&[
+                    Value::Str("Save your work on that machine, then restart it."),
+                    Value::Str("If the GPU fails again, check its power cables, cooling and driver."),
+                ])),
+                ("linux", Value::List(&[
+                    Value::Str("Run `nvidia-smi -q` and look for errors on that GPU."),
+                ])),
+            ])),
+        ]),
+        Value::Map(&[
+            ("code", Value::Str("MRL-NODE-931")),
+            ("title", Value::Str("A GPU kept memory after a job ended.")),
+            ("why", Value::Str("A finished job left memory in use on the GPU, so new work skips it until that memory is free.")),
+            ("what_to_do", Value::Map(&[
+                ("steps", Value::List(&[
+                    Value::Str("Stop any leftover program that still uses the GPU. The GPU returns on its own once its memory is free."),
+                    Value::Str("If the memory stays in use, restart the machine."),
+                ])),
+                ("linux", Value::List(&[
+                    Value::Str("Run `nvidia-smi` to see which programs use the GPU."),
                 ])),
             ])),
         ]),
@@ -4839,6 +4946,47 @@ pub static CATALOG: Value = Value::Map(&[
             ("what_to_do", Value::Map(&[
                 ("steps", Value::List(&[
                     Value::Str("Choose a registered web provider, then read and accept its judge notice."),
+                ])),
+            ])),
+        ]),
+        Value::Map(&[
+            ("code", Value::Str("MRL-RWD-920")),
+            ("title", Value::Str("This judge has not passed its calibration.")),
+            ("why", Value::Str("A judge can become a training reward only after its verdicts agree with human gold labels often enough. This version has no passing calibration.")),
+            ("what_to_do", Value::Map(&[
+                ("steps", Value::List(&[
+                    Value::Str("Label pairs of answers in a feedback task and export them with human labels only."),
+                    Value::Str("Run the version's calibration with that export, then submit the run again."),
+                ])),
+            ])),
+        ]),
+        Value::Map(&[
+            ("code", Value::Str("MRL-RWD-921")),
+            ("title", Value::Str("The judge's model changed after this reward version was made.")),
+            ("why", Value::Str("The version's hash names the judge's model, and the provider now names another. It would score with an untested judge.")),
+            ("what_to_do", Value::Map(&[
+                ("steps", Value::List(&[
+                    Value::Str("Create a new version of this reward, then test, calibrate and publish it."),
+                ])),
+            ])),
+        ]),
+        Value::Map(&[
+            ("code", Value::Str("MRL-RWD-922")),
+            ("title", Value::Str("Calibrate the judge with a human pairwise feedback export.")),
+            ("why", Value::Str("Calibration compares the judge with people's choices. It needs this project's pairwise feedback export with human labels only.")),
+            ("what_to_do", Value::Map(&[
+                ("steps", Value::List(&[
+                    Value::Str("Export a pairwise feedback task with the human label source and use that dataset version."),
+                ])),
+            ])),
+        ]),
+        Value::Map(&[
+            ("code", Value::Str("MRL-RWD-923")),
+            ("title", Value::Str("This judge reward version was made before judges were pinned.")),
+            ("why", Value::Str("Older judge versions do not record which judge model they were tested with. Nothing can check that the judge is unchanged.")),
+            ("what_to_do", Value::Map(&[
+                ("steps", Value::List(&[
+                    Value::Str("Create a new version of this reward, then test, calibrate and publish it."),
                 ])),
             ])),
         ]),

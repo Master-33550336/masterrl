@@ -1,6 +1,6 @@
 import { Button } from '@mrl/ui';
 import { mrl } from '../../app/session';
-import { Failure, usePages } from '../models/registry-ui';
+import { Failure, usePages } from '../../app/shared';
 
 type Option = { id: string; name: string };
 type Source = { kind?: string | null; id: string; state: string; seq: number };

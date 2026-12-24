@@ -1121,7 +1121,7 @@ async fn ensure_node_launched(
     leader_for: Duration,
 ) -> Result<(), SchedError> {
     let pool = super::pool_info(&core.db, res.pool_id).await?;
-    let lease = pool.map_or(Duration::from_secs(90), |p| p.lease_ttl);
+    let lease = pool.map_or(Duration::from_secs(120), |p| p.lease_ttl);
     match latest_command(&core.db, "LaunchAttempt", attempt, res.node_id).await? {
         None => {
             // A prerequisite sent earlier for this epoch: wait for its result (or end the
@@ -1144,7 +1144,7 @@ async fn ensure_node_launched(
             Ok(())
         }
         Some(row) if row.accepted() => {
-            let wait = lease + Duration::from_secs(core.cfg.lease_grace_seconds);
+            let wait = lease + core.cfg.lease_grace(lease);
             if row.age > wait.as_secs_f64() && leader_for > wait {
                 let why = "The machine took the launch but never reported the attempt starting.";
                 end_unstarted(core, attempt, FailureClass::NodeLost, why.into()).await

@@ -89,6 +89,13 @@ export const stateMachines = {
     RELEASED: ['Released', 'stopped'],
     QUARANTINED: ['Quarantined', 'bad'],
   },
+  experimentStep: {
+    pending: ['Waiting for review', 'wait'],
+    reserved: ['Running', 'progress'],
+    done: ['Done', 'ok'],
+    declined: ['Declined', 'stopped'],
+    failed: ['Failed', 'bad'],
+  },
   modelVersionStage: {
     EXPERIMENTAL: ['Experimental', 'new'],
     CANDIDATE: ['Candidate', 'wait'],
@@ -98,6 +105,12 @@ export const stateMachines = {
   datasetVersion: {
     INGESTING: ['Importing', 'progress'],
     VALIDATING: ['Checking', 'progress'],
+    READY: ['Ready', 'ok'],
+    INVALID: ['Has problems', 'bad'],
+    ARCHIVED: ['Archived', 'archived'],
+  },
+  modelVersion: {
+    IMPORTING: ['Importing', 'progress'],
     READY: ['Ready', 'ok'],
     INVALID: ['Has problems', 'bad'],
     ARCHIVED: ['Archived', 'archived'],
@@ -116,6 +129,21 @@ export const stateMachines = {
     DISABLED: ['Disabled', 'stopped'],
     REVOKED: ['Revoked', 'bad'],
   },
+  evaluation: {
+    PENDING: ['Running', 'progress'],
+    SCORING: ['Scoring answers', 'progress'],
+    READY: ['Done', 'ok'],
+    FAILED: ['Failed', 'bad'],
+    INVALID: ['Has problems', 'bad'],
+    BLOCKED: ['Blocked', 'bad'],
+    REJECTED: ['Rejected', 'bad'],
+  },
+  benchmarkVersion: {
+    IMPORTING: ['Importing', 'progress'],
+    CHECKING: ['Checking', 'progress'],
+    READY: ['Ready', 'ok'],
+    INVALID: ['Has problems', 'bad'],
+  },
   feedbackItem: {
     PENDING: ['To do', 'wait'],
     IN_PROGRESS: ['In progress', 'progress'],
@@ -130,12 +158,16 @@ export type StateOf<M extends StateMachine> = keyof (typeof stateMachines)[M] & 
 
 export interface StateChipProps<M extends StateMachine> {
   machine: M;
-  state: StateOf<M>;
+  /** The API value; one the table doesn't know is shown as is. */
+  state: StateOf<M> | (string & {});
   className?: string;
 }
 
 /** Plain label for a state, e.g. `stateLabel('job', 'RETRY_WAIT')` → "Waiting to retry". */
-export function stateLabel<M extends StateMachine>(machine: M, state: StateOf<M>): string {
+export function stateLabel<M extends StateMachine>(
+  machine: M,
+  state: StateOf<M> | (string & {}),
+): string {
   const table: Machine = stateMachines[machine];
   return table[state]?.[0] ?? state;
 }

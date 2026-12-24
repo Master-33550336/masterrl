@@ -70,6 +70,18 @@ e2e:
 audit-placeholders:
     uv run --script tools/audit/placeholders.py
 
+# Fail when a server module writes another module's table (Doc 13 R2)
+audit-table-writes:
+    uv run --script tools/audit/table_writes.py
+
+# Fail when the core uses mrl-agent outside the ADR-041 list
+audit-agent-uses:
+    uv run --script tools/audit/agent_uses.py
+
+# Fail when an API operation is not in names-frozen v1.1 (ADR-031)
+audit-api-names:
+    uv run --script tools/audit/names_check.py --openapi
+
 # Fail if this branch edits paths outside a part, e.g. `just audit-ownership PART=P04 BASE=wave-00-done`
 audit-ownership *ARGS:
     uv run --script tools/audit/ownership.py {{ARGS}}
@@ -82,9 +94,9 @@ guidance-check:
 invariants:
     @cargo run -q -p mrl-invariants
 
-# Print the requirement -> tests report (needs the local registry)
-traceability:
-    uv run --script tools/traceability/report.py
+# Print the requirement -> tests report (needs the local registry; --ci prints milestone tests only)
+traceability *ARGS:
+    uv run --script tools/traceability/report.py {{ARGS}}
 
 [private]
 _cargo +args:

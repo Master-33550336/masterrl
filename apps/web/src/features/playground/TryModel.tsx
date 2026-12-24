@@ -1,4 +1,4 @@
-import { linkClass, recordHref } from '../models/registry-ui';
+import { linkClass, recordHref } from '../../app/shared';
 
 export default function TryModel({ runId }: { runId: string }) {
   return (

@@ -73,7 +73,15 @@ impl FakeAgent {
 
     /// Live readings, including events since the last call.
     pub fn telemetry(&self) -> Telemetry {
-        mrl_agent::hw::collect_telemetry(&self.ctx.hw, &self.inventory(), self.ctx.state.root())
+        // As the session's telemetry tick: GPU events go through the agent's event queue.
+        let mut t = mrl_agent::hw::collect_telemetry(
+            &self.ctx.hw,
+            &self.inventory(),
+            self.ctx.state.root(),
+        );
+        self.ctx.gpu_events.pump(&self.ctx.hw);
+        t.events = self.ctx.gpu_events.take();
+        t
     }
 
     /// Injects a fault into the fake GPUs.

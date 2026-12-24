@@ -140,17 +140,11 @@ impl LiveSettings {
             Ok(c) => {
                 let next = LinkSettings::of(&c);
                 if next != seen.settings {
-                    eprintln!(
-                        "mrl-agent: {} changed; using its new link to the core",
-                        file.display()
-                    );
+                    tracing::info!("{} changed; using its new link to the core", file.display());
                 }
                 seen.settings = next;
             }
-            Err(e) => eprintln!(
-                "mrl-agent: {}; keeping the link settings read before",
-                e.explain()
-            ),
+            Err(e) => tracing::warn!("{}; keeping the link settings read before", e.explain()),
         }
         seen.text = Some(text);
         seen.settings.clone()

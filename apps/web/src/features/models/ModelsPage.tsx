@@ -12,7 +12,7 @@ import {
   linkClass,
   recordHref,
   usePages,
-} from './registry-ui';
+} from '../../app/shared';
 import { UploadPanel } from './UploadPanel';
 
 type HubDraft = {

@@ -467,35 +467,43 @@ function CommandConnect({ pool, transport }: { pool: string; transport: Transpor
   );
 }
 
+/** "Add this computer": installs the agent here, into the first pool (made if there is none).
+ * Hidden once this computer is a machine, unless its install is on screen. */
+export function AddThisComputer({ added }: { added: boolean }) {
+  const [here, setHere] = useState(false);
+  const { pool, error } = usePool(here, '');
+  if (added && !here) return null;
+  return (
+    <div className="flex flex-col gap-2">
+      <p>Train on this computer too: the app installs the agent here and checks it.</p>
+      <div>
+        <Button
+          disabled={here}
+          onClick={() => {
+            setHere(true);
+          }}
+        >
+          Add this computer
+        </Button>
+      </div>
+      {here && pool && <ThisComputer pool={pool} />}
+      {here && error && <RequestError error={error} />}
+    </div>
+  );
+}
+
 /** Add a machine: a few questions, a suggested way to connect, then the install. */
 export function AddMachine({ thisComputerAdded = false }: { thisComputerAdded?: boolean }) {
   const [advice, setAdvice] = useState<Schemas['MachinesTransportAdvice'] | null>(null);
   const [transport, setTransport] = useState<Transport | null>(null);
   const [poolChoice, setPoolChoice] = useState('');
-  const [here, setHere] = useState(false);
-  const { pools, pool, error: poolError } = usePool(advice !== null || here, poolChoice);
+  const { pools, pool, error: poolError } = usePool(advice !== null, poolChoice);
   const poolId = useId();
   const choiceName = useId();
   const chosen = transport ?? advice?.recommended ?? null;
   return (
     <div className="flex flex-col gap-4">
-      {(!thisComputerAdded || here) && (
-        <div className="flex flex-col gap-2">
-          <p>Train on this computer too: the app installs the agent here and checks it.</p>
-          <div>
-            <Button
-              disabled={here}
-              onClick={() => {
-                setHere(true);
-              }}
-            >
-              Add this computer
-            </Button>
-          </div>
-          {here && pool && <ThisComputer pool={pool} />}
-          {here && poolError && <RequestError error={poolError} />}
-        </div>
-      )}
+      <AddThisComputer added={thisComputerAdded} />
       <Questions
         onAdvice={(a) => {
           setAdvice(a);

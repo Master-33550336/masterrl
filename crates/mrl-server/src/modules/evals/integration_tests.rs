@@ -1378,7 +1378,7 @@ async fn p32_benchmark_versions_are_imported_checked_and_flagged() {
         (409, Some("MRL-CONFLICT-321")),
         "{v}"
     );
-    // Judge metrics are refused until model providers exist; a branch isn't a pinned commit.
+    // AI-judge eval metrics are not in 1.0 (H-3); a branch isn't a pinned commit.
     let versions = format!("/api/v1/benchmarks/{bm_id}/versions");
     let mut judged = hf(&"ab".repeat(20));
     judged["scoring"] = json!({"metrics": [{"name": "judge"}]});
@@ -1387,6 +1387,7 @@ async fn p32_benchmark_versions_are_imported_checked_and_flagged() {
         .await;
     assert_eq!(s, 422, "{v}");
     assert!(v.to_string().contains("MRL-VAL-321"), "{v}");
+    assert!(v.to_string().contains("not part of MasterRL 1.0"), "{v}");
     let (s, v) = env
         .call(Method::POST, &versions, &env.owner, Some(hf("main")))
         .await;

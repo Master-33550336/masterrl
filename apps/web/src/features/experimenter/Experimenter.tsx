@@ -1,7 +1,7 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
-import { Button } from '@mrl/ui';
-import { mrl } from '../../app/session';
+import { Button, StateChip } from '@mrl/ui';
+import { mrl, type Schemas } from '../../app/session';
 import { usePrefs } from '../../app/prefs';
 import { formValue, Failure, linkClass, panel, recordHref } from '../models/registry-ui';
 import { submitOnce } from '../models/submission';
@@ -11,37 +11,13 @@ import { label, type Version } from '../weightlab/WeightLab';
 import { defaultMode } from './Settings';
 
 type Props = { prj: string; versions: Version[]; selected?: Version };
-type Entry = {
-  id: string;
-  tool: string;
-  state: string;
-  reason: string;
-  at: string;
-  arguments: unknown;
-  result?: {
-    summary?: string;
-    best?: string;
-    run_id?: string;
-    model_version_id?: string;
-    id?: string;
-    message?: string;
-  };
-};
-type Session = {
-  id: string;
-  plan: {
-    goal: string;
-    max_runs: number;
-    benchmark?: string;
-    providers: string[];
-    template?: { config?: object };
-  };
-  runs: number;
-  gpu_seconds: number;
-  spend: number;
-  stopped: boolean;
-  deadline: string;
-  journal: Entry[];
+type Session = Schemas['ExperimentSession'];
+type Plan = Schemas['ExperimentPlan'];
+const modes = ['auto_review', 'ask_every_time', 'full_permission'] as const;
+/** A string field of a tool result, if it is one. */
+const text = (result: Record<string, unknown> | null | undefined, key: string) => {
+  const v = result?.[key];
+  return typeof v === 'string' ? v : undefined;
 };
 
 // Ordinary retries recover the stored request. Only an explicit fresh attempt
@@ -65,7 +41,7 @@ function send(
   action: string,
   session?: string,
   id?: string,
-  plan?: object,
+  plan?: Plan,
   fresh = false,
 ) {
   return submitExperiment('experiment:' + prj, { session, action, id, plan }, fresh, (key) => {
@@ -75,7 +51,7 @@ function send(
         action,
         session: session ?? key,
         id: id ?? key,
-        plan: plan as Record<string, never> | undefined,
+        plan,
       },
     });
   });
@@ -93,8 +69,8 @@ function NewSession({ prj, versions, selected, opened }: Props & { opened: (id: 
       const provider = field('provider');
       const adapter = selected?.kind === 'adapter';
       const custom = field('training');
-      const template: unknown = custom
-        ? JSON.parse(custom)
+      const template: Plan['template'] = custom
+        ? (JSON.parse(custom) as Plan['template'])
         : {
             model_version_id: selected?.id,
             control: { method: adapter ? 'scale' : 'linear', other: field('other') || undefined },
@@ -107,7 +83,8 @@ function NewSession({ prj, versions, selected, opened }: Props & { opened: (id: 
           .map((v) => v.trim())
           .filter(Boolean),
         variables: { [field('variable') || 'ratio']: [number('min'), number('max')] },
-        mode: field('mode'),
+        mode: modes.find((m) => m === field('mode')),
+        auto: field('auto') === 'on',
         max_runs: number('runs'),
         max_gpu_hours: number('hours'),
         wall_seconds: number('minutes') * 60,
@@ -117,6 +94,9 @@ function NewSession({ prj, versions, selected, opened }: Props & { opened: (id: 
         template,
         benchmark: field('benchmark') || undefined,
         datasets: field('datasets')
+          .split(/[\s,]+/)
+          .filter(Boolean),
+        rewards: field('rewards')
           .split(/[\s,]+/)
           .filter(Boolean),
       });
@@ -205,6 +185,15 @@ function NewSession({ prj, versions, selected, opened }: Props & { opened: (id: 
         Auto-review checks each action against the plan. Full permission skips that review. Hard
         limits and promotion gates always apply.
       </p>
+      <label className="flex items-center gap-2">
+        <input type="checkbox" name="auto" />
+        Let the AI run the plan on its own
+      </label>
+      <p>
+        The AI provider picks each setting and the core starts trials until the run limit, then
+        compares results. Requests that need your approval still wait in the inbox. Declining one
+        hands the session back to you.
+      </p>
       <fieldset className="grid gap-3 md:grid-cols-2">
         <legend className="font-semibold">
           Search range · {selected?.kind === 'adapter' ? 'adapter strength' : 'merge ratio'}
@@ -242,6 +231,10 @@ function NewSession({ prj, versions, selected, opened }: Props & { opened: (id: 
           <label>
             Approved dataset version IDs
             <input className={control} name="datasets" />
+          </label>
+          <label>
+            Approved reward version IDs for RL trials
+            <input className={control} name="rewards" />
           </label>
           <label>
             Training submission as JSON
@@ -318,7 +311,7 @@ function Journal({
             name: 'start_eval',
             session: id,
             id: key,
-            arguments: args as unknown as Record<string, never>,
+            arguments: args,
           },
         }),
       );
@@ -346,6 +339,11 @@ function Journal({
           {(session.gpu_seconds / 3600).toFixed(2)} GPU hours · ${session.spend.toFixed(4)} reserved
         </p>
         <p>{stopped ? 'Session ended' : 'Ends ' + new Date(session.deadline).toLocaleString()}</p>
+        {plan.auto && !stopped && (
+          <p role="status">
+            The AI runs this plan on its own. It pauses while a request waits for you.
+          </p>
+        )}
         <details>
           <summary>Plan and MCP connection</summary>
           <pre className="whitespace-pre-wrap break-all">{JSON.stringify(plan, null, 2)}</pre>
@@ -362,7 +360,7 @@ function Journal({
               {act('Start a fresh suggestion', 'step', undefined, true)}
             </div>
           )}
-          {plan.template?.config && act('Run best trial at full size', 'advance')}
+          {Boolean(plan.template?.config) && act('Run best trial at full size', 'advance')}
           {command.isError && command.variables.action === 'advance' && (
             <div>
               Check the journal first. A new run uses another run slot.
@@ -437,10 +435,10 @@ function Journal({
       {report && (
         <section className={panel}>
           <h2 className="font-semibold">Results with 95% confidence intervals</h2>
-          <p>{report.result?.summary}</p>
-          {report.result?.best && (
+          <p>{text(report.result, 'summary')}</p>
+          {text(report.result, 'best') && (
             <>
-              {report.result.best}
+              {text(report.result, 'best')}
               {act('Apply recommendation', 'apply', report.id)}
             </>
           )}
@@ -455,11 +453,13 @@ function Journal({
           {journal.length} entries · {pending.length} waiting for review
         </p>
         {[...journal].reverse().map((j) => {
-          const run = j.result?.run_id ?? (j.tool === 'start_run' ? j.result?.id : undefined);
+          const run =
+            text(j.result, 'run_id') ?? (j.tool === 'start_run' ? text(j.result, 'id') : undefined);
+          const output = text(j.result, 'model_version_id');
           return (
             <article key={j.id} className="border-t border-border pt-3">
               <h3 className="font-medium">
-                {j.tool.replaceAll('_', ' ')} · {j.state}
+                {j.tool.replaceAll('_', ' ')} <StateChip machine="experimentStep" state={j.state} />
               </h3>
               <time dateTime={j.at}>{new Date(j.at).toLocaleString()}</time>
               <p>{j.reason}</p>
@@ -468,8 +468,8 @@ function Journal({
                   View run
                 </a>
               )}
-              {j.result?.model_version_id && (
-                <a className={linkClass} href={recordHref('weight-lab', j.result.model_version_id)}>
+              {output && (
+                <a className={linkClass} href={recordHref('weight-lab', output)}>
                   Inspect output
                 </a>
               )}
@@ -495,10 +495,7 @@ export default function Experimenter(props: Props) {
   const [selected, setSelected] = useState('');
   const sessions = useQuery({
     queryKey: ['experiments-ai', prj],
-    queryFn: async () =>
-      (await mrl().GET('/api/v1/projects/{prj}/experimenter', { path: { prj } })) as unknown as {
-        sessions: Session[];
-      },
+    queryFn: async () => mrl().GET('/api/v1/projects/{prj}/experimenter', { path: { prj } }),
     refetchInterval: 3000,
   });
   const current = sessions.data?.sessions.find((s) => s.id === selected);

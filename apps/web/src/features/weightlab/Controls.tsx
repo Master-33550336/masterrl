@@ -200,7 +200,7 @@ export default function Controls({
       };
       const body = {
         model_version_id: version.id,
-        control: op as unknown as Record<string, never>,
+        control: op,
       };
       const receipt = await submitOnce('weight-control:' + prj, body, (headers) =>
         mrl().POST('/api/v1/projects/{prj}/weight-lab', {

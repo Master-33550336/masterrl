@@ -924,6 +924,9 @@ fn inventory_json(inv: &pb::Inventory) -> Value {
         "unified_memory_bytes": inv.unified_memory_bytes,
         "cuda_runtime": inv.cuda_runtime,
         "wsl2_mirrored_networking": inv.wsl2_mirrored_networking,
+        "boot_time_unix_s": inv.boot_time_unix_s,
+        "trainer_networks": inv.trainer_networks,
+        "rollout_network_helper": inv.rollout_network_helper,
         "gpus": inv.gpus.iter().map(|g| json!({
             "index": g.index, "uuid": g.uuid, "vendor": g.vendor, "model": g.model,
             "memory_bytes": g.memory_bytes, "compute_capability": g.compute_capability,
@@ -933,12 +936,24 @@ fn inventory_json(inv: &pb::Inventory) -> Value {
 }
 
 /// Stores a full inventory and syncs `gpu_devices`; ENROLLING → ONLINE on the first one.
+/// A machine that restarted (its boot time moved) gets its quarantined GPUs back (Doc 07 §4.6).
 pub async fn inventory(tx: &mut Tx, node: Uuid, inv: &pb::Inventory) -> Result<(), NodesError> {
     let host = if inv.hostname.is_empty() {
         None
     } else {
         Some(&inv.hostname)
     };
+    sqlx::query(
+        "UPDATE gpu_devices SET health = 'OK', quarantine = NULL
+          WHERE node_id = $1 AND health = 'QUARANTINED' AND $2 > 0
+            AND EXISTS (SELECT 1 FROM compute_nodes n, LATERAL
+                          (SELECT COALESCE((n.inventory->>'boot_time_unix_s')::bigint, 0) AS was) b
+                         WHERE n.id = $1 AND b.was > 0 AND abs(b.was - $2) > 60)",
+    )
+    .bind(node)
+    .bind(i64::try_from(inv.boot_time_unix_s).unwrap_or(0))
+    .execute(&mut **tx)
+    .await?;
     sqlx::query(
         "UPDATE compute_nodes SET inventory = $2, hostname = COALESCE($3, hostname) WHERE id = $1",
     )
@@ -985,10 +1000,11 @@ pub async fn inventory(tx: &mut Tx, node: Uuid, inv: &pb::Inventory) -> Result<(
 }
 
 /// Latest-wins node telemetry and per-GPU readings. A reading older than the stored one is
-/// ignored (two writers, e.g. across a reconnect, can't move a reading back in time). GPU
-/// health follows the reading: OK, DEGRADED at `hot_c` or above, FAILED for a present GPU the
-/// reading leaves out (lost). Only the current session writes. Returns the saved observation
-/// time when the reading was accepted.
+/// ignored (two writers, e.g. across a reconnect, can't move a reading back in time), but its
+/// GPU events still count ([`gpu_events`]). GPU health follows the reading: OK, DEGRADED at
+/// `hot_c` or above, FAILED for a present GPU the reading leaves out (lost); a QUARANTINED GPU
+/// keeps that until [`release_quarantine`] or a restart clears it. Only the current session
+/// writes. Returns the saved observation time when the reading was accepted.
 pub async fn telemetry(
     db: &Db,
     node: Uuid,
@@ -1020,6 +1036,19 @@ pub async fn telemetry(
         "on_battery": t.on_battery, "battery_percent": t.battery_percent,
     });
     let mut tx = db.begin().await?;
+    if !t.gpu_events.is_empty() {
+        let owned: Option<bool> = sqlx::query_scalar(
+            "SELECT true FROM compute_nodes WHERE id = $1 AND session_epoch = $2
+               AND session_holder IS NOT NULL FOR UPDATE",
+        )
+        .bind(node)
+        .bind(epoch)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if owned.is_some() {
+            gpu_events(&mut tx, node, &t.gpu_events).await?;
+        }
+    }
     let fresh = sqlx::query(
         "UPDATE compute_nodes SET telemetry = $2, telemetry_at = $3
          WHERE id = $1 AND session_epoch = $4 AND session_holder IS NOT NULL AND (telemetry_at IS NULL OR telemetry_at < $3)",
@@ -1033,6 +1062,7 @@ pub async fn telemetry(
     if fresh.rows_affected() == 0 {
         // An older (or repeated) reading, or one from a session that was taken over (the node
         // row stays locked until commit, so a takeover can't slip in between): keep what is there.
+        tx.commit().await?;
         return Ok(None);
     }
     let mut seen = Vec::new();
@@ -1056,6 +1086,7 @@ pub async fn telemetry(
         .bind(at)
         .execute(&mut *tx)
         .await?;
+        release_quarantine(&mut tx, node, index, g.memory_used_bytes).await?;
         let health = if g.temperature_c >= hot_c {
             "DEGRADED"
         } else {
@@ -1081,6 +1112,96 @@ pub async fn telemetry(
     .await?;
     tx.commit().await?;
     Ok(Some(at))
+}
+
+/// Memory over the pre-attempt baseline that still counts as freed (Doc 07 §4.6).
+pub const GPU_MEMORY_TOLERANCE_BYTES: i64 = 300 << 20;
+
+/// Applies GPU health events (Doc 07 §3.3, §4.6): an XID is kept as `xid_last`; a lost or
+/// failed GPU, or one that kept memory after an attempt ended, is QUARANTINED (skipped by
+/// placement, which takes only OK GPUs). Each is journaled as a node event.
+async fn gpu_events(tx: &mut Tx, node: Uuid, events: &[pb::GpuEvent]) -> Result<(), NodesError> {
+    use pb::GpuEventKind as K;
+    for e in events {
+        let kind = e.kind();
+        let (name, severity, quarantine) = match kind {
+            K::Xid => ("gpu.xid", "warning", None),
+            K::Lost => (
+                "gpu.lost",
+                "error",
+                Some(json!({ "reason": "lost", "code": "MRL-NODE-930" })),
+            ),
+            K::MemoryNotFreed => (
+                "gpu.memory_leak_suspected",
+                "error",
+                Some(json!({
+                    "reason": "memory_not_freed", "code": "MRL-NODE-931",
+                    "baseline_bytes": e.memory_baseline_bytes,
+                })),
+            ),
+            K::OutOfMemory | K::Unspecified => continue,
+        };
+        let gpu: Option<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM gpu_devices WHERE node_id = $1 AND device_uuid = $2",
+        )
+        .bind(node)
+        .bind(&e.uuid)
+        .fetch_optional(&mut **tx)
+        .await?;
+        let Some(gpu) = gpu else { continue };
+        if kind == K::Xid {
+            sqlx::query("UPDATE node_telemetry_latest SET xid_last = $2 WHERE gpu_device_id = $1")
+                .bind(gpu)
+                .bind(i32::try_from(e.xid).unwrap_or(i32::MAX))
+                .execute(&mut **tx)
+                .await?;
+        }
+        if let Some(q) = quarantine {
+            // A lost GPU outranks a memory quarantine; a memory one never replaces another.
+            sqlx::query(
+                "UPDATE gpu_devices SET health = 'QUARANTINED', quarantine = $2 || jsonb_build_object('at', now())
+                 WHERE id = $1 AND (health <> 'QUARANTINED' OR $2->>'reason' = 'lost')",
+            )
+            .bind(gpu)
+            .bind(&q)
+            .execute(&mut **tx)
+            .await?;
+        }
+        event(
+            tx,
+            node,
+            name,
+            severity,
+            json!({ "gpu_device_id": gpu.to_string(), "device_uuid": e.uuid, "xid": e.xid,
+                    "memory_used_bytes": e.memory_used_bytes }),
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+/// Ends a `memory_not_freed` quarantine once the GPU's memory is back near its pre-attempt
+/// baseline and no reservation holds it.
+async fn release_quarantine(
+    tx: &mut Tx,
+    node: Uuid,
+    index: i32,
+    used: u64,
+) -> Result<(), NodesError> {
+    sqlx::query(
+        "UPDATE gpu_devices g SET health = 'OK', quarantine = NULL
+         WHERE g.node_id = $1 AND g.index_on_node = $2 AND g.present AND g.health = 'QUARANTINED'
+           AND g.quarantine->>'reason' = 'memory_not_freed'
+           AND $3 <= COALESCE((g.quarantine->>'baseline_bytes')::bigint, 0) + $4
+           AND NOT EXISTS (SELECT FROM reservation_devices d WHERE d.gpu_device_id = g.id AND d.active)",
+    )
+    .bind(node)
+    .bind(index)
+    .bind(i64::try_from(used).unwrap_or(i64::MAX))
+    .bind(GPU_MEMORY_TOLERANCE_BYTES)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
 }
 
 /// Journals a CONTROL message no sink takes yet (`node_events.kind = control_unrouted`).
@@ -1681,7 +1802,8 @@ pub async fn leases(
             out.push(pb::AttemptLease {
                 attempt: Some(a.clone()),
                 duration_s: ttl,
-                kill_budget_s: (ttl / 4).max(1),
+                // Doc 07 §4.5: a 30 s kill budget, less on very short leases.
+                kill_budget_s: (ttl / 4).clamp(1, 30),
             });
         }
     }

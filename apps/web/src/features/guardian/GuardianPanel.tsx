@@ -37,7 +37,11 @@ function GuardianForm({ machineId, data }: MachinePanelProps & { data: Settings 
       {mode === 'advanced' && (
         <>
           <label className="flex flex-col gap-1">
-            Memory to keep free (%)
+            Memory kept free while training (emergency limit)
+            <span className="text-sm text-fg-muted">
+              Percent of memory. Training pauses if free memory drops below this. Checks before a
+              run starts keep their own, larger reserve.
+            </span>
             <input
               className="rounded border border-border bg-surface p-2"
               type="number"

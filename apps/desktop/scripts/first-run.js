@@ -57,11 +57,13 @@ try {
   }
   if (update) {
     const dir = resolve('release/candidate');
-    const manifest = JSON.parse(readFileSync(join(dir, 'latest-linux.yml'), 'utf8'));
+    // electron-updater's Linux channel file names the architecture except on x64.
+    const channel = 'latest-linux' + (process.arch === 'x64' ? '' : '-' + process.arch) + '.yml';
+    const manifest = JSON.parse(readFileSync(join(dir, channel), 'utf8'));
     const image = manifest.files.find((f) => f.url.endsWith('.AppImage')).url;
     feed.on('request', (req, res) => {
       const url = req.url.split('?')[0];
-      if (url === '/latest-linux.yml')
+      if (url === '/' + channel)
         return res.end(JSON.stringify({ ...manifest, stagingPercentage: 100 }));
       if (url === '/' + image) return createReadStream(join(dir, image)).pipe(res);
       res.writeHead(404).end();

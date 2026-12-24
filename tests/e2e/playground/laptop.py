@@ -55,7 +55,8 @@ def main():
         path = f"sessions/{session}"
         begin = time.monotonic()
         try:
-            core.post("sessions", json=spec).raise_for_status()
+            # The public `dep_` id: the OpenAI model and the id in session lists.
+            session = core.post("sessions", json=spec).raise_for_status().json()["id"]
             while time.monotonic() - begin < 610:
                 sessions = core.get(base).raise_for_status().json()["sessions"]
                 current = next((s for s in sessions if s["id"] == session), None)

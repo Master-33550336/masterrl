@@ -121,7 +121,7 @@ fn seam(detail: impl Into<String>) -> JobsError {
 /// Creates a built-in job, QUEUED, in `tx`. The caller has checked the request (permission,
 /// inputs). The job runs on one machine, with a GPU only for a trusted Link Doctor check.
 pub async fn submit(tx: &mut Tx, job: BuiltinJob) -> Result<JobRow, JobsError> {
-    submit_with_run(tx, job, None).await
+    create(tx, job, None, Vec::new()).await
 }
 
 /// Feedback generation records its configuration and state on a Run.
@@ -129,6 +129,25 @@ pub(crate) async fn submit_with_run(
     tx: &mut Tx,
     job: BuiltinJob,
     run_id: Option<Uuid>,
+) -> Result<JobRow, JobsError> {
+    create(tx, job, run_id, Vec::new()).await
+}
+
+/// A built-in job that also places `roles` (a managed reward preview's scorer), so the jobs
+/// module writes the whole resource request when it creates the job.
+pub(crate) async fn submit_with_roles(
+    tx: &mut Tx,
+    job: BuiltinJob,
+    roles: Vec<RoleRequest>,
+) -> Result<JobRow, JobsError> {
+    create(tx, job, None, roles).await
+}
+
+async fn create(
+    tx: &mut Tx,
+    job: BuiltinJob,
+    run_id: Option<Uuid>,
+    roles: Vec<RoleRequest>,
 ) -> Result<JobRow, JobsError> {
     if sandbox(&job.kind).is_none() {
         return Err(seam(format!(
@@ -140,7 +159,7 @@ pub(crate) async fn submit_with_run(
     if gpu_link && job.node_id.is_none() {
         return Err(seam("The NVIDIA check needs an assigned machine."));
     }
-    let request = ResourceRequest {
+    let mut request = ResourceRequest {
         roles: vec![RoleRequest {
             role: WorkloadRole::Service,
             replicas: 1,
@@ -154,6 +173,7 @@ pub(crate) async fn submit_with_run(
             mem_bytes: 2 << 30,
         }],
     };
+    request.roles.extend(roles);
     let row = JobTransitions::create(
         tx,
         &NewJob {

@@ -384,6 +384,7 @@ impl RunnerFixture {
             adhoc_uploads: Default::default(),
             peer_network: None,
             hw_events: Vec::new(),
+            gpu_baseline: Default::default(),
         };
         edit(&mut record);
         let job = agent.ctx.state.job_dir(&id);
@@ -2777,14 +2778,14 @@ mod session_wiring {
         };
         let first = renewed(0).await;
         let again = renewed(first.lease_heartbeat_seq).await;
-        // The pool grants 90 s; the deadline counts from the heartbeat, never later.
+        // The pool grants 120 s (Doc 20 item 12); the deadline counts from the heartbeat, never later.
         let now_ms = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_millis() as i64;
         let hard = again.lease_hard_deadline_unix_ms.unwrap();
         assert!(
-            hard <= now_ms + 90_000 && hard > now_ms + 80_000,
+            hard <= now_ms + 120_000 && hard > now_ms + 110_000,
             "{hard} vs {now_ms}"
         );
         assert!(again.lease_deadline_unix_ms.unwrap() < hard);

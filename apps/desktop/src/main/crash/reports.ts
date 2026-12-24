@@ -6,7 +6,7 @@ import type { CrashSummary } from '../ipc.registry';
 /** Format tag shared with the core's and agent's reports. */
 export const SCHEMA = 'mrl-crash/v1';
 /** Where crash reports become GitHub issues (opened for the person to review and send). */
-export const ISSUES_URL = 'https://github.com/01fe25bec239-collab/masterrl/issues/new';
+export const ISSUES_URL = 'https://github.com/Master-33550336/masterrl/issues/new';
 /** Reports kept per program. */
 export const KEEP = 20;
 

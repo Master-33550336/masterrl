@@ -19,6 +19,7 @@ it('keeps ties and rejects missing rows or invalid values', () => {
 });
 
 it('shows confidence intervals and accessible scatter plots alongside round history', async () => {
+  let sampled: unknown;
   server.use(
     http.post('*/projects/prj_lab/reward-agreement', () =>
       HttpResponse.json([
@@ -40,6 +41,22 @@ it('shows confidence intervals and accessible scatter plots alongside round hist
     http.get('*/projects/prj_lab/feedback/rounds', () =>
       HttpResponse.json([{ run_id: 'run_a', checkpoint_id: 'ckpt_a', pairs: 2, task_id: 'fbt_a' }]),
     ),
+    http.get('*/projects/prj_lab/runs', ({ request }) => {
+      expect(new URL(request.url).searchParams.get('state')).toBe('PAUSED');
+      return HttpResponse.json({ items: [{ id: 'run_a', name: 'Math tutor' }] });
+    }),
+    http.get('*/runs/run_a/checkpoints', () =>
+      HttpResponse.json({
+        items: [
+          { id: 'ckpt_a', step: 40, state: 'COMMITTED', is_final: false },
+          { id: 'ckpt_b', step: 50, state: 'WRITING', is_final: false },
+        ],
+      }),
+    ),
+    http.post('*/projects/prj_lab/feedback/rounds', async ({ request }) => {
+      sampled = await request.json();
+      return HttpResponse.json({ pairs: 2 });
+    }),
   );
   setPrefs({ mode: 'advanced' });
   const { container, unmount } = render(
@@ -58,8 +75,22 @@ it('shows confidence intervals and accessible scatter plots alongside round hist
     fireEvent.click(screen.getByRole('button', { name: 'Compare scores' }));
     await screen.findByText('100.0%');
     expect(screen.getByText('At least 3 pairs needed')).toBeTruthy();
-    expect(screen.getByRole('img', { name: /human and reward model/ })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Show as table' }));
+    expect(screen.getByRole('table', { name: /human and reward model as a table/ })).toBeTruthy();
     expect(await axeViolations(container)).toEqual([]);
+    // Rounds pick a paused run and one of its saved checkpoints; there are no ID boxes.
+    expect(screen.queryByLabelText(/ID$/)).toBeNull();
+    fireEvent.change(await screen.findByLabelText('Paused run'), { target: { value: 'run_a' } });
+    const checkpoint = screen.getByLabelText<HTMLSelectElement>('Checkpoint');
+    await screen.findByRole('option', { name: 'Step 40' });
+    expect(screen.queryByRole('option', { name: 'Step 50' })).toBeNull();
+    fireEvent.change(checkpoint, { target: { value: 'ckpt_a' } });
+    fireEvent.change(screen.getByLabelText('Instructions for reviewers'), {
+      target: { value: 'Prefer accurate answers.' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Sample pairs' }));
+    await screen.findByText('Sampled 2 pairs.');
+    expect(sampled).toMatchObject({ run_id: 'run_a', checkpoint_id: 'ckpt_a' });
   } finally {
     unmount();
     setPrefs({ mode: 'beginner' });

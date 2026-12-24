@@ -2,7 +2,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { Button } from '@mrl/ui';
 import { mrl, type Schemas } from '../../app/session';
-import { Failure, panel } from '../models/registry-ui';
+import { Failure, panel } from '../../app/shared';
 import { submitOnce } from '../models/submission';
 import { control } from '../providers/shared';
 

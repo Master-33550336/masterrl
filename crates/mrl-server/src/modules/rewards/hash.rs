@@ -48,6 +48,11 @@ pub struct HashInputs {
     pub model_refs: Vec<String>,
     /// Judge prompt templates (none until learned judges exist).
     pub judge_templates: Vec<String>,
+    /// What each judge scores with (provider kind, address, model, served model version), so
+    /// one version always means one judge (Doc 06 §1.6). Left out when there is none, which
+    /// keeps the hash of every judge-free version unchanged.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub judges: Vec<Value>,
 }
 
 impl HashInputs {
@@ -246,6 +251,7 @@ mod tests {
             executor_sha256: "e".repeat(64),
             model_refs: vec![],
             judge_templates: vec![],
+            judges: vec![],
         }
     }
 
@@ -270,7 +276,21 @@ mod tests {
         policy.policy["spec"]["w"] = json!(2.0);
         let mut cases = a.clone();
         cases.test_cases = json!([{"name": "case"}]);
+        let mut judge = a.clone();
+        judge.judges = vec![json!({"kind": "openai", "model": "judge-1"})];
+        let mut other_judge = judge.clone();
+        other_judge.judges[0]["model"] = json!("judge-2");
+        assert_ne!(
+            judge.content_sha256(),
+            other_judge.content_sha256(),
+            "a different judge model must change the hash"
+        );
+        assert!(
+            a.to_value().get("judges").is_none(),
+            "judge-free versions keep their earlier hash"
+        );
         for (what, changed) in [
+            ("judge", judge),
             ("test cases", cases),
             ("code digest", code),
             ("executor env", env),

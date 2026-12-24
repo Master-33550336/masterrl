@@ -185,7 +185,8 @@ pub struct SchedulerConfig {
     /// A gap this long between two leader ticks is a control-plane outage: every live lease
     /// is extended by one lease length first (D-04-09).
     pub outage_threshold_seconds: u64,
-    /// Extra seconds after a lease ends before its attempt counts as lost.
+    /// Extra seconds after a lease ends before its attempt counts as lost; at least 2 % of
+    /// the pool's lease (Doc 07 §4.5: `ε = max(5 s, 2 % of D)`).
     pub lease_grace_seconds: u64,
     /// How long a launch (and its staging) may wait to be delivered to the machine.
     pub launch_deadline_seconds: u64,
@@ -218,6 +219,11 @@ impl Default for SchedulerConfig {
 }
 
 impl SchedulerConfig {
+    /// Grace after a lease of length `lease` ends: `max(lease_grace_seconds, 2 % of lease)`.
+    pub fn lease_grace(&self, lease: std::time::Duration) -> std::time::Duration {
+        std::time::Duration::from_secs(self.lease_grace_seconds).max(lease / 50)
+    }
+
     /// Problems with the values, in plain words.
     pub fn problems(&self) -> Vec<String> {
         let mut p = Vec::new();

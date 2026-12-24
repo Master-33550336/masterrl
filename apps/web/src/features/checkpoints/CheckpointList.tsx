@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Button, ConfirmDialog } from '@mrl/ui';
+import { Button, ConfirmDialog, StateChip } from '@mrl/ui';
 import { mrl, type Schemas } from '../../app/session';
-import { Failure, linkClass, recordHref, usePages } from '../models/registry-ui';
+import { Failure, linkClass, recordHref, usePages } from '../../app/shared';
 import { useRegistrySubmission } from '../models/submission';
 import { submitTrainingAction } from '../training/actions';
 
@@ -39,17 +39,10 @@ function Checkpoint({
     },
     onSettled: () => void query.invalidateQueries({ queryKey }),
   });
-  const words: Record<string, string> = {
-    COMMITTED: 'Saved',
-    CORRUPT: 'Files could not be verified',
-    WRITING: 'Saving',
-    UPLOADED: 'Files uploaded',
-    VERIFYING: 'Checking files',
-  };
   return (
     <li className="grid gap-2 rounded border border-border p-3">
       <p>
-        <strong>Step {row.step}</strong> · {words[row.state] ?? row.state}
+        <strong>Step {row.step}</strong> <StateChip machine="checkpoint" state={row.state} />
         {row.is_final ? ' · Final checkpoint' : ''}
       </p>
       {runName && (
@@ -191,7 +184,9 @@ export function CheckpointList(
             key={row.id}
             row={row}
             queryKey={key}
-            runName={'project' in scope ? (scope.runNames.get(row.run_id) ?? row.run_id) : undefined}
+            runName={
+              'project' in scope ? (scope.runNames.get(row.run_id) ?? row.run_id) : undefined
+            }
           />
         ))}
       </ul>

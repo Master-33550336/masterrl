@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button } from '@mrl/ui';
 import { mrl } from '../../app/session';
 import { useMachines } from '../machines/shared';
-import { Failure } from '../models/registry-ui';
+import { Failure } from '../../app/shared';
 
 export const control = 'w-full rounded-md border border-border bg-bg px-3 py-2 text-fg';
 

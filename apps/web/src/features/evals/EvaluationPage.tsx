@@ -1,7 +1,7 @@
 import { Link, useParams } from '@tanstack/react-router';
 import { useId, useState } from 'react';
 import { describeError } from '@mrl/api-client';
-import { AsyncView, Button, KeyValueList, PageHeader, PlainError } from '@mrl/ui';
+import { AsyncView, Button, KeyValueList, PageHeader, PlainError, StateChip } from '@mrl/ui';
 import { usePrefs } from '../../app/prefs';
 import {
   formatInterval,
@@ -11,7 +11,7 @@ import {
   warningsOf,
   type Evaluation,
 } from './api';
-import { ResultsMatrix, StateBadge, WarningList } from './parts';
+import { ResultsMatrix, WarningList } from './parts';
 
 const verdictWords: Record<string, string> = {
   better: 'Better',
@@ -194,7 +194,7 @@ function Details({ e }: { e: Evaluation }) {
   return (
     <div className="flex flex-col gap-6">
       <div className="flex items-center gap-3">
-        <StateBadge state={e.state} />
+        <StateChip machine="evaluation" state={e.state} />
         {e.state === 'SCORING' && <span>The run is done; its answers are being scored.</span>}
       </div>
       {e.state === 'FAILED' && reason && (

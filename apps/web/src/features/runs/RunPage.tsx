@@ -1,10 +1,10 @@
 import { useParams, useSearch } from '@tanstack/react-router';
 import { lazy, Suspense } from 'react';
-import { LoadingState, PageHeader } from '@mrl/ui';
+import { FreshnessBadge, LoadingState, PageHeader } from '@mrl/ui';
 import { z } from 'zod';
 import { usePrefs } from '../../app/prefs';
 import { guidedTrySlots } from '../guided/guided-slots.registry';
-import { Failure, linkClass, recordHref } from '../models/registry-ui';
+import { Failure, linkClass, recordHref } from '../../app/shared';
 import { ordered } from '../training/draft';
 import { progressLine, useProgress, useRun, useRunFeed } from './live';
 import { RunActions } from './RunActions';
@@ -54,7 +54,7 @@ function Run({ runId }: { runId: string }) {
           <p role="status" className="text-lg font-semibold">
             {progressLine(run.data, progress.data?.progress)}
           </p>
-          <p className="text-sm">{freshness}</p>
+          <FreshnessBadge {...freshness} />
           <RunActions run={run.data} />
           {guided && run.data.state === 'COMPLETED' && (
             <section className="grid gap-2 rounded border border-border p-4">

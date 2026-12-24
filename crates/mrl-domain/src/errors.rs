@@ -1072,6 +1072,14 @@ pub const REGISTRY: &[(ErrorCode, &str)] = &[
         code(ErrorFamily::Node, 370),
         "The training worker stopped answering.",
     ),
+    (
+        code(ErrorFamily::Env, 940),
+        "Training ran out of memory and resumes with safer settings.",
+    ),
+    (
+        code(ErrorFamily::Env, 941),
+        "Training ran out of memory and needs your choice.",
+    ),
     // <mrl:errors P38> rows for P38 go right below this line.
     (
         code(ErrorFamily::Cap, 380),
@@ -1168,6 +1176,14 @@ pub const REGISTRY: &[(ErrorCode, &str)] = &[
         code(ErrorFamily::Link, 432),
         "The team server is unreachable.",
     ),
+    (
+        code(ErrorFamily::Auth, 950),
+        "This team invite is for a different email.",
+    ),
+    (
+        code(ErrorFamily::Link, 951),
+        "Confirm you trust this team server.",
+    ),
     // <mrl:errors P44> rows for P44 go right below this line.
     // <mrl:errors P45> rows for P45 go right below this line.
     // <mrl:errors P46> rows for P46 go right below this line.
@@ -1191,6 +1207,44 @@ pub const REGISTRY: &[(ErrorCode, &str)] = &[
     // <mrl:errors P48> rows for P48 go right below this line.
     // <mrl:errors P49> rows for P49 go right below this line.
     // <mrl:errors P50> rows for P50 go right below this line.
+    // <mrl:errors fix-rl> rows for the rl architecture fixes go right below this line.
+    (
+        code(ErrorFamily::Rwd, 920),
+        "This judge has not passed its calibration.",
+    ),
+    (
+        code(ErrorFamily::Rwd, 921),
+        "The judge's model changed after this reward version was made.",
+    ),
+    (
+        code(ErrorFamily::Rwd, 922),
+        "Calibrate the judge with a human pairwise feedback export.",
+    ),
+    (
+        code(ErrorFamily::Rwd, 923),
+        "This judge reward version was made before judges were pinned.",
+    ),
+    // Architecture fix pass, agent workstream (930-934).
+    (
+        code(ErrorFamily::Node, 930),
+        "A GPU stopped responding and is set aside.",
+    ),
+    (
+        code(ErrorFamily::Node, 931),
+        "A GPU kept memory after a job ended.",
+    ),
+    (
+        code(ErrorFamily::Link, 932),
+        "These machines need a private trainer network first.",
+    ),
+    (
+        code(ErrorFamily::Link, 933),
+        "Separate rollout machines need the rollout network helper.",
+    ),
+    (
+        code(ErrorFamily::Link, 934),
+        "The link between these machines will slow training.",
+    ),
 ];
 
 /// Every code with its title: the registry plus every capability rejection.

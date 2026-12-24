@@ -4,7 +4,7 @@ import { WorkReport, useWorkReport } from './WorkReport';
 import { useState } from 'react';
 import { Button } from '@mrl/ui';
 import { mrl } from '../../app/session';
-import { Failure, recordHref } from '../models/registry-ui';
+import { Failure, recordHref } from '../../app/shared';
 export function transformSpec(target: string, columns: Record<string, string>, percent: number) {
   const mapping = Object.fromEntries(
     Object.entries(columns)

@@ -57,6 +57,7 @@ describe('workspace switcher', () => {
       ),
       http.post(API_URL + '/api/v1/team/workspace', async ({ request }) => {
         const body = (await request.json()) as { path: string };
+        if (/\/(jobs|alerts)\b/.test(body.path)) return HttpResponse.json({ items: [] });
         requests.push(body);
         return HttpResponse.json(
           body.path.endsWith('/runs') ? { job_id: 'job_queued' } : { orgs: [] },
@@ -157,10 +158,13 @@ it('uses Solo resources for copying and installation while viewing a team', asyn
     http.get(API_URL + '/api/v1/me/scopes', () => HttpResponse.json(scopes('Local project'))),
     http.post(API_URL + '/api/v1/team/workspace', async ({ request }) => {
       const { path } = (await request.json()) as { path: string };
+      if (/\/(jobs|alerts)\b/.test(path)) return HttpResponse.json({ items: [] });
       return HttpResponse.json(
         path.endsWith('/machines') ? machines('Remote machine') : scopes('Remote project'),
       );
     }),
+    http.get(API_URL + '/api/v1/jobs', () => HttpResponse.json({ items: [] })),
+    http.get(API_URL + '/api/v1/alerts', () => HttpResponse.json({ items: [] })),
   );
   await act(() => router.navigate({ to: '/team' }));
   await screen.findByText('Copy a Solo project');

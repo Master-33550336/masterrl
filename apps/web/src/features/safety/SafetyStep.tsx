@@ -93,7 +93,11 @@ export default function SafetyStep({ draft, level, onChange }: WizardStepProps) 
               Leave a field empty to use the machine setting. A run can ask for more protection.
             </p>
             <label className="flex flex-col gap-1">
-              Memory to keep free (%)
+              Memory kept free while training (emergency limit)
+              <span className="text-sm text-fg-muted">
+                Percent of memory. Training pauses if free memory drops below this. Checks before a
+                run starts keep their own, larger reserve.
+              </span>
               <input
                 type="number"
                 min={4}

@@ -116,7 +116,7 @@ test('Guided training through the saved model, with axe on every screen', async 
   await page.getByRole('button', { name: 'Review and start' }).click();
   await accessible(page);
   await page.getByRole('button', { name: 'Start training' }).click();
-  await expect(page.getByRole('status').filter({ hasText: /^Learning/ })).toBeVisible({
+  await expect(page.getByRole('status').filter({ hasText: /^Running/ })).toBeVisible({
     timeout: 120_000,
   });
   await accessible(page);
@@ -148,17 +148,17 @@ test('Advanced refusal, training, live loss, pause, resume, promotion and restar
   await page.getByLabel('Model version').selectOption(inputs.model);
   await accessible(page);
   await next.click();
-  const methods = page.getByLabel('Training method');
-  await expect.poll(() => methods.locator('option').count()).toBeGreaterThan(1);
-  const sft = await methods
-    .locator('option')
-    .evaluateAll(
-      (opts) =>
-        opts.find((option) => option.value.includes('trl@') && option.value.endsWith('/sft'))
-          ?.value,
-    );
-  expect(sft).toBeTruthy();
-  await methods.selectOption(sft);
+  // Methods are cards from /capabilities, grouped by family (Doc 10 §4.5).
+  await page.getByRole('group', { name: 'Supervised' }).waitFor();
+  await page.getByRole('radio', { name: /Supervised fine-tuning/ }).check();
+  const engine = page.getByLabel('Engine', { exact: true });
+  if (await engine.count()) {
+    const trl = await engine
+      .locator('option')
+      .evaluateAll((opts) => opts.find((option) => option.value.startsWith('trl@'))?.value);
+    expect(trl).toBeTruthy();
+    await engine.selectOption(trl);
+  }
   await page.getByLabel('How to update the model').selectOption('lora');
   await accessible(page);
   await next.click();
@@ -260,7 +260,7 @@ test('Advanced refusal, training, live loss, pause, resume, promotion and restar
   const checkpoint = (await paused.json()).latest_committed_checkpoint_id;
   expect(checkpoint).toMatch(/^ckpt_/);
   await page.getByRole('button', { name: 'Resume', exact: true }).click();
-  await expect(page.getByRole('status').filter({ hasText: /^Learning/ })).toBeVisible({
+  await expect(page.getByRole('status').filter({ hasText: /^Running/ })).toBeVisible({
     timeout: 120_000,
   });
   const pinned = await request.post(origin + '/check-test-resume', {
@@ -270,7 +270,7 @@ test('Advanced refusal, training, live loss, pause, resume, promotion and restar
   expect(pinned.status()).toBe(204);
   const beforeRestart = await metricStep();
   const restart = request.post(origin + '/restart-test-core', { headers });
-  await expect(page.getByText('Disconnected', { exact: true }).first()).toBeVisible({
+  await expect(page.getByText(/^Not up to date/).first()).toBeVisible({
     timeout: 35_000,
   });
   expect((await restart).status()).toBe(204);
@@ -416,7 +416,7 @@ test('Advanced refusal, training, live loss, pause, resume, promotion and restar
   await retryStop.click();
   expect((await replayedStop).status()).toBe(200);
   await expect(page.getByRole('dialog')).toBeHidden();
-  await expect(page.getByRole('status').filter({ hasText: /^Stopped$/ })).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: /^Cancelled$/ })).toBeVisible();
   await page.unroute(cancelRoute);
   const stopped = await (await api(request, 'GET', runPath)).json();
   expect(stopped.latest_committed_checkpoint_id).toBe(currentCheckpoint);
@@ -434,7 +434,7 @@ test('Advanced refusal, training, live loss, pause, resume, promotion and restar
     .getByRole('dialog')
     .getByRole('button', { name: /^Stop (run|without saving)$/ })
     .click();
-  await expect(page.getByRole('status').filter({ hasText: /^Stopped$/ })).toBeVisible({
+  await expect(page.getByRole('status').filter({ hasText: /^Cancelled$/ })).toBeVisible({
     timeout: 120_000,
   });
 

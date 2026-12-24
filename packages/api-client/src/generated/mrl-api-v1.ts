@@ -1182,22 +1182,6 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  '/api/v1/gguf/{mv}/exports': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    post: operations['gguf_export_model'];
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
   '/api/v1/guided/plan': {
     parameters: {
       query?: never;
@@ -2636,6 +2620,22 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/reward-versions/{rwdv}:calibrate': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post: operations['calibrate_reward_version'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/v1/reward-versions/{rwdv}:deprecate': {
     parameters: {
       query?: never;
@@ -2974,6 +2974,22 @@ export interface paths {
     };
     /** `GET /runs/{run}/config` */
     get: operations['get_run_config'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/runs/{run}/isolation': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get: operations['get_run_isolation'];
     put?: never;
     post?: never;
     delete?: never;
@@ -3392,6 +3408,22 @@ export interface paths {
     get: operations['team_overview'];
     put?: never;
     post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/team/check': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post: operations['team_check'];
     delete?: never;
     options?: never;
     head?: never;
@@ -3954,7 +3986,7 @@ export interface components {
       higher_is_better?: boolean | null;
       /**
        * @description 1–8 metrics: built-ins, `script` (the scoring script) or `reward`
-       *     (`params.reward_version_id`). `judge` is refused until model providers exist.
+       *     (`params.reward_version_id`). `judge` is refused: AI-judge evals are not in 1.0.
        */
       metrics: components['schemas']['EvalMetricSpec'][];
       /** @description The metric that decides comparisons (the first one when absent). */
@@ -4109,12 +4141,16 @@ export interface components {
       enabled_hardware: string[];
       /** @description Engine name. */
       engine: string;
+      /** @description `supervised`, `preference`, `rl`, `distillation` or `pretraining` (from `requires`). */
+      family: string;
       /** @description stable, beta or experimental. */
       maturity: string;
       /** @description Precisions it offers. */
       precision: string[];
       /** @description Why it can't run. */
       problems: components['schemas']['CapabilityProblem'][];
+      /** @description What the method needs, from the manifest's `requires`. */
+      requires: components['schemas']['CapabilityRequires'];
       /** @description True when nothing stops it (settings are checked when you submit). */
       runnable: boolean;
       /** @description Update strategies it offers on the available hardware. */
@@ -4139,6 +4175,17 @@ export interface components {
       hardware: string[];
       /** @description Every method of every live engine version. */
       items: components['schemas']['CapabilityItem'][];
+    };
+    /** @description What a method needs (manifest `requires`). */
+    CapabilityRequires: {
+      /** @description Training dataset schemas it accepts, like `rl.prompt.v1`. */
+      dataset_schemas: string[];
+      /** @description Reference model: `required`, `optional` or `none`. */
+      reference: string;
+      /** @description Reward: `required`, `optional` or `none`. */
+      reward: string;
+      /** @description Teacher model: `required` or `none`. */
+      teacher: string;
     };
     /** @description One step of a connection test. */
     Check: {
@@ -4285,7 +4332,7 @@ export interface components {
     CreatePool: {
       /**
        * Format: int32
-       * @description Attempt lease length, 10–3600 s (default 90).
+       * @description Attempt lease length, 10–3600 s (default 120; 600 for cloud_vm pools, Doc 20 item 12).
        */
       attempt_lease_ttl_seconds?: number | null;
       /** @description Flags. */
@@ -5555,7 +5602,9 @@ export interface components {
       version: number;
     };
     ExperimentCall: {
-      arguments: Record<string, never>;
+      arguments: {
+        [key: string]: unknown;
+      };
       id: string;
       name: string;
       session: string;
@@ -5563,9 +5612,11 @@ export interface components {
     ExperimentCommand: {
       action: string;
       id?: string | null;
-      plan?: Record<string, never> | null;
+      plan?: components['schemas']['ExperimentPlan'] | null;
       session: string;
     };
+    /** @enum {string} */
+    ExperimentMode: 'auto_review' | 'full_permission' | 'ask_every_time';
     /** @description `PATCH /experiments/{exp}` body; absent fields stay as they are. */
     ExperimentPatch: {
       /** @description New description. */
@@ -5575,9 +5626,60 @@ export interface components {
       /** @description New labels (replace the old ones). */
       tags?: string[] | null;
     };
+    /** @description A session's goal, search space and hard limits (Doc 27 §4.2–4.3). Fixed once opened. */
+    ExperimentPlan: {
+      /** @description Doc 27 §4.2: the AI runs the plan on its own (see `runner`). */
+      auto?: boolean;
+      benchmark?: string | null;
+      datasets?: string[];
+      goal: string;
+      guards: string[];
+      machines: string[];
+      /** Format: double */
+      max_gpu_hours: number;
+      /** Format: int32 */
+      max_runs: number;
+      /** Format: double */
+      max_spend: number;
+      mode?: components['schemas']['ExperimentMode'];
+      providers: string[];
+      /** @description Reward versions RL trials may use, like `datasets`. */
+      rewards?: string[];
+      success: string;
+      /** @description A Weight Control (`model_version_id`, `control`) or a run submission (`config`). */
+      template?: {
+        [key: string]: unknown;
+      } | null;
+      /** @description Each searched setting's `[min, max]`. */
+      variables: {
+        [key: string]: number[];
+      };
+      /** Format: int32 */
+      wall_seconds: number;
+    };
+    ExperimentSession: {
+      deadline: string;
+      /** Format: int64 */
+      gpu_seconds: number;
+      id: string;
+      journal: components['schemas']['JournalEntry'][];
+      plan: components['schemas']['ExperimentPlan'];
+      /** Format: int32 */
+      runs: number;
+      /** Format: double */
+      spend: number;
+      stopped: boolean;
+    };
+    ExperimentSessions: {
+      sessions: components['schemas']['ExperimentSession'][];
+    };
     /** @description `POST /model-versions/{mv}:export` body. */
     ExportModel: {
-      /** @description `hf-safetensors` (the default; others answer MRL-MODEL-261 in this release). */
+      /**
+       * @description `hf-safetensors` (the default), or `gguf-f16`, `gguf-q8_0`, `gguf-q4_0` for an
+       *     inference-only GGUF artifact (a READY full Llama version, target left out). Others
+       *     answer MRL-MODEL-261.
+       */
       format?: string | null;
       /** @description Where it goes. */
       target?: components['schemas']['ExportTarget'];
@@ -6144,11 +6246,6 @@ export interface components {
       /** @description JSON Pointer to the field, like `/config/peft/r`. */
       path: string;
     };
-    GgufExport: {
-      format: components['schemas']['GgufFormat'];
-    };
-    /** @enum {string} */
-    GgufFormat: 'f16' | 'q8_0' | 'q4_0';
     /** @description A GPU and its latest reading. */
     GpuView: {
       /** @description Architecture, like `sm_80`. */
@@ -6273,6 +6370,11 @@ export interface components {
       goal_id: string;
       /** @description Project that owns the training inputs. */
       project_id: string;
+      /**
+       * @description A published reward version (`rwdv_…`) for goals that learn from a reward.
+       *     Plans are checked, and their submissions built, with it attached.
+       */
+      reward_version_id?: string | null;
     };
     /** @description Ranked plans, best first. Compare the verdict for each machine before starting. */
     GuidedPlanResponse: {
@@ -6441,6 +6543,25 @@ export interface components {
        * @description New priority, −1000 to 1000. Higher runs first.
        */
       priority: number;
+    };
+    /** @description One journal step: a tool request, its approval state and its outcome. */
+    JournalEntry: {
+      approved_at?: string | null;
+      arguments: {
+        [key: string]: unknown;
+      };
+      at: string;
+      decided_by?: string | null;
+      id: string;
+      reason: string;
+      requested_by: string;
+      /** @description The tool's result, or `{error, status, message}` when it failed. */
+      result?: {
+        [key: string]: unknown;
+      } | null;
+      /** @description `pending`, `declined`, `reserved`, `done` or `failed`. */
+      state: string;
+      tool: string;
     };
     /**
      * @description Node lifecycle (Doc 04 PBC-04-5).
@@ -7074,6 +7195,23 @@ export interface components {
       this_computer: boolean;
       /** @description `direct`, `ssh`, `tailscale` or `cloudflare_tunnel`. */
       transport?: string | null;
+    };
+    /** @description A JSON-RPC 2.0 error. */
+    McpError: {
+      /** Format: int32 */
+      code: number;
+      message: string;
+    };
+    /** @description A JSON-RPC 2.0 response: `result` or `error`. */
+    McpResponse: {
+      error?: components['schemas']['McpError'] | null;
+      /** @description The request's id, a string or a number. */
+      id: string;
+      /** @description `2.0`. */
+      jsonrpc: string;
+      result?: {
+        [key: string]: unknown;
+      } | null;
     };
     /** @description The caller. */
     Me: {
@@ -8377,6 +8515,8 @@ export interface components {
         created_at: string;
         /** @description Who asked. */
         created_by: string;
+        /** @description The rewards ran with no sandbox: the job ran on a macOS or native Windows machine. */
+        dev_isolation: boolean;
         /**
          * Format: date-time
          * @description When it settled.
@@ -8592,6 +8732,7 @@ export interface components {
       /** Format: int32 */
       max_tokens?: number | null;
       messages: components['schemas']['PlaygroundMessage'][];
+      /** @description `dep_…`. */
       session_id: string;
       /** Format: double */
       temperature?: number | null;
@@ -8622,6 +8763,7 @@ export interface components {
     };
     PlaygroundSession: {
       engine: string;
+      /** @description `dep_…`. */
       id: string;
       /** Format: int32 */
       idle_minutes: number;
@@ -8641,6 +8783,7 @@ export interface components {
     };
     PlaygroundStart: {
       engine: string;
+      /** @description A fresh `dep_…` id chosen by the client (makes the start retry-safe). */
       id: string;
       /** Format: int32 */
       idle_minutes?: number | null;
@@ -8648,6 +8791,7 @@ export interface components {
       subject: string;
     };
     PlaygroundStarted: {
+      /** @description `dep_…`. */
       id: string;
     };
     PlaygroundToken: {
@@ -9360,6 +9504,24 @@ export interface components {
        */
       version?: number | null;
     };
+    /** @description `POST /reward-versions/{rwdv}:calibrate`. */
+    RewardCalibrationRequest: {
+      /**
+       * @description The human gold set, `dsv_…`: a pairwise feedback export of this project that kept
+       *     human labels only. Its rows have `prompt`, `chosen` and `rejected`.
+       */
+      dataset_version_id: string;
+      /**
+       * Format: int32
+       * @description Gold pairs drawn at random (with `seed`); each scores two answers.
+       */
+      n?: number;
+      /**
+       * Format: int64
+       * @description Seed for drawing pairs.
+       */
+      seed?: number;
+    };
     /** @description What a test case expects (Doc 06 §1.4.2). */
     RewardCaseExpect: {
       /** @description Flags it must not carry. */
@@ -9540,6 +9702,8 @@ export interface components {
       created_at: string;
       /** @description Who asked. */
       created_by: string;
+      /** @description The rewards ran with no sandbox: the job ran on a macOS or native Windows machine. */
+      dev_isolation: boolean;
       /**
        * Format: date-time
        * @description When it settled.
@@ -9583,6 +9747,11 @@ export interface components {
     };
     /** @description A reward version. */
     RewardVersion: {
+      /**
+       * @description The latest judge calibration against human gold labels: agreement, its 95% interval,
+       *     pairs scored, the threshold and whether it passed. A judge trains only after a pass.
+       */
+      calibration?: Record<string, never> | null;
       code?: components['schemas']['RewardCodeBundle'] | null;
       /** @description sha256 of the canonical JSON of `hash_inputs`. */
       content_sha256: string;
@@ -9606,6 +9775,11 @@ export interface components {
       id: string;
       /** @description Model versions the policy reads. */
       model_refs: string[];
+      /**
+       * @description A judge without a pinned model version scores it: the same inputs may not give the
+       *     same scores later (Doc 06 §1.6).
+       */
+      non_reproducible: boolean;
       /** @description Notes. */
       notes: string;
       /** @description The policy. */
@@ -9908,6 +10082,14 @@ export interface components {
       verdict: components['schemas']['Verdict'];
       wall_seconds?: components['schemas']['EstimateRange'] | null;
     };
+    /** @description Whether the run's rewards and workers ran without a sandbox (Doc 06 §1.8.2 `dev_isolation`). */
+    RunIsolation: {
+      /**
+       * @description An attempt ran on a macOS or native Windows machine: built-in rewards and the worker
+       *     ran as plain processes, with no sandbox.
+       */
+      dev_isolation: boolean;
+    };
     /**
      * @description Run kinds (other job kinds have no run).
      * @enum {string}
@@ -10032,7 +10214,7 @@ export interface components {
       priority?: number;
       /** @description What the job asks the scheduler for; default one trainer with one GPU. */
       resources?: Record<string, never> | null;
-      /** @description Retry rules: `{auto_tune, budgets: {CLASS: n}}`. */
+      /** @description Retry rules: `{auto_tune, budgets: {CLASS: n}}`; training defaults to `auto_tune: true`. */
       retry?: Record<string, never> | null;
       /** @description The reward version, `rwdv_…`. */
       reward_version_id?: string | null;
@@ -10288,9 +10470,16 @@ export interface components {
       | {
           /** @enum {string} */
           action: 'invite';
+          /** @description Only the person signed in with this email can use the invite. */
+          email?: string | null;
           /** Format: int32 */
           hours: number;
           role: string;
+        }
+      | {
+          /** @enum {string} */
+          action: 'withdraw';
+          invite: string;
         }
       | {
           /** @enum {string} */
@@ -10310,6 +10499,20 @@ export interface components {
           revision: number;
           transport: string;
         };
+    /** @description Doc 23 §5: a connection test with a plain-language fix. Sends no sign-in. */
+    TeamCheck: {
+      /** @description What happened and what to do. */
+      message: string;
+      /** @description The address answered as a ready MasterRL server. */
+      ok: boolean;
+      /** @description address, reach, certificate, server or ready. */
+      step: string;
+    };
+    TeamCheckRequest: {
+      address: string;
+      /** @description lan, ssh, tailscale or cloudflare_tunnel: picks the fix to suggest. */
+      transport?: string | null;
+    };
     TeamConnect: {
       address: string;
       change?: components['schemas']['TeamChange'] | null;
@@ -10317,6 +10520,8 @@ export interface components {
       history_after?: string | null;
       invite?: string | null;
       project?: string | null;
+      /** @description The owner confirmed this address in the app: trust it from now on. */
+      trust?: boolean;
     };
     TeamExperiment: {
       description?: string | null;
@@ -10340,6 +10545,19 @@ export interface components {
       name: string;
       node: string;
       transport: string;
+      /** @description The owner confirmed this address in the app. */
+      trust?: boolean;
+    };
+    /** @description An invite nobody has used yet. Only owners see these. */
+    TeamInvite: {
+      email?: string | null;
+      /**
+       * Format: int64
+       * @description Unix seconds.
+       */
+      expires: number;
+      id: string;
+      role?: string | null;
     };
     TeamJoin: {
       address: string;
@@ -10389,6 +10607,7 @@ export interface components {
       role?: string | null;
     };
     TeamOverview: {
+      invites?: components['schemas']['TeamInvite'][];
       machines: components['schemas']['TeamMachine'][];
       members: components['schemas']['TeamMember'][];
       personal: string[];
@@ -10446,6 +10665,37 @@ export interface components {
       member: string;
       name: string;
       reason: string;
+    };
+    /** @description One tensor's statistics (sampled for large tensors). */
+    TensorStats: {
+      /** Format: int64 */
+      adapter_rank?: number | null;
+      /** @description 12 histogram counts, low to high. */
+      bins: number[];
+      /**
+       * Format: double
+       * @description Distance from the base version, when there is one.
+       */
+      change?: number | null;
+      /** Format: double */
+      count: number;
+      /** Format: double */
+      max: number;
+      /** Format: double */
+      mean: number;
+      /** Format: double */
+      min: number;
+      name: string;
+      /** Format: double */
+      norm: number;
+      sampled: boolean;
+      /** Format: double */
+      samples: number;
+      shape?: number[];
+      /** Format: double */
+      sparsity: number;
+      /** Format: double */
+      std: number;
     };
     /** @description One timeline entry: an outbox event of the run's job or one of its attempts. */
     TimelineEntry: {
@@ -10506,6 +10756,24 @@ export interface components {
       prefix: string;
       /** @description Scopes. */
       scopes: string[];
+    };
+    ToolCatalog: {
+      /** @description `tool-api/v1`. */
+      schema_version: string;
+      tools: components['schemas']['ToolSpec'][];
+    };
+    /** @description One tool of the P09 `tool-api/v1` catalog. */
+    ToolSpec: {
+      description: string;
+      input_schema: {
+        [key: string]: unknown;
+      };
+      name: string;
+      output_schema?: {
+        [key: string]: unknown;
+      } | null;
+      /** @description `read_only`, `plan`, `compute` or `important`. */
+      risk: string;
     };
     /** @description A verified upload and download, including the multipart path. */
     TransferCheck: {
@@ -10626,10 +10894,62 @@ export interface components {
      * @enum {string}
      */
     Verdict: 'fits' | 'tight' | 'does_not_fit' | 'unknown';
+    /** @description The cached inspection of one version. */
+    WeightInspection: {
+      /** @description `job_…`. */
+      job_id?: string | null;
+      /** @description `NEW` when never inspected, else the inspection job's state. */
+      state: string;
+      stats?: components['schemas']['WeightStats'] | null;
+    };
+    /** @description The version list, or with `version` that version's inspection (`WeightInspection` fields). */
+    WeightLabView: {
+      job_id?: string | null;
+      state?: string | null;
+      stats?: components['schemas']['WeightStats'] | null;
+      versions?: components['schemas']['WeightVersion'][] | null;
+    };
     WeightRequest: {
-      control?: Record<string, never> | null;
+      /** @description Weight Control settings: `method`, `ratio`, `other`, `layers`. Leave out to inspect. */
+      control?: {
+        [key: string]: unknown;
+      } | null;
       id: string;
       model_version_id: string;
+    };
+    /** @description The job or new version a Weight Lab request started. */
+    WeightStarted: {
+      /** @description The inspection job, `job_…`. */
+      job_id?: string | null;
+      /** @description The new `EXPERIMENTAL` version, `mv_…`. */
+      model_version_id?: string | null;
+    };
+    WeightStats: {
+      /** Format: int64 */
+      parameters: number;
+      sampled: boolean;
+      tensors: components['schemas']['TensorStats'][];
+    };
+    /** @description A model version as Weight Lab lists it. */
+    WeightVersion: {
+      /** @description The version it was made from, `mv_…`. */
+      base?: string | null;
+      /** @description The Weight Control settings that made it, if any. */
+      control?: {
+        [key: string]: unknown;
+      } | null;
+      /** @description `mv_…`. */
+      id: string;
+      /** @description `full_weights` or `adapter`. */
+      kind?: string | null;
+      name: string;
+      /** Format: int32 */
+      seq: number;
+      stage: string;
+      state: string;
+    };
+    WeightVersions: {
+      versions: components['schemas']['WeightVersion'][];
     };
     /** @description A workspace. */
     Workspace: {
@@ -13643,42 +13963,6 @@ export interface operations {
       };
     };
   };
-  gguf_export_model: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        /** @description Full model version. */
-        mv: string;
-      };
-      cookie?: never;
-    };
-    requestBody: {
-      content: {
-        'application/json': components['schemas']['GgufExport'];
-      };
-    };
-    responses: {
-      /** @description Inference-only export job. */
-      202: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['Job'];
-        };
-      };
-      /** @description The source cannot be converted. */
-      409: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['Problem'];
-        };
-      };
-    };
-  };
   plan_guided: {
     parameters: {
       query?: never;
@@ -15896,7 +16180,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/json': Record<string, never>;
+          'application/json': components['schemas']['ExperimentSessions'];
         };
       };
     };
@@ -15916,12 +16200,15 @@ export interface operations {
       };
     };
     responses: {
+      /** @description The action's result: the session id, a tool result or the report */
       200: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          'application/json': Record<string, never>;
+          'application/json': {
+            [key: string]: unknown;
+          };
         };
       };
     };
@@ -16146,7 +16433,9 @@ export interface operations {
     };
     requestBody: {
       content: {
-        'application/json': Record<string, never>;
+        'application/json': {
+          [key: string]: unknown;
+        };
       };
     };
     responses: {
@@ -16155,7 +16444,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/json': Record<string, never>;
+          'application/json': components['schemas']['McpResponse'];
         };
       };
       /** @description Notification received. */
@@ -16980,7 +17269,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/json': Record<string, never>;
+          'application/json': components['schemas']['ToolCatalog'];
         };
       };
     };
@@ -17000,12 +17289,15 @@ export interface operations {
       };
     };
     responses: {
+      /** @description The tool's result, shaped by its output_schema in the catalog */
       200: {
         headers: {
           [name: string]: unknown;
         };
         content: {
-          'application/json': Record<string, never>;
+          'application/json': {
+            [key: string]: unknown;
+          };
         };
       };
     };
@@ -17028,7 +17320,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/json': Record<string, never>;
+          'application/json': components['schemas']['WeightLabView'];
         };
       };
     };
@@ -17053,7 +17345,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/json': Record<string, never>;
+          'application/json': components['schemas']['WeightStarted'];
         };
       };
     };
@@ -17635,6 +17927,51 @@ export interface operations {
       };
       /** @description No such reward version. */
       404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Problem'];
+        };
+      };
+    };
+  };
+  calibrate_reward_version: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description Reward version id, `rwdv_…`. */
+        rwdv: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['RewardCalibrationRequest'];
+      };
+    };
+    responses: {
+      /** @description The calibration started. When it ends, the version's `calibration` holds the agreement with the human choices and whether it passed; a judge trains only after a pass. */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['RewardReport'];
+        };
+      };
+      /** @description No such reward version. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Problem'];
+        };
+      };
+      /** @description The gold set is not a human pairwise feedback export of this project (MRL-RWD-922), or `n` is out of range (MRL-VAL-*). */
+      422: {
         headers: {
           [name: string]: unknown;
         };
@@ -18567,6 +18904,43 @@ export interface operations {
         content: {
           'application/json': components['schemas']['RunConfig'];
         };
+      };
+    };
+  };
+  get_run_isolation: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        run: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['RunIsolation'];
+        };
+      };
+      /** @description You cannot read this run */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/problem+json': components['schemas']['Problem'];
+        };
+      };
+      /** @description No such run */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
       };
     };
   };
@@ -19510,6 +19884,30 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['TeamOverview'];
+        };
+      };
+    };
+  };
+  team_check: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['TeamCheckRequest'];
+      };
+    };
+    responses: {
+      /** @description Connection test result */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['TeamCheck'];
         };
       };
     };

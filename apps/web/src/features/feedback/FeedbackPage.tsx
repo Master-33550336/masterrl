@@ -2,15 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Button, PageHeader } from '@mrl/ui';
 import { mrl } from '../../app/session';
-import {
-  Failure,
-  Field,
-  Project,
-  formValue,
-  linkClass,
-  panel,
-  recordHref,
-} from '../models/registry-ui';
+import { Failure, Field, Project, formValue, linkClass, panel, recordHref } from '../../app/shared';
 import { submitOnce, useRegistrySubmission } from '../models/submission';
 import { control } from '../providers/shared';
 

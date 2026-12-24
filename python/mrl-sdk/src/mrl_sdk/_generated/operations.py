@@ -106,6 +106,14 @@ OPERATIONS: dict[str, Operation] = {
         ("Idempotency-Key",),
         True,
     ),
+    "calibrate_reward_version": Operation(
+        "POST",
+        "/api/v1/reward-versions/{rwdv}:calibrate",
+        ("rwdv",),
+        (),
+        (),
+        True,
+    ),
     "callback": Operation(
         "POST",
         "/api/v1/auth/callback",
@@ -932,6 +940,14 @@ OPERATIONS: dict[str, Operation] = {
         (),
         False,
     ),
+    "get_run_isolation": Operation(
+        "GET",
+        "/api/v1/runs/{run}/isolation",
+        ("run",),
+        (),
+        (),
+        False,
+    ),
     "get_run_resources": Operation(
         "GET",
         "/api/v1/runs/{run}/resources",
@@ -985,14 +1001,6 @@ OPERATIONS: dict[str, Operation] = {
         (),
         (),
         False,
-    ),
-    "gguf_export_model": Operation(
-        "POST",
-        "/api/v1/gguf/{mv}/exports",
-        ("mv",),
-        (),
-        (),
-        True,
     ),
     "healthz": Operation(
         "GET",
@@ -2086,6 +2094,14 @@ OPERATIONS: dict[str, Operation] = {
         ("prj",),
         (),
         ("Idempotency-Key",),
+        True,
+    ),
+    "team_check": Operation(
+        "POST",
+        "/api/v1/team/check",
+        (),
+        (),
+        (),
         True,
     ),
     "team_desktop": Operation(

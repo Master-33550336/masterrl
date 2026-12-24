@@ -95,7 +95,7 @@ pub struct RunSubmission {
     /// Higher runs first, −1000 to 1000 (default 0).
     #[serde(default)]
     pub priority: i32,
-    /// Retry rules: `{auto_tune, budgets: {CLASS: n}}`.
+    /// Retry rules: `{auto_tune, budgets: {CLASS: n}}`; training defaults to `auto_tune: true`.
     #[serde(default)]
     #[schema(value_type = Option<Object>)]
     pub retry: Option<RetryRules>,
@@ -983,6 +983,16 @@ pub(crate) async fn submit_claimed(
     .bind(scope.estimate_id)
     .execute(&mut *tx)
     .await?;
+    if sub.kind == RunKind::Train {
+        link_training_inputs(
+            &mut tx,
+            org,
+            run_id,
+            sub.base_model_version_id.as_uuid(),
+            &spec.dataset_version_ids,
+        )
+        .await?;
+    }
     let job = JobTransitions::create(
         &mut tx,
         &NewJob {
@@ -994,8 +1004,13 @@ pub(crate) async fn submit_claimed(
             subject_ref: None,
             priority: sub.priority,
             resource_request,
-            retry_policy: serde_json::to_value(sub.retry.clone().unwrap_or_default())
-                .unwrap_or_else(|_| json!({})),
+            // Doc 24 §6: by default a training run retries an out-of-memory failure with the
+            // Guardian's safety settings (its 2-try OOM budget); `auto_tune: false` opts out.
+            retry_policy: serde_json::to_value(sub.retry.clone().unwrap_or(RetryRules {
+                auto_tune: sub.kind == RunKind::Train,
+                ..RetryRules::default()
+            }))
+            .unwrap_or_else(|_| json!({})),
             max_runtime_seconds: sub.max_runtime_seconds,
             created_by: who.clone(),
         },
@@ -1053,6 +1068,28 @@ pub(crate) async fn submit_claimed(
         .await?
         .ok_or_else(|| JobsError::not_found("run"))?;
     Ok(created(&row))
+}
+
+/// Lineage of a new training run (Doc 08 §3.4): `run trained_on dsv` for every pinned
+/// dataset version and `run trained_on mv` for the base model, in the submit transaction.
+pub(crate) async fn link_training_inputs(
+    tx: &mut crate::db::Tx,
+    org: Uuid,
+    run: Uuid,
+    base: Uuid,
+    datasets: &[Uuid],
+) -> Result<(), JobsError> {
+    use crate::modules::lineage::{LineageWriter, NodeRef, Relation};
+    let graph = scope::org_text(org).unwrap_or_else(|| artifacts::LOCAL_ORG.to_owned());
+    let from = NodeRef::new("run", run);
+    let inputs = datasets
+        .iter()
+        .map(|d| NodeRef::new("dsv", *d))
+        .chain([NodeRef::new("mv", base)]);
+    for to in inputs {
+        LineageWriter::link(tx, &graph, from, Relation::TrainedOn, to).await?;
+    }
+    Ok(())
 }
 
 /// `GET /projects/{prj}/runs`

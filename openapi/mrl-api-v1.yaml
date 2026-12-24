@@ -2388,37 +2388,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Problem'
-  /api/v1/gguf/{mv}/exports:
-    post:
-      tags:
-      - models
-      operationId: gguf_export_model
-      parameters:
-      - name: mv
-        in: path
-        description: Full model version.
-        required: true
-        schema:
-          type: string
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/GgufExport'
-        required: true
-      responses:
-        '202':
-          description: Inference-only export job.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Job'
-        '409':
-          description: The source cannot be converted.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Problem'
   /api/v1/guided/plan:
     post:
       tags:
@@ -4294,7 +4263,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
+                $ref: '#/components/schemas/ExperimentSessions'
     post:
       tags:
       - weightlab
@@ -4313,10 +4282,14 @@ paths:
         required: true
       responses:
         '200':
+          description: 'The action''s result: the session id, a tool result or the report'
           content:
             application/json:
               schema:
                 type: object
+                additionalProperties: {}
+                propertyNames:
+                  type: string
   /api/v1/projects/{prj}/experiments:
     get:
       tags:
@@ -4521,13 +4494,16 @@ paths:
           application/json:
             schema:
               type: object
+              additionalProperties: {}
+              propertyNames:
+                type: string
         required: true
       responses:
         '200':
           content:
             application/json:
               schema:
-                type: object
+                $ref: '#/components/schemas/McpResponse'
         '202':
           description: Notification received.
   /api/v1/projects/{prj}/models:
@@ -5281,7 +5257,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
+                $ref: '#/components/schemas/ToolCatalog'
     post:
       tags:
       - weightlab
@@ -5300,10 +5276,14 @@ paths:
         required: true
       responses:
         '200':
+          description: The tool's result, shaped by its output_schema in the catalog
           content:
             application/json:
               schema:
                 type: object
+                additionalProperties: {}
+                propertyNames:
+                  type: string
   /api/v1/projects/{prj}/weight-lab:
     get:
       tags:
@@ -5325,7 +5305,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
+                $ref: '#/components/schemas/WeightLabView'
     post:
       tags:
       - weightlab
@@ -5347,7 +5327,7 @@ paths:
           content:
             application/json:
               schema:
-                type: object
+                $ref: '#/components/schemas/WeightStarted'
   /api/v1/promotions/{prm}:
     get:
       tags:
@@ -5862,6 +5842,43 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Problem'
+  /api/v1/reward-versions/{rwdv}:calibrate:
+    post:
+      tags:
+      - rewards
+      operationId: calibrate_reward_version
+      parameters:
+      - name: rwdv
+        in: path
+        description: Reward version id, `rwdv_…`.
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RewardCalibrationRequest'
+        required: true
+      responses:
+        '202':
+          description: The calibration started. When it ends, the version's `calibration` holds the agreement with the human choices and whether it passed; a judge trains only after a pass.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RewardReport'
+        '404':
+          description: No such reward version.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: The gold set is not a human pairwise feedback export of this project (MRL-RWD-922), or `n` is out of range (MRL-VAL-*).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/reward-versions/{rwdv}:deprecate:
     post:
       tags:
@@ -6262,6 +6279,31 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/RunConfig'
+  /api/v1/runs/{run}/isolation:
+    get:
+      tags:
+      - rl
+      operationId: get_run_isolation
+      parameters:
+      - name: run
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RunIsolation'
+        '403':
+          description: You cannot read this run
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: No such run
   /api/v1/runs/{run}/logs:
     get:
       tags:
@@ -7302,6 +7344,24 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SyncStatus'
+  /api/v1/team/check:
+    post:
+      tags:
+      - team
+      operationId: team_check
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TeamCheckRequest'
+        required: true
+      responses:
+        '200':
+          description: Connection test result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TeamCheck'
   /api/v1/team/desktop:
     post:
       tags:
@@ -8378,7 +8438,7 @@ components:
             $ref: '#/components/schemas/EvalMetricSpec'
           description: |-
             1–8 metrics: built-ins, `script` (the scoring script) or `reward`
-            (`params.reward_version_id`). `judge` is refused until model providers exist.
+            (`params.reward_version_id`). `judge` is refused: AI-judge evals are not in 1.0.
         primary_metric:
           type:
           - string
@@ -8672,6 +8732,8 @@ components:
       - precision
       - enabled_hardware
       - problems
+      - family
+      - requires
       properties:
         algorithm:
           type: string
@@ -8687,6 +8749,9 @@ components:
         engine:
           type: string
           description: Engine name.
+        family:
+          type: string
+          description: '`supervised`, `preference`, `rl`, `distillation` or `pretraining` (from `requires`).'
         maturity:
           type: string
           description: stable, beta or experimental.
@@ -8700,6 +8765,9 @@ components:
           items:
             $ref: '#/components/schemas/CapabilityProblem'
           description: Why it can't run.
+        requires:
+          $ref: '#/components/schemas/CapabilityRequires'
+          description: What the method needs, from the manifest's `requires`.
         runnable:
           type: boolean
           description: True when nothing stops it (settings are checked when you submit).
@@ -8750,6 +8818,29 @@ components:
           items:
             $ref: '#/components/schemas/CapabilityItem'
           description: Every method of every live engine version.
+    CapabilityRequires:
+      type: object
+      description: What a method needs (manifest `requires`).
+      required:
+      - dataset_schemas
+      - reward
+      - reference
+      - teacher
+      properties:
+        dataset_schemas:
+          type: array
+          items:
+            type: string
+          description: Training dataset schemas it accepts, like `rl.prompt.v1`.
+        reference:
+          type: string
+          description: 'Reference model: `required`, `optional` or `none`.'
+        reward:
+          type: string
+          description: 'Reward: `required`, `optional` or `none`.'
+        teacher:
+          type: string
+          description: 'Teacher model: `required` or `none`.'
     Check:
       type: object
       description: One step of a connection test.
@@ -9014,7 +9105,7 @@ components:
           - integer
           - 'null'
           format: int32
-          description: Attempt lease length, 10–3600 s (default 90).
+          description: Attempt lease length, 10–3600 s (default 120; 600 for cloud_vm pools, Doc 20 item 12).
           minimum: 0
         flags:
           type: array
@@ -11324,6 +11415,9 @@ components:
       properties:
         arguments:
           type: object
+          additionalProperties: {}
+          propertyNames:
+            type: string
         id:
           type: string
         name:
@@ -11344,12 +11438,18 @@ components:
           - string
           - 'null'
         plan:
-          type:
-          - object
-          - 'null'
+          oneOf:
+          - $ref: '#/components/schemas/ExperimentPlan'
+          - type: 'null'
         session:
           type: string
       additionalProperties: false
+    ExperimentMode:
+      type: string
+      enum:
+      - auto_review
+      - full_permission
+      - ask_every_time
     ExperimentPatch:
       type: object
       description: '`PATCH /experiments/{exp}` body; absent fields stay as they are.'
@@ -11372,6 +11472,128 @@ components:
             type: string
           description: New labels (replace the old ones).
       additionalProperties: false
+    ExperimentPlan:
+      type: object
+      description: A session's goal, search space and hard limits (Doc 27 §4.2–4.3). Fixed once opened.
+      required:
+      - goal
+      - variables
+      - success
+      - guards
+      - max_runs
+      - max_gpu_hours
+      - wall_seconds
+      - machines
+      - providers
+      - max_spend
+      properties:
+        auto:
+          type: boolean
+          description: 'Doc 27 §4.2: the AI runs the plan on its own (see `runner`).'
+        benchmark:
+          type:
+          - string
+          - 'null'
+        datasets:
+          type: array
+          items:
+            type: string
+        goal:
+          type: string
+        guards:
+          type: array
+          items:
+            type: string
+        machines:
+          type: array
+          items:
+            type: string
+        max_gpu_hours:
+          type: number
+          format: double
+        max_runs:
+          type: integer
+          format: int32
+        max_spend:
+          type: number
+          format: double
+        mode:
+          $ref: '#/components/schemas/ExperimentMode'
+        providers:
+          type: array
+          items:
+            type: string
+        rewards:
+          type: array
+          items:
+            type: string
+          description: Reward versions RL trials may use, like `datasets`.
+        success:
+          type: string
+        template:
+          type:
+          - object
+          - 'null'
+          description: A Weight Control (`model_version_id`, `control`) or a run submission (`config`).
+          additionalProperties: {}
+          propertyNames:
+            type: string
+        variables:
+          type: object
+          description: Each searched setting's `[min, max]`.
+          additionalProperties:
+            type: array
+            items:
+              type: number
+              format: double
+          propertyNames:
+            type: string
+        wall_seconds:
+          type: integer
+          format: int32
+      additionalProperties: false
+    ExperimentSession:
+      type: object
+      required:
+      - id
+      - plan
+      - runs
+      - gpu_seconds
+      - spend
+      - deadline
+      - stopped
+      - journal
+      properties:
+        deadline:
+          type: string
+        gpu_seconds:
+          type: integer
+          format: int64
+        id:
+          type: string
+        journal:
+          type: array
+          items:
+            $ref: '#/components/schemas/JournalEntry'
+        plan:
+          $ref: '#/components/schemas/ExperimentPlan'
+        runs:
+          type: integer
+          format: int32
+        spend:
+          type: number
+          format: double
+        stopped:
+          type: boolean
+    ExperimentSessions:
+      type: object
+      required:
+      - sessions
+      properties:
+        sessions:
+          type: array
+          items:
+            $ref: '#/components/schemas/ExperimentSession'
     ExportModel:
       type: object
       description: '`POST /model-versions/{mv}:export` body.'
@@ -11380,7 +11602,10 @@ components:
           type:
           - string
           - 'null'
-          description: '`hf-safetensors` (the default; others answer MRL-MODEL-261 in this release).'
+          description: |-
+            `hf-safetensors` (the default), or `gguf-f16`, `gguf-q8_0`, `gguf-q4_0` for an
+            inference-only GGUF artifact (a READY full Llama version, target left out). Others
+            answer MRL-MODEL-261.
         target:
           $ref: '#/components/schemas/ExportTarget'
           description: Where it goes.
@@ -12277,20 +12502,6 @@ components:
         path:
           type: string
           description: JSON Pointer to the field, like `/config/peft/r`.
-    GgufExport:
-      type: object
-      required:
-      - format
-      properties:
-        format:
-          $ref: '#/components/schemas/GgufFormat'
-      additionalProperties: false
-    GgufFormat:
-      type: string
-      enum:
-      - f16
-      - q8_0
-      - q4_0
     GpuView:
       type: object
       description: A GPU and its latest reading.
@@ -12520,6 +12731,13 @@ components:
         project_id:
           type: string
           description: Project that owns the training inputs.
+        reward_version_id:
+          type:
+          - string
+          - 'null'
+          description: |-
+            A published reward version (`rwdv_…`) for goals that learn from a reward.
+            Plans are checked, and their submissions built, with it attached.
       additionalProperties: false
     GuidedPlanResponse:
       type: object
@@ -12798,6 +13016,52 @@ components:
           format: int32
           description: New priority, −1000 to 1000. Higher runs first.
       additionalProperties: false
+    JournalEntry:
+      type: object
+      description: 'One journal step: a tool request, its approval state and its outcome.'
+      required:
+      - id
+      - tool
+      - arguments
+      - reason
+      - state
+      - at
+      - requested_by
+      properties:
+        approved_at:
+          type:
+          - string
+          - 'null'
+        arguments:
+          type: object
+          additionalProperties: {}
+          propertyNames:
+            type: string
+        at:
+          type: string
+        decided_by:
+          type:
+          - string
+          - 'null'
+        id:
+          type: string
+        reason:
+          type: string
+        requested_by:
+          type: string
+        result:
+          type:
+          - object
+          - 'null'
+          description: The tool's result, or `{error, status, message}` when it failed.
+          additionalProperties: {}
+          propertyNames:
+            type: string
+        state:
+          type: string
+          description: '`pending`, `declined`, `reserved`, `done` or `failed`.'
+        tool:
+          type: string
     Lifecycle:
       type: string
       description: Node lifecycle (Doc 04 PBC-04-5).
@@ -13855,6 +14119,42 @@ components:
           description: SSH port.
           minimum: 0
       additionalProperties: false
+    McpError:
+      type: object
+      description: A JSON-RPC 2.0 error.
+      required:
+      - code
+      - message
+      properties:
+        code:
+          type: integer
+          format: int32
+        message:
+          type: string
+    McpResponse:
+      type: object
+      description: 'A JSON-RPC 2.0 response: `result` or `error`.'
+      required:
+      - jsonrpc
+      - id
+      properties:
+        error:
+          oneOf:
+          - $ref: '#/components/schemas/McpError'
+          - type: 'null'
+        id:
+          type: string
+          description: The request's id, a string or a number.
+        jsonrpc:
+          type: string
+          description: '`2.0`.'
+        result:
+          type:
+          - object
+          - 'null'
+          additionalProperties: {}
+          propertyNames:
+            type: string
     Me:
       type: object
       description: The caller.
@@ -16195,6 +16495,7 @@ components:
             - request
             - created_by
             - created_at
+            - dev_isolation
             properties:
               artifact_id:
                 type:
@@ -16208,6 +16509,9 @@ components:
               created_by:
                 type: string
                 description: Who asked.
+              dev_isolation:
+                type: boolean
+                description: 'The rewards ran with no sandbox: the job ran on a macOS or native Windows machine.'
               finished_at:
                 type:
                 - string
@@ -16635,6 +16939,7 @@ components:
             $ref: '#/components/schemas/PlaygroundMessage'
         session_id:
           type: string
+          description: '`dep_…`.'
         temperature:
           type:
           - number
@@ -16726,6 +17031,7 @@ components:
           type: string
         id:
           type: string
+          description: '`dep_…`.'
         idle_minutes:
           type: integer
           format: int32
@@ -16772,6 +17078,7 @@ components:
           type: string
         id:
           type: string
+          description: A fresh `dep_…` id chosen by the client (makes the start retry-safe).
         idle_minutes:
           type:
           - integer
@@ -16789,6 +17096,7 @@ components:
       properties:
         id:
           type: string
+          description: '`dep_…`.'
     PlaygroundToken:
       type: object
       required:
@@ -18082,6 +18390,28 @@ components:
           type: integer
           format: int64
           description: The copy used.
+    RewardCalibrationRequest:
+      type: object
+      description: '`POST /reward-versions/{rwdv}:calibrate`.'
+      required:
+      - dataset_version_id
+      properties:
+        dataset_version_id:
+          type: string
+          description: |-
+            The human gold set, `dsv_…`: a pairwise feedback export of this project that kept
+            human labels only. Its rows have `prompt`, `chosen` and `rejected`.
+        n:
+          type: integer
+          format: int32
+          description: Gold pairs drawn at random (with `seed`); each scores two answers.
+          minimum: 0
+        seed:
+          type: integer
+          format: int64
+          description: Seed for drawing pairs.
+          minimum: 0
+      additionalProperties: false
     RewardCaseExpect:
       type: object
       description: What a test case expects (Doc 06 §1.4.2).
@@ -18397,6 +18727,7 @@ components:
       - request
       - created_by
       - created_at
+      - dev_isolation
       properties:
         artifact_id:
           type:
@@ -18410,6 +18741,9 @@ components:
         created_by:
           type: string
           description: Who asked.
+        dev_isolation:
+          type: boolean
+          description: 'The rewards ran with no sandbox: the job ran on a macOS or native Windows machine.'
         finished_at:
           type:
           - string
@@ -18493,10 +18827,18 @@ components:
       - model_refs
       - notes
       - publishable
+      - non_reproducible
       - test_cases
       - created_by
       - created_at
       properties:
+        calibration:
+          type:
+          - object
+          - 'null'
+          description: |-
+            The latest judge calibration against human gold labels: agreement, its 95% interval,
+            pairs scored, the threshold and whether it passed. A judge trains only after a pass.
         code:
           oneOf:
           - $ref: '#/components/schemas/RewardCodeBundle'
@@ -18534,6 +18876,11 @@ components:
           items:
             type: string
           description: Model versions the policy reads.
+        non_reproducible:
+          type: boolean
+          description: |-
+            A judge without a pinned model version scores it: the same inputs may not give the
+            same scores later (Doc 06 §1.6).
         notes:
           type: string
           description: Notes.
@@ -19129,6 +19476,17 @@ components:
           - $ref: '#/components/schemas/EstimateRange'
             description: Wall time, seconds.
           - type: 'null'
+    RunIsolation:
+      type: object
+      description: Whether the run's rewards and workers ran without a sandbox (Doc 06 §1.8.2 `dev_isolation`).
+      required:
+      - dev_isolation
+      properties:
+        dev_isolation:
+          type: boolean
+          description: |-
+            An attempt ran on a macOS or native Windows machine: built-in rewards and the worker
+            ran as plain processes, with no sandbox.
     RunKind:
       type: string
       description: Run kinds (other job kinds have no run).
@@ -19356,7 +19714,7 @@ components:
           type:
           - object
           - 'null'
-          description: 'Retry rules: `{auto_tune, budgets: {CLASS: n}}`.'
+          description: 'Retry rules: `{auto_tune, budgets: {CLASS: n}}`; training defaults to `auto_tune: true`.'
         reward_version_id:
           type:
           - string
@@ -19847,11 +20205,28 @@ components:
             type: string
             enum:
             - invite
+          email:
+            type:
+            - string
+            - 'null'
+            description: Only the person signed in with this email can use the invite.
           hours:
             type: integer
             format: int32
             minimum: 0
           role:
+            type: string
+      - type: object
+        description: Withdraw an unused invite.
+        required:
+        - invite
+        - action
+        properties:
+          action:
+            type: string
+            enum:
+            - withdraw
+          invite:
             type: string
       - type: object
         required:
@@ -19899,6 +20274,36 @@ components:
             format: int64
           transport:
             type: string
+    TeamCheck:
+      type: object
+      description: 'Doc 23 §5: a connection test with a plain-language fix. Sends no sign-in.'
+      required:
+      - ok
+      - step
+      - message
+      properties:
+        message:
+          type: string
+          description: What happened and what to do.
+        ok:
+          type: boolean
+          description: The address answered as a ready MasterRL server.
+        step:
+          type: string
+          description: address, reach, certificate, server or ready.
+    TeamCheckRequest:
+      type: object
+      required:
+      - address
+      properties:
+        address:
+          type: string
+        transport:
+          type:
+          - string
+          - 'null'
+          description: 'lan, ssh, tailscale or cloudflare_tunnel: picks the fix to suggest.'
+      additionalProperties: false
     TeamConnect:
       type: object
       required:
@@ -19923,6 +20328,9 @@ components:
           type:
           - string
           - 'null'
+        trust:
+          type: boolean
+          description: 'The owner confirmed this address in the app: trust it from now on.'
       additionalProperties: false
     TeamExperiment:
       type: object
@@ -19990,7 +20398,31 @@ components:
           type: string
         transport:
           type: string
+        trust:
+          type: boolean
+          description: The owner confirmed this address in the app.
       additionalProperties: false
+    TeamInvite:
+      type: object
+      description: An invite nobody has used yet. Only owners see these.
+      required:
+      - id
+      - expires
+      properties:
+        email:
+          type:
+          - string
+          - 'null'
+        expires:
+          type: integer
+          format: int64
+          description: Unix seconds.
+        id:
+          type: string
+        role:
+          type:
+          - string
+          - 'null'
     TeamJoin:
       type: object
       required:
@@ -20096,6 +20528,10 @@ components:
       - queue
       - usage
       properties:
+        invites:
+          type: array
+          items:
+            $ref: '#/components/schemas/TeamInvite'
         machines:
           type: array
           items:
@@ -20267,6 +20703,75 @@ components:
           type: string
         reason:
           type: string
+    TensorStats:
+      type: object
+      description: One tensor's statistics (sampled for large tensors).
+      required:
+      - name
+      - count
+      - samples
+      - sampled
+      - norm
+      - mean
+      - std
+      - sparsity
+      - bins
+      - min
+      - max
+      properties:
+        adapter_rank:
+          type:
+          - integer
+          - 'null'
+          format: int64
+          minimum: 0
+        bins:
+          type: array
+          items:
+            type: integer
+            format: int64
+            minimum: 0
+          description: 12 histogram counts, low to high.
+        change:
+          type:
+          - number
+          - 'null'
+          format: double
+          description: Distance from the base version, when there is one.
+        count:
+          type: number
+          format: double
+        max:
+          type: number
+          format: double
+        mean:
+          type: number
+          format: double
+        min:
+          type: number
+          format: double
+        name:
+          type: string
+        norm:
+          type: number
+          format: double
+        sampled:
+          type: boolean
+        samples:
+          type: number
+          format: double
+        shape:
+          type: array
+          items:
+            type: integer
+            format: int64
+            minimum: 0
+        sparsity:
+          type: number
+          format: double
+        std:
+          type: number
+          format: double
     TimelineEntry:
       type: object
       description: 'One timeline entry: an outbox event of the run''s job or one of its attempts.'
@@ -20362,6 +20867,47 @@ components:
           items:
             type: string
           description: Scopes.
+    ToolCatalog:
+      type: object
+      required:
+      - schema_version
+      - tools
+      properties:
+        schema_version:
+          type: string
+          description: '`tool-api/v1`.'
+        tools:
+          type: array
+          items:
+            $ref: '#/components/schemas/ToolSpec'
+    ToolSpec:
+      type: object
+      description: One tool of the P09 `tool-api/v1` catalog.
+      required:
+      - name
+      - description
+      - risk
+      - input_schema
+      properties:
+        description:
+          type: string
+        input_schema:
+          type: object
+          additionalProperties: {}
+          propertyNames:
+            type: string
+        name:
+          type: string
+        output_schema:
+          type:
+          - object
+          - 'null'
+          additionalProperties: {}
+          propertyNames:
+            type: string
+        risk:
+          type: string
+          description: '`read_only`, `plan`, `compute` or `important`.'
     TransferCheck:
       type: object
       description: A verified upload and download, including the multipart path.
@@ -20577,6 +21123,46 @@ components:
       - tight
       - does_not_fit
       - unknown
+    WeightInspection:
+      type: object
+      description: The cached inspection of one version.
+      required:
+      - state
+      properties:
+        job_id:
+          type:
+          - string
+          - 'null'
+          description: '`job_…`.'
+        state:
+          type: string
+          description: '`NEW` when never inspected, else the inspection job''s state.'
+        stats:
+          oneOf:
+          - $ref: '#/components/schemas/WeightStats'
+          - type: 'null'
+    WeightLabView:
+      type: object
+      description: The version list, or with `version` that version's inspection (`WeightInspection` fields).
+      properties:
+        job_id:
+          type:
+          - string
+          - 'null'
+        state:
+          type:
+          - string
+          - 'null'
+        stats:
+          oneOf:
+          - $ref: '#/components/schemas/WeightStats'
+          - type: 'null'
+        versions:
+          type:
+          - array
+          - 'null'
+          items:
+            $ref: '#/components/schemas/WeightVersion'
     WeightRequest:
       type: object
       required:
@@ -20587,11 +21173,95 @@ components:
           type:
           - object
           - 'null'
+          description: 'Weight Control settings: `method`, `ratio`, `other`, `layers`. Leave out to inspect.'
+          additionalProperties: {}
+          propertyNames:
+            type: string
         id:
           type: string
         model_version_id:
           type: string
       additionalProperties: false
+    WeightStarted:
+      type: object
+      description: The job or new version a Weight Lab request started.
+      properties:
+        job_id:
+          type:
+          - string
+          - 'null'
+          description: The inspection job, `job_…`.
+        model_version_id:
+          type:
+          - string
+          - 'null'
+          description: The new `EXPERIMENTAL` version, `mv_…`.
+    WeightStats:
+      type: object
+      required:
+      - parameters
+      - sampled
+      - tensors
+      properties:
+        parameters:
+          type: integer
+          format: int64
+          minimum: 0
+        sampled:
+          type: boolean
+        tensors:
+          type: array
+          items:
+            $ref: '#/components/schemas/TensorStats'
+    WeightVersion:
+      type: object
+      description: A model version as Weight Lab lists it.
+      required:
+      - id
+      - name
+      - seq
+      - state
+      - stage
+      properties:
+        base:
+          type:
+          - string
+          - 'null'
+          description: The version it was made from, `mv_…`.
+        control:
+          type:
+          - object
+          - 'null'
+          description: The Weight Control settings that made it, if any.
+          additionalProperties: {}
+          propertyNames:
+            type: string
+        id:
+          type: string
+          description: '`mv_…`.'
+        kind:
+          type:
+          - string
+          - 'null'
+          description: '`full_weights` or `adapter`.'
+        name:
+          type: string
+        seq:
+          type: integer
+          format: int32
+        stage:
+          type: string
+        state:
+          type: string
+    WeightVersions:
+      type: object
+      required:
+      - versions
+      properties:
+        versions:
+          type: array
+          items:
+            $ref: '#/components/schemas/WeightVersion'
     Workspace:
       type: object
       description: A workspace.

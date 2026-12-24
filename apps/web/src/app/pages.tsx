@@ -15,6 +15,7 @@ import {
 import type { NavEntry } from './nav.registry';
 import { setPrefs, usePrefs } from './prefs';
 import { useCurrentScope } from './scopes';
+import { NewProjectButton } from './shared';
 import { settingsSections } from './settings-sections.registry';
 
 export const themeOptions = [
@@ -64,18 +65,25 @@ export function HomePage({ nav }: { nav: readonly NavEntry[] }) {
           onRetry={() => void query.refetch()}
           isEmpty={(tree) => tree.orgs.length === 0}
           empty={{
-            title: 'No projects yet',
-            description: 'Ask an admin to add you to a workspace, or create your first project.',
+            title: 'No workspace yet',
+            description: 'Ask an admin to add you to a workspace, then create a project there.',
           }}
         >
           {() => (
-            <KeyValueList
-              items={[
-                { key: 'Organization', value: current.org?.name ?? 'None' },
-                { key: 'Workspace', value: current.workspace?.name ?? 'None' },
-                { key: 'Project', value: current.project?.name ?? 'None yet' },
-              ]}
-            />
+            <>
+              <KeyValueList
+                items={[
+                  { key: 'Organization', value: current.org?.name ?? 'None' },
+                  { key: 'Workspace', value: current.workspace?.name ?? 'None' },
+                  { key: 'Project', value: current.project?.name ?? 'None yet' },
+                ]}
+              />
+              {!current.project && (
+                <div className="mt-3">
+                  <NewProjectButton />
+                </div>
+              )}
+            </>
           )}
         </AsyncView>
       </section>
@@ -87,7 +95,7 @@ export function HomePage({ nav }: { nav: readonly NavEntry[] }) {
           <EmptyState
             icon="grid"
             title="Nothing to show yet"
-            description="Summaries of your runs, data and machines appear here as those parts of the app are added."
+            description="Open a page from the menu on the left to start."
           />
         ) : (
           <div className="grid gap-4 md:grid-cols-2">

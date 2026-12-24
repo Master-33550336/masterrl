@@ -3,7 +3,7 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import { Button } from '@mrl/ui';
 import type { Goal } from '../../../../../guidance/build/index.js';
 import { mrl } from '../../app/session';
-import { Failure } from '../models/registry-ui';
+import { Failure } from '../../app/shared';
 import { submitOnce } from '../models/submission';
 import { UploadPanel, uploadFile } from '../models/UploadPanel';
 import { object, text } from '../training/draft';

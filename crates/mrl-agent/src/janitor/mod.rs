@@ -25,8 +25,11 @@ use crate::attempts::runner::{signal_identity, socket_path};
 use crate::envs::Envs;
 use crate::{AgentContext, AgentError, Result};
 
-/// GPU memory still in use after teardown above this is reported (bytes).
+/// GPU memory still in use after teardown above this is reported (bytes), for attempts with
+/// no saved baseline.
 pub const GPU_RESIDUE_BYTES: u64 = 512 << 20;
+/// Memory over the pre-attempt baseline that still counts as freed (Doc 07 §4.6).
+pub const GPU_TOLERANCE_BYTES: u64 = 300 << 20;
 /// Ended attempts' scratch is wiped after this long.
 pub const KEEP_ENDED: Duration = Duration::from_secs(3 * 24 * 3600);
 /// Ended attempts' folders (record and logs) are removed after this long; until then each
@@ -117,8 +120,24 @@ pub async fn release(
             Err(e) => report.errors.push(e.explain()),
         }
     }
-    report.gpu_warnings = gpu_residue(ctx, gpu_uuids).await;
+    report.gpu_warnings = gpu_residue(ctx, gpu_uuids, &rec.gpu_baseline).await;
     report
+}
+
+/// Memory in use now on each of `uuids` (bytes, by uuid).
+pub fn gpu_memory(
+    ctx: &AgentContext,
+    uuids: &HashSet<String>,
+) -> std::collections::BTreeMap<String, u64> {
+    // Unified memory (Apple) counts every app's use: no baseline, no leftover check.
+    ctx.hw
+        .iter()
+        .filter(|b| !b.unified_memory())
+        .filter_map(|b| b.sample().ok())
+        .flatten()
+        .filter(|s| uuids.contains(&s.uuid))
+        .map(|s| (s.uuid, s.memory_used_bytes))
+        .collect()
 }
 
 /// Processes of one launch that are still alive (not this agent): those whose environment
@@ -227,37 +246,53 @@ fn kill_cgroup(cg: &Path, token: &str) -> Option<usize> {
     Some(found.len())
 }
 
-/// Waits a few seconds for the attempt's GPUs to free their memory; reports the ones that don't.
-async fn gpu_residue(ctx: &AgentContext, uuids: &HashSet<String>) -> Vec<String> {
+/// Waits up to 30 s (Doc 07 §4.6) for the attempt's GPUs to give their memory back (to the saved baseline
+/// plus [`GPU_TOLERANCE_BYTES`]). A GPU that doesn't is reported to the core, which quarantines
+/// it until the memory is free (Doc 07 §4.6). Without a baseline (a record from an older
+/// agent) it is only a warning.
+async fn gpu_residue(
+    ctx: &AgentContext,
+    uuids: &HashSet<String>,
+    baseline: &std::collections::BTreeMap<String, u64>,
+) -> Vec<String> {
     if uuids.is_empty() {
         return Vec::new();
     }
-    let mut warnings = Vec::new();
-    for _ in 0..10 {
-        let samples: Vec<crate::hw::GpuSample> = ctx
-            .hw
-            .iter()
-            .filter_map(|b| b.sample().ok())
-            .flatten()
-            .filter(|s| uuids.contains(&s.uuid))
+    let limit = |uuid: &str| {
+        baseline
+            .get(uuid)
+            .map_or(GPU_RESIDUE_BYTES, |b| b + GPU_TOLERANCE_BYTES)
+    };
+    let mut left = Vec::new();
+    for _ in 0..60 {
+        left = gpu_memory(ctx, uuids)
+            .into_iter()
+            .filter(|(uuid, used)| *used > limit(uuid))
             .collect();
-        warnings = samples
-            .iter()
-            .filter(|s| s.memory_used_bytes > GPU_RESIDUE_BYTES)
-            .map(|s| {
-                format!(
-                    "GPU {} still uses {} MiB after the attempt ended; another program may be using it",
-                    s.uuid,
-                    s.memory_used_bytes >> 20
-                )
-            })
-            .collect();
-        if warnings.is_empty() {
+        if left.is_empty() {
             break;
         }
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
-    warnings
+    for (uuid, used) in &left {
+        if let Some(base) = baseline.get(uuid) {
+            ctx.gpu_events.queue(crate::hw::HwEvent::now(
+                uuid.clone(),
+                crate::hw::HwEventKind::MemoryNotFreed {
+                    used_bytes: *used,
+                    baseline_bytes: *base,
+                },
+            ));
+        }
+    }
+    left.into_iter()
+        .map(|(uuid, used)| {
+            format!(
+                "GPU {uuid} still uses {} MiB after the attempt ended; another program may be using it",
+                used >> 20
+            )
+        })
+        .collect()
 }
 
 /// Wipes an ended attempt's scratch: work, staging, inputs, upload snapshots and its socket.
@@ -485,6 +520,45 @@ mod tests {
         assert_eq!(report.envs_removed, ["uv:sha256:old"]);
         assert!(!unused.exists());
         assert!(report.short_on_space.is_some(), "{report:?}");
+    }
+
+    /// Apple's unified memory is the whole computer's: another app's growth during an attempt
+    /// must never quarantine the Mac's only GPU (MRL-NODE-931).
+    #[tokio::test]
+    async fn unified_memory_is_never_reported_as_left_behind() {
+        use crate::hw::{fake::FakeHw, BackendInventory, GpuSample, HwBackend, HwEvent};
+        struct Unified(FakeHw);
+        impl HwBackend for Unified {
+            fn name(&self) -> &'static str {
+                "unified"
+            }
+            fn inventory(&self) -> crate::Result<Option<BackendInventory>> {
+                self.0.inventory()
+            }
+            fn sample(&self) -> crate::Result<Vec<GpuSample>> {
+                self.0.sample()
+            }
+            fn drain_events(&self) -> Vec<HwEvent> {
+                Vec::new()
+            }
+            fn unified_memory(&self) -> bool {
+                true
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let config = crate::config::AgentConfig {
+            state_dir: dir.path().join("state"),
+            ..crate::config::AgentConfig::default()
+        };
+        let hw = FakeHw::with_gpus(1, "Apple M3", 16 << 30);
+        hw.update_sample(0, |s| s.memory_used_bytes = 12 << 30);
+        let uuid = hw.sample().unwrap()[0].uuid.clone();
+        let ctx = AgentContext::with_hw(config, vec![Arc::new(Unified(hw))]).unwrap();
+        let uuids = HashSet::from([uuid.clone()]);
+        let baseline = std::collections::BTreeMap::from([(uuid, 1 << 30)]);
+        assert!(gpu_memory(&ctx, &uuids).is_empty());
+        assert!(gpu_residue(&ctx, &uuids, &baseline).await.is_empty());
+        assert!(ctx.gpu_events.take().is_empty());
     }
 
     #[test]

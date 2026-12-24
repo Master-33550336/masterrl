@@ -808,6 +808,36 @@ async fn happy_path_commits_lists_verifies_and_completes_the_job() {
             "checkpoint.committed"
         ]
     );
+    // Lineage (Doc 08 §3.4): the submit recorded the run's inputs, each commit its output.
+    let edges: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT org_id, relation, to_kind FROM lineage_edges
+          WHERE from_kind = 'run' AND from_id = $1 ORDER BY relation, to_kind",
+    )
+    .bind(run)
+    .fetch_all(env.db.pool())
+    .await
+    .unwrap();
+    let edge = |r: &str, k: &str| ("local".to_owned(), r.to_owned(), k.to_owned());
+    assert_eq!(
+        edges,
+        [
+            edge("produced", "ckpt"),
+            edge("produced", "ckpt"),
+            edge("trained_on", "dsv"),
+            edge("trained_on", "mv"),
+        ]
+    );
+    let produced: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT to_id FROM lineage_edges WHERE from_id = $1 AND relation = 'produced'
+          ORDER BY to_id",
+    )
+    .bind(run)
+    .fetch_all(env.db.pool())
+    .await
+    .unwrap();
+    let mut want = vec![first, last];
+    want.sort();
+    assert_eq!(produced, want);
 
     let r = env
         .get(&format!(
@@ -1727,6 +1757,40 @@ async fn a_finished_job_without_a_final_checkpoint_fails_verification() {
         .await
         .unwrap();
     assert!(reason.to_string().contains("train/loss"), "{reason}");
+
+    // The pinned engine's `required: true` metrics count with no `metrics.required` in the
+    // config (Doc 05 §6, Doc 11 §11 item 3): TRL SFT needs train/loss and train/learning_rate.
+    let (run, job) = env.running_run(json!({})).await;
+    let last = env.engine.checkpoint(10, true, &[("train/loss", 0.5)]);
+    env.wait_state(last, "COMMITTED").await;
+    // Pinned after the commit: the fake engine's layout is not TRL's.
+    let bundles = mrl_server::modules::engines::embedded_bundles().unwrap();
+    let trl = bundles.iter().find(|b| b.name == "trl").unwrap();
+    mrl_server::modules::engines::store::register(env.db.db(), &[trl], false)
+        .await
+        .unwrap();
+    env.db
+        .seed(&format!(
+            "UPDATE runs SET engine_version_id=(SELECT ev.id FROM engine_versions ev
+              JOIN training_engines te ON te.id=ev.engine_id WHERE te.name='trl') WHERE id='{run}'"
+        ))
+        .await;
+    env.finish(job).await;
+    env.service.tick(&env.chains).await;
+    assert_eq!(
+        env.job_state(job).await,
+        ("FAILED".to_owned(), Some("VERIFICATION_FAILED".to_owned()))
+    );
+    let reason: Value = sqlx::query_scalar("SELECT state_reason FROM jobs WHERE id = $1")
+        .bind(job)
+        .fetch_one(env.db.pool())
+        .await
+        .unwrap();
+    assert!(
+        reason.to_string().contains("train/learning_rate")
+            && !reason.to_string().contains("train/loss"),
+        "{reason}"
+    );
 
     // A required metric the run streamed (P22's stored series) counts without the report.
     let (run, job) = env

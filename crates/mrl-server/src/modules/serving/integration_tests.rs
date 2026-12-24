@@ -76,7 +76,8 @@ async fn only_named_members_can_issue_keys_and_revocation_is_immediate() {
          seconds',now())",
     )
         .bind(id).bind(org.as_uuid()).bind(project.as_uuid()).bind(who.to_string()).bind(node).bind(res).bind(Uuid::now_v7()).execute(core.db.pool()).await.unwrap();
-    let path = format!("/api/v1/projects/{project}/playground/sessions/{id}");
+    let dep = mrl_domain::ids::DeploymentId::from_uuid(id).to_string();
+    let path = format!("/api/v1/projects/{project}/playground/sessions/{dep}");
     let token = format!("{path}/token");
     for auth in [&peer, &stranger] {
         assert_eq!(
@@ -132,6 +133,7 @@ async fn only_named_members_can_issue_keys_and_revocation_is_immediate() {
     );
     for (auth, is_owner) in [(&own_pat, true), (&peer_pat, false)] {
         let result = core.call(Method::GET, &base, auth, None).await;
+        assert_eq!(result.json()["sessions"][0]["id"], dep.as_str());
         assert_eq!(
             result.json()["sessions"][0]["owner"],
             is_owner,
@@ -190,6 +192,18 @@ async fn only_named_members_can_issue_keys_and_revocation_is_immediate() {
         request().bearer_auth(key).send().await.unwrap().status(),
         404
     );
+    // The model is the session id, `dep_…` or a bare UUID: past the model check, the
+    // unusable temperature is refused before any dispatch.
+    for model in [dep.clone(), id.to_string()] {
+        let r = reqwest::Client::new()
+            .post(&url)
+            .bearer_auth(key)
+            .json(&json!({"model":model,"prompt":"Hello","temperature":1e-50}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 422, "{model}");
+    }
     let mut statuses = Vec::new();
     for revoke in [true, false] {
         let (issuer, tid) = pat(&owner, "*").await;

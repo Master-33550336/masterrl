@@ -22,7 +22,7 @@ def test_signature_and_demotion(tmp_path: Path):
         suite="TC7",
         at=NOW.isoformat(),
         passed=True,
-        run="https://github.com/01fe25bec239-collab/masterrl/actions/runs/1234",
+        run="https://github.com/Master-33550336/masterrl/actions/runs/1234",
     )
     path = tmp_path / "run.json"
     path.write_text(json.dumps(record), encoding="utf-8")
@@ -53,7 +53,7 @@ def test_cli_checks_signed_records_using_ci_key(tmp_path):
         suite="TC7",
         at=datetime.now(UTC).isoformat(),
         passed=True,
-        run="https://github.com/01fe25bec239-collab/masterrl/actions/runs/321",
+        run="https://github.com/Master-33550336/masterrl/actions/runs/321",
     )
     path = tmp_path / "test.json"
     output = tmp_path / "matrix.yaml"

@@ -77,6 +77,10 @@ impl HwBackend for MpsBackend {
     fn drain_events(&self) -> Vec<HwEvent> {
         Vec::new()
     }
+
+    fn unified_memory(&self) -> bool {
+        true
+    }
 }
 
 #[cfg(test)]

@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Button } from '@mrl/ui';
 import { mrl, type Schemas } from '../../app/session';
-import { Failure, linkClass } from '../models/registry-ui';
+import { Failure, linkClass } from '../../app/shared';
 import { control } from '../providers/shared';
 import { useRewards } from '../rewards/Studio';
 import { object, text } from '../training/draft';

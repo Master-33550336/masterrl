@@ -35,8 +35,9 @@ Thumbs.db
 *.gguf
 *.pt
 checkpoints/
-# ...but not the server's checkpoints source module.
+# ...but not the checkpoints source folders (server module, web feature).
 !/crates/mrl-server/src/modules/checkpoints/
+!/apps/web/src/features/checkpoints/
 wandb/
 mlruns/
 .cache/

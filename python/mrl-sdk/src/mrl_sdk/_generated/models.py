@@ -509,6 +509,9 @@ class CapabilityItem(TypedDict):
     engine: str
     """Engine name."""
 
+    family: str
+    """`supervised`, `preference`, `rl`, `distillation` or `pretraining` (from `requires`)."""
+
     maturity: str
     """stable, beta or experimental."""
 
@@ -517,6 +520,9 @@ class CapabilityItem(TypedDict):
 
     problems: list[CapabilityProblem]
     """Why it can't run."""
+
+    requires: CapabilityRequires
+    """What the method needs, from the manifest's `requires`."""
 
     runnable: bool
     """True when nothing stops it (settings are checked when you submit)."""
@@ -552,6 +558,22 @@ class CapabilityReport(TypedDict):
 
     items: list[CapabilityItem]
     """Every method of every live engine version."""
+
+
+class CapabilityRequires(TypedDict):
+    """What a method needs (manifest `requires`)."""
+
+    dataset_schemas: list[str]
+    """Training dataset schemas it accepts, like `rl.prompt.v1`."""
+
+    reference: str
+    """Reference model: `required`, `optional` or `none`."""
+
+    reward: str
+    """Reward: `required`, `optional` or `none`."""
+
+    teacher: str
+    """Teacher model: `required` or `none`."""
 
 
 class Check(TypedDict):
@@ -729,7 +751,7 @@ class CreatePool(TypedDict):
     """`POST /pools`."""
 
     attempt_lease_ttl_seconds: NotRequired[int | None]
-    """Attempt lease length, 10-3600 s (default 90)."""
+    """Attempt lease length, 10-3600 s (default 120; 600 for cloud_vm pools, Doc 20 item 12)."""
 
     flags: NotRequired[list[str]]
     """Flags."""
@@ -2170,9 +2192,12 @@ class ExperimentCommand(TypedDict):
 
     id: NotRequired[str | None]
 
-    plan: NotRequired[dict[str, Any] | None]
+    plan: NotRequired[dict[str, Any]]
 
     session: str
+
+
+ExperimentMode = Literal["auto_review", "full_permission", "ask_every_time"]
 
 
 class ExperimentPage(TypedDict):
@@ -2198,11 +2223,73 @@ class ExperimentPatch(TypedDict):
     """New labels (replace the old ones)."""
 
 
+class ExperimentPlan(TypedDict):
+    """A session's goal, search space and hard limits (Doc 27 §4.2-4.3). Fixed once opened."""
+
+    auto: NotRequired[bool]
+    """Doc 27 §4.2: the AI runs the plan on its own (see `runner`)."""
+
+    benchmark: NotRequired[str | None]
+
+    datasets: NotRequired[list[str]]
+
+    goal: str
+
+    guards: list[str]
+
+    machines: list[str]
+
+    max_gpu_hours: float
+
+    max_runs: int
+
+    max_spend: float
+
+    mode: NotRequired[ExperimentMode]
+
+    providers: list[str]
+
+    rewards: NotRequired[list[str]]
+    """Reward versions RL trials may use, like `datasets`."""
+
+    success: str
+
+    template: NotRequired[dict[str, Any] | None]
+    """A Weight Control (`model_version_id`, `control`) or a run submission (`config`)."""
+
+    variables: dict[str, Any]
+    """Each searched setting's `[min, max]`."""
+
+    wall_seconds: int
+
+
+class ExperimentSession(TypedDict):
+    deadline: str
+
+    gpu_seconds: int
+
+    id: str
+
+    journal: list[JournalEntry]
+
+    plan: ExperimentPlan
+
+    runs: int
+
+    spend: float
+
+    stopped: bool
+
+
+class ExperimentSessions(TypedDict):
+    sessions: list[ExperimentSession]
+
+
 class ExportModel(TypedDict):
     """`POST /model-versions/{mv}:export` body."""
 
     format: NotRequired[str | None]
-    """`hf-safetensors` (the default; others answer MRL-MODEL-261 in this release)."""
+    """`hf-safetensors` (the default), or `gguf-f16`, `gguf-q8_0`, `gguf-q4_0` for an"""
 
     target: NotRequired[ExportTarget]
     """Where it goes."""
@@ -2753,13 +2840,6 @@ class FieldError(TypedDict):
     """JSON Pointer to the field, like `/config/peft/r`."""
 
 
-class GgufExport(TypedDict):
-    format: GgufFormat
-
-
-GgufFormat = Literal["f16", "q8_0", "q4_0"]
-
-
 class GpuView(TypedDict):
     """A GPU and its latest reading."""
 
@@ -2892,6 +2972,9 @@ class GuidedPlanRequest(TypedDict):
 
     project_id: str
     """Project that owns the training inputs."""
+
+    reward_version_id: NotRequired[str | None]
+    """A published reward version (`rwdv_…`) for goals that learn from a reward."""
 
 
 class GuidedPlanResponse(TypedDict):
@@ -3045,6 +3128,32 @@ class JobPatch(TypedDict):
 
     priority: int
     """New priority, -1000 to 1000. Higher runs first."""
+
+
+class JournalEntry(TypedDict):
+    """One journal step: a tool request, its approval state and its outcome."""
+
+    approved_at: NotRequired[str | None]
+
+    arguments: dict[str, Any]
+
+    at: str
+
+    decided_by: NotRequired[str | None]
+
+    id: str
+
+    reason: str
+
+    requested_by: str
+
+    result: NotRequired[dict[str, Any] | None]
+    """The tool's result, or `{error, status, message}` when it failed."""
+
+    state: str
+    """`pending`, `declined`, `reserved`, `done` or `failed`."""
+
+    tool: str
 
 
 Lifecycle = Literal["STATIC", "EPHEMERAL"]
@@ -3726,6 +3835,28 @@ class MachinesTrustHostKey(TypedDict):
     """SSH port."""
 
 
+class McpError(TypedDict):
+    """A JSON-RPC 2.0 error."""
+
+    code: int
+
+    message: str
+
+
+class McpResponse(TypedDict):
+    """A JSON-RPC 2.0 response: `result` or `error`."""
+
+    error: NotRequired[dict[str, Any]]
+
+    id: str
+    """The request's id, a string or a number."""
+
+    jsonrpc: str
+    """`2.0`."""
+
+    result: NotRequired[dict[str, Any] | None]
+
+
 class Me(TypedDict):
     """The caller."""
 
@@ -4405,6 +4536,7 @@ class PlaygroundChat(TypedDict):
     messages: list[PlaygroundMessage]
 
     session_id: str
+    """`dep_…`."""
 
     temperature: NotRequired[float | None]
 
@@ -4449,6 +4581,7 @@ class PlaygroundSession(TypedDict):
     engine: str
 
     id: str
+    """`dep_…`."""
 
     idle_minutes: int
 
@@ -4477,6 +4610,7 @@ class PlaygroundStart(TypedDict):
     engine: str
 
     id: str
+    """A fresh `dep_…` id chosen by the client (makes the start retry-safe)."""
 
     idle_minutes: NotRequired[int | None]
 
@@ -4487,6 +4621,7 @@ class PlaygroundStart(TypedDict):
 
 class PlaygroundStarted(TypedDict):
     id: str
+    """`dep_…`."""
 
 
 class PlaygroundToken(TypedDict):
@@ -5352,6 +5487,19 @@ class Restored(TypedDict):
     """The copy used."""
 
 
+class RewardCalibrationRequest(TypedDict):
+    """`POST /reward-versions/{rwdv}:calibrate`."""
+
+    dataset_version_id: str
+    """The human gold set, `dsv_…`: a pairwise feedback export of this project that kept"""
+
+    n: NotRequired[int]
+    """Gold pairs drawn at random (with `seed`); each scores two answers."""
+
+    seed: NotRequired[int]
+    """Seed for drawing pairs."""
+
+
 class RewardCaseExpect(TypedDict):
     """What a test case expects (Doc 06 §1.4.2)."""
 
@@ -5621,6 +5769,9 @@ class RewardReport(TypedDict):
     created_by: str
     """Who asked."""
 
+    dev_isolation: bool
+    """The rewards ran with no sandbox: the job ran on a macOS or native Windows machine."""
+
     finished_at: NotRequired[str | None]
     """When it settled."""
 
@@ -5681,6 +5832,9 @@ class RewardTestCase(TypedDict):
 class RewardVersion(TypedDict):
     """A reward version."""
 
+    calibration: NotRequired[dict[str, Any] | None]
+    """The latest judge calibration against human gold labels: agreement, its 95% interval,"""
+
     code: NotRequired[dict[str, Any]]
 
     content_sha256: str
@@ -5706,6 +5860,9 @@ class RewardVersion(TypedDict):
 
     model_refs: list[str]
     """Model versions the policy reads."""
+
+    non_reproducible: bool
+    """A judge without a pinned model version scores it: the same inputs may not give the"""
 
     notes: str
     """Notes."""
@@ -6074,6 +6231,13 @@ class RunEstimate(TypedDict):
     wall_seconds: NotRequired[dict[str, Any]]
 
 
+class RunIsolation(TypedDict):
+    """Whether the run's rewards and workers ran without a sandbox (Doc 06 §1.8.2 `dev_isolation`)."""
+
+    dev_isolation: bool
+    """An attempt ran on a macOS or native Windows machine: built-in rewards and the worker"""
+
+
 RunKind = Literal["TRAIN", "EVAL"]
 """Run kinds (other job kinds have no run)."""
 
@@ -6222,7 +6386,7 @@ class RunSubmission(TypedDict):
     """What the job asks the scheduler for; default one trainer with one GPU."""
 
     retry: NotRequired[dict[str, Any] | None]
-    """Retry rules: `{auto_tune, budgets: {CLASS: n}}`."""
+    """Retry rules: `{auto_tune, budgets: {CLASS: n}}`; training defaults to `auto_tune: true`."""
 
     reward_version_id: NotRequired[str | None]
     """The reward version, `rwdv_…`."""
@@ -6522,6 +6686,26 @@ class SyncStatus(TypedDict):
 TeamChange = dict[str, Any]
 
 
+class TeamCheck(TypedDict):
+    """Doc 23 §5: a connection test with a plain-language fix. Sends no sign-in."""
+
+    message: str
+    """What happened and what to do."""
+
+    ok: bool
+    """The address answered as a ready MasterRL server."""
+
+    step: str
+    """address, reach, certificate, server or ready."""
+
+
+class TeamCheckRequest(TypedDict):
+    address: str
+
+    transport: NotRequired[str | None]
+    """lan, ssh, tailscale or cloudflare_tunnel: picks the fix to suggest."""
+
+
 class TeamConnect(TypedDict):
     address: str
 
@@ -6533,6 +6717,9 @@ class TeamConnect(TypedDict):
     invite: NotRequired[str | None]
 
     project: NotRequired[str | None]
+
+    trust: NotRequired[bool]
+    """The owner confirmed this address in the app: trust it from now on."""
 
 
 class TeamExperiment(TypedDict):
@@ -6571,6 +6758,22 @@ class TeamInstall(TypedDict):
     node: str
 
     transport: str
+
+    trust: NotRequired[bool]
+    """The owner confirmed this address in the app."""
+
+
+class TeamInvite(TypedDict):
+    """An invite nobody has used yet. Only owners see these."""
+
+    email: NotRequired[str | None]
+
+    expires: int
+    """Unix seconds."""
+
+    id: str
+
+    role: NotRequired[str | None]
 
 
 class TeamJoin(TypedDict):
@@ -6631,6 +6834,8 @@ class TeamMembership(TypedDict):
 
 
 class TeamOverview(TypedDict):
+    invites: NotRequired[list[TeamInvite]]
+
     machines: list[TeamMachine]
 
     members: list[TeamMember]
@@ -6728,6 +6933,40 @@ class TeamWaiting(TypedDict):
     reason: str
 
 
+class TensorStats(TypedDict):
+    """One tensor's statistics (sampled for large tensors)."""
+
+    adapter_rank: NotRequired[int | None]
+
+    bins: list[int]
+    """12 histogram counts, low to high."""
+
+    change: NotRequired[float | None]
+    """Distance from the base version, when there is one."""
+
+    count: float
+
+    max: float
+
+    mean: float
+
+    min: float
+
+    name: str
+
+    norm: float
+
+    sampled: bool
+
+    samples: float
+
+    shape: NotRequired[list[int]]
+
+    sparsity: float
+
+    std: float
+
+
 class TimelineEntry(TypedDict):
     """One timeline entry: an outbox event of the run's job or one of its attempts."""
 
@@ -6812,6 +7051,28 @@ class TokenInfoPage(TypedDict):
 
     next_cursor: NotRequired[str | None]
     """Pass as `cursor` for the next page; `null` on the last page."""
+
+
+class ToolCatalog(TypedDict):
+    schema_version: str
+    """`tool-api/v1`."""
+
+    tools: list[ToolSpec]
+
+
+class ToolSpec(TypedDict):
+    """One tool of the P09 `tool-api/v1` catalog."""
+
+    description: str
+
+    input_schema: dict[str, Any]
+
+    name: str
+
+    output_schema: NotRequired[dict[str, Any] | None]
+
+    risk: str
+    """`read_only`, `plan`, `compute` or `important`."""
 
 
 class TransferCheck(TypedDict):
@@ -6946,12 +7207,83 @@ Verdict = Literal["fits", "tight", "does_not_fit", "unknown"]
 """The four preflight verdicts (Doc 24 §3)."""
 
 
+class WeightInspection(TypedDict):
+    """The cached inspection of one version."""
+
+    job_id: NotRequired[str | None]
+    """`job_…`."""
+
+    state: str
+    """`NEW` when never inspected, else the inspection job's state."""
+
+    stats: NotRequired[dict[str, Any]]
+
+
+class WeightLabView(TypedDict):
+    """The version list, or with `version` that version's inspection (`WeightInspection` fields)."""
+
+    job_id: NotRequired[str | None]
+
+    state: NotRequired[str | None]
+
+    stats: NotRequired[dict[str, Any]]
+
+    versions: NotRequired[list[WeightVersion] | None]
+
+
 class WeightRequest(TypedDict):
     control: NotRequired[dict[str, Any] | None]
+    """Weight Control settings: `method`, `ratio`, `other`, `layers`. Leave out to inspect."""
 
     id: str
 
     model_version_id: str
+
+
+class WeightStarted(TypedDict):
+    """The job or new version a Weight Lab request started."""
+
+    job_id: NotRequired[str | None]
+    """The inspection job, `job_…`."""
+
+    model_version_id: NotRequired[str | None]
+    """The new `EXPERIMENTAL` version, `mv_…`."""
+
+
+class WeightStats(TypedDict):
+    parameters: int
+
+    sampled: bool
+
+    tensors: list[TensorStats]
+
+
+class WeightVersion(TypedDict):
+    """A model version as Weight Lab lists it."""
+
+    base: NotRequired[str | None]
+    """The version it was made from, `mv_…`."""
+
+    control: NotRequired[dict[str, Any] | None]
+    """The Weight Control settings that made it, if any."""
+
+    id: str
+    """`mv_…`."""
+
+    kind: NotRequired[str | None]
+    """`full_weights` or `adapter`."""
+
+    name: str
+
+    seq: int
+
+    stage: str
+
+    state: str
+
+
+class WeightVersions(TypedDict):
+    versions: list[WeightVersion]
 
 
 class Workspace(TypedDict):
@@ -7053,6 +7385,7 @@ __all__ = [
     "CapabilityItem",
     "CapabilityProblem",
     "CapabilityReport",
+    "CapabilityRequires",
     "Check",
     "CheckResult",
     "CheckpointFileInfo",
@@ -7150,8 +7483,12 @@ __all__ = [
     "Experiment",
     "ExperimentCall",
     "ExperimentCommand",
+    "ExperimentMode",
     "ExperimentPage",
     "ExperimentPatch",
+    "ExperimentPlan",
+    "ExperimentSession",
+    "ExperimentSessions",
     "ExportModel",
     "ExportTarget",
     "FeedbackAgreement",
@@ -7181,8 +7518,6 @@ __all__ = [
     "FeedbackTaskInput",
     "FeedbackTaskList",
     "FieldError",
-    "GgufExport",
-    "GgufFormat",
     "GpuView",
     "Graph",
     "GuardianSettings",
@@ -7199,6 +7534,7 @@ __all__ = [
     "Job",
     "JobPage",
     "JobPatch",
+    "JournalEntry",
     "Lifecycle",
     "LinkCheckList",
     "LinkCheckMachine",
@@ -7236,6 +7572,8 @@ __all__ = [
     "MachinesTransportAnswers",
     "MachinesTransportOption",
     "MachinesTrustHostKey",
+    "McpError",
+    "McpResponse",
     "Me",
     "MemoryKind",
     "MergeAdapter",
@@ -7335,6 +7673,7 @@ __all__ = [
     "ResourceActualView",
     "RestoreRequest",
     "Restored",
+    "RewardCalibrationRequest",
     "RewardCaseExpect",
     "RewardCaseSample",
     "RewardCodeBundle",
@@ -7371,6 +7710,7 @@ __all__ = [
     "RunCompareSeries",
     "RunConfig",
     "RunEstimate",
+    "RunIsolation",
     "RunKind",
     "RunMetrics",
     "RunPage",
@@ -7404,11 +7744,14 @@ __all__ = [
     "SignedIn",
     "SyncStatus",
     "TeamChange",
+    "TeamCheck",
+    "TeamCheckRequest",
     "TeamConnect",
     "TeamExperiment",
     "TeamHistory",
     "TeamIdentity",
     "TeamInstall",
+    "TeamInvite",
     "TeamJoin",
     "TeamLimits",
     "TeamMachine",
@@ -7421,11 +7764,14 @@ __all__ = [
     "TeamRun",
     "TeamUsage",
     "TeamWaiting",
+    "TensorStats",
     "TimelineEntry",
     "TimelineEntryPage",
     "TokenCreated",
     "TokenInfo",
     "TokenInfoPage",
+    "ToolCatalog",
+    "ToolSpec",
     "TransferCheck",
     "Transport",
     "TransportKind",
@@ -7434,7 +7780,13 @@ __all__ = [
     "ValidateIssue",
     "ValidateResponse",
     "Verdict",
+    "WeightInspection",
+    "WeightLabView",
     "WeightRequest",
+    "WeightStarted",
+    "WeightStats",
+    "WeightVersion",
+    "WeightVersions",
     "Workspace",
     "WorkspacePage",
     "WslNetworkingRequest",

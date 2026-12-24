@@ -2,11 +2,11 @@ import { submitOnce, useRegistrySubmission } from './submission';
 import { Compatibility } from './VersionSummary';
 import { lazy, Suspense, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { PageHeader, Button, HashLabel } from '@mrl/ui';
+import { PageHeader, Button, HashLabel, ReasonError, StateChip } from '@mrl/ui';
 import { usePrefs } from '../../app/prefs';
 import { mrl } from '../../app/session';
 import { modelVersionSlots } from './model-version-slots.registry';
-import { Failure, useRegistryId, recordHref, linkClass, panel } from './registry-ui';
+import { Failure, useRegistryId, recordHref, linkClass, panel } from '../../app/shared';
 const slots = modelVersionSlots.map((s) => ({ ...s, Component: lazy(s.load) }));
 function Version({ mv }: { mv: string }) {
   const q = useQuery({
@@ -79,10 +79,11 @@ function Version({ mv }: { mv: string }) {
               View lineage
             </a>
             <p role="status">
-              {v.state} · {v.stage}
+              <StateChip machine="modelVersion" state={v.state} />{' '}
+              <StateChip machine="modelVersionStage" state={v.stage} />
             </p>
             {v.job_id && <p>Import job · {v.job_id}</p>}
-            {v.invalid_reason && <pre>{JSON.stringify(v.invalid_reason, null, 2)}</pre>}
+            <ReasonError reason={v.invalid_reason} />
             {v.revision && <p>Resolved revision · {v.revision}</p>}
             <p>
               {v.kind} {v.param_count?.toLocaleString()} {v.param_count ? 'parameters' : ''}

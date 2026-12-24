@@ -22,7 +22,14 @@ from mrl_adapter_trl.common import (
 )
 from mrl_adapter_trl.config import CommonBlock
 from mrl_adapter_trl.failures import ConfigError, DatasetError, classify
-from mrl_adapter_trl.rl.config import METHODS, Settings, parse, rollout, rollout_mode
+from mrl_adapter_trl.rl.config import (
+    METHODS,
+    Settings,
+    parse,
+    rollout,
+    rollout_mode,
+    trainer_switches,
+)
 from mrl_adapter_trl.rl.peer import (
     SharedModel,
     StaleRolloutError,
@@ -454,7 +461,7 @@ class TrlEngine(TrlSftEngine):
         is_rloo = cfg.algorithm == "rloo"
         config_type = RLOOConfig if is_rloo else GRPOConfig
         trainer_type = RLOOTrainer if is_rloo else GRPOTrainer
-        switches = {} if is_rloo else METHODS[cfg.algorithm]
+        switches = trainer_switches(cfg.algorithm)
         args = config_type(
             output_dir=str(ctx.work_dir / "trainer"),
             max_steps=self._total_steps,

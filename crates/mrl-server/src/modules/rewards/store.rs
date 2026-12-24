@@ -89,6 +89,8 @@ pub struct VersionRow {
     pub published_at: Option<OffsetDateTime>,
     /// When it was deprecated.
     pub deprecated_at: Option<OffsetDateTime>,
+    /// The latest judge calibration against human gold labels (Doc 06 §1.6).
+    pub calibration: Option<Value>,
 }
 
 impl VersionRow {
@@ -148,6 +150,8 @@ pub struct ReportRow {
     pub created_at: OffsetDateTime,
     /// When it settled.
     pub finished_at: Option<OffsetDateTime>,
+    /// It ran on a machine with no sandbox (macOS or native Windows).
+    pub dev_isolation: bool,
 }
 
 /// Columns of [`VersionRow`] (a macro, so queries stay static strings).
@@ -158,7 +162,7 @@ macro_rules! reward_version_cols {
         "id, org_id, project_id, reward_id, version_no, state, state_version, policy, \
          content_sha256, hash_inputs, sandbox_tier, code_artifact_id, code_bundle_sha256, \
          code_files, model_refs, notes, test_summary, regression, exec_sha256, test_job_id, \
-         created_by, created_at, published_at, deprecated_at"
+         created_by, created_at, published_at, deprecated_at, calibration"
     };
 }
 
@@ -168,7 +172,8 @@ macro_rules! reward_version_cols {
 macro_rules! reward_report_cols {
     () => {
         "id, org_id, project_id, version_id, other_version_id, mode, job_id, state, request, \
-         results, reason, artifact_id, created_by, created_at, finished_at"
+         results, reason, artifact_id, created_by, created_at, finished_at, \
+         job_dev_isolation(job_id) AS dev_isolation"
     };
 }
 

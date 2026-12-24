@@ -1,10 +1,9 @@
 import { useParams } from '@tanstack/react-router';
 import { useState } from 'react';
 import { describeError } from '@mrl/api-client';
-import { AsyncView, Button, PageHeader, PlainError } from '@mrl/ui';
+import { AsyncView, Button, PageHeader, PlainError, StateChip } from '@mrl/ui';
 import { usePrefs } from '../../app/prefs';
 import { useProjectId } from '../evals/api';
-import { StateBadge } from '../evals/parts';
 import { useBenchmark, type BenchmarkVersion } from './api';
 import { VersionWizard } from './VersionWizard';
 
@@ -23,7 +22,7 @@ function Version({ v }: { v: BenchmarkVersion }) {
     <li className="flex flex-col gap-2 py-3">
       <span className="flex flex-wrap items-center gap-2">
         <span className="font-medium">Version {v.seq}</span>
-        <StateBadge state={v.state} />
+        <StateChip machine="benchmarkVersion" state={v.state} />
         <code className="text-sm text-fg-muted">{v.id}</code>
       </span>
       <span className="text-sm">

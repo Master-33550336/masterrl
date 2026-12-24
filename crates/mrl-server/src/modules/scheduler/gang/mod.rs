@@ -7,7 +7,7 @@ mod devices;
 pub(crate) use devices::{gpu_group, probe_target, publish, supports_bf16, Probe};
 mod lifecycle;
 mod plan;
-pub(crate) use plan::plan_for_run;
+pub use plan::plan_for_run;
 
 pub use lifecycle::{barrier, hold_report, Barrier, Launch};
 pub use plan::{plan, requested, Member, Plan, Preflight, Refusal};

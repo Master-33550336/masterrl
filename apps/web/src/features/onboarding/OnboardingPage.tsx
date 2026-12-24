@@ -112,7 +112,7 @@ function Onboarding({ saved }: { saved: Schemas['DesktopOnboarding'] }) {
       if (at > reached) {
         const result = await save.mutateAsync(next);
         if (result.step === 'done') {
-          await navigate({ to: '/' });
+          await navigate({ to: '/guided' });
           return;
         }
         setReached(
@@ -146,7 +146,7 @@ function Onboarding({ saved }: { saved: Schemas['DesktopOnboarding'] }) {
     saving.current = true;
     try {
       await save.mutateAsync('done');
-      await navigate({ to: '/' });
+      await navigate({ to: '/guided' });
     } finally {
       saving.current = false;
     }

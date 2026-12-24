@@ -16,7 +16,7 @@ use axum::{
     Extension, Json,
 };
 use mrl_domain::ids::{DatasetVersionId, ModelVersionId, NodeId, RunId};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::sync::{Arc, LazyLock};
 use tower::ServiceExt;
@@ -36,22 +36,42 @@ pub(crate) struct ExperimentCall {
     pub session: String,
     pub id: String,
     pub name: String,
-    #[schema(value_type=Object)]
+    #[schema(value_type = BTreeMap<String, Value>)]
     pub arguments: Value,
 }
 
-#[utoipa::path(get,path="/projects/{prj}/tools",operation_id="experiment_tools",tag="weightlab",params(("prj"=String,Path)),responses((status=200,body=Object)))]
+/// One tool of the P09 `tool-api/v1` catalog.
+#[derive(Serialize, Deserialize, utoipa::ToSchema)]
+pub(crate) struct ToolSpec {
+    pub name: String,
+    pub description: String,
+    /// `read_only`, `plan`, `compute` or `important`.
+    pub risk: String,
+    #[schema(value_type = BTreeMap<String, Value>)]
+    pub input_schema: Value,
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    #[schema(value_type = Option<BTreeMap<String, Value>>)]
+    pub output_schema: Value,
+}
+#[derive(Serialize, Deserialize, utoipa::ToSchema)]
+pub(crate) struct ToolCatalog {
+    /// `tool-api/v1`.
+    pub schema_version: String,
+    pub tools: Vec<ToolSpec>,
+}
+
+#[utoipa::path(get,path="/projects/{prj}/tools",operation_id="experiment_tools",tag="weightlab",params(("prj"=String,Path)),responses((status=200,body=ToolCatalog)))]
 pub(crate) async fn catalog(
     State(state): State<AppState>,
     Extension(lab): Extension<Lab>,
     ctx: RequestContext,
     Path(prj): Path<String>,
-) -> Result<Json<Value>> {
+) -> Result<Json<ToolCatalog>> {
     Call::new(state, lab, ctx, prj, "runs.read").await?;
-    Ok(Json(CATALOG.clone()))
+    Ok(Json(decode(CATALOG.clone())?))
 }
 
-#[utoipa::path(post,path="/projects/{prj}/tools",operation_id="experiment_invoke",tag="weightlab",params(("prj"=String,Path)),request_body=ExperimentCall,responses((status=200,body=Object)))]
+#[utoipa::path(post,path="/projects/{prj}/tools",operation_id="experiment_invoke",tag="weightlab",params(("prj"=String,Path)),request_body=ExperimentCall,responses((status=200,body=BTreeMap<String, Value>,description="The tool's result, shaped by its output_schema in the catalog")))]
 pub(crate) async fn invoke(
     State(state): State<AppState>,
     Extension(lab): Extension<Lab>,
@@ -120,10 +140,10 @@ pub(crate) async fn read(c: &Call, name: &str, args: &Value) -> Result<Value> {
     let db = c.db();
     let run = || scope::parse_id::<RunId>(args["run_id"].as_str().unwrap_or_default(), "run");
     match name {
-        "list_models" => weightlab::versions(c).await,
-        "inspect_weights" => {
-            weightlab::inspect(c, args["model_version_id"].as_str().unwrap_or_default()).await
-        }
+        "list_models" => Ok(json!(weightlab::versions(c).await?)),
+        "inspect_weights" => Ok(json!(
+            weightlab::inspect(c, args["model_version_id"].as_str().unwrap_or_default()).await?
+        )),
         "list_datasets" => {
             let rows:Vec<(Uuid,String,i32)>=sqlx::query_as("SELECT v.id,d.name,v.seq FROM dataset_versions v JOIN datasets d ON d.id=v.dataset_id
                 WHERE d.org_id=$1 AND d.project_id=$2 AND v.org_id=$1 AND d.deleted_at IS NULL AND v.state='READY' AND NOT d.eval_set ORDER BY v.id DESC LIMIT 500")
@@ -343,7 +363,7 @@ pub(crate) async fn execute(
             .await?;
             Ok(json!(result))
         }
-        "apply_weight_control" => {
+        "apply_weight_control" => Ok(json!(
             weightlab::control(
                 c,
                 ticket,
@@ -351,8 +371,8 @@ pub(crate) async fn execute(
                 args["control"].clone(),
                 machines.first().map(|n| n.as_uuid()),
             )
-            .await
-        }
+            .await?
+        )),
         "promote_model" => promote(c, ticket, model).await,
         "start_run" | "start_eval" => {
             let (router, path, body) = if name == "start_run" {
@@ -397,6 +417,8 @@ mod tests {
     fn contract() {
         assert_eq!(CATALOG["schema_version"], "tool-api/v1");
         assert_eq!(CATALOG["tools"].as_array().unwrap().len(), 14);
+        let typed: ToolCatalog = decode(CATALOG.clone()).unwrap();
+        assert_eq!(typed.tools.len(), 14);
         assert_eq!(validate("list_models", &json!({})).unwrap(), "read_only");
         for (name, v) in [
             ("shell", json!({})),

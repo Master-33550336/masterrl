@@ -1,6 +1,6 @@
 // Small pieces the Evaluation Lab pages share.
 import { Icon } from '@mrl/ui';
-import { formatInterval, stateWords, type Result, type Warning } from './api';
+import { formatInterval, type Result, type Warning } from './api';
 
 /** A mean with its 95% interval: the numbers, and a bar for sighted readers. */
 export function IntervalCell({ value, lo, hi }: { value: number; lo: number; hi: number }) {
@@ -49,21 +49,6 @@ export function WarningList({ warnings }: { warnings: Warning[] }) {
         </li>
       ))}
     </ul>
-  );
-}
-
-/** A badge for an evaluation's or benchmark version's state. */
-export function StateBadge({ state }: { state: string }) {
-  const tone =
-    state === 'READY'
-      ? 'border-accent text-fg'
-      : state === 'FAILED' || state === 'INVALID' || state === 'BLOCKED' || state === 'REJECTED'
-        ? 'border-danger text-danger'
-        : 'border-border text-fg-muted';
-  return (
-    <span className={`inline-block rounded-full border px-2 py-0.5 text-sm ${tone}`}>
-      {stateWords[state] ?? state.charAt(0) + state.slice(1).toLowerCase()}
-    </span>
   );
 }
 

@@ -649,6 +649,78 @@ async fn solo() -> (CoreServer, String, String, ModelVersionId, ModelVersionId) 
     open_session(&core, &root, &session, plan()).await;
     (core, root, session, a, b)
 }
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn automatic_session_steps_without_a_click() {
+    let sb = MockSupabase::start().await;
+    let core = CoreServer::start(Mode::Solo, &sb, TestDb::new().await, Default::default()).await;
+    let (org, project) = (OrgId::new(), ProjectId::new());
+    let (a, b) = setup(&core, org, project).await;
+    let provider = Uuid::now_v7();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let app = axum::Router::new().fallback(|| async {
+            axum::Json(json!({"choices":[{"message":{"content":"{\"ratio\":0.4}"}}]}))
+        });
+        axum::serve(listener, app).await.unwrap();
+    });
+    core.db.seed(&format!("INSERT INTO ai_providers(id,org_id,project_id,name,kind,server,base_url,model,open_weight,limits,created_by)
+        VALUES ('{provider}','{}','{}','mock','local','ollama','http://{addr}/v1','tiny',true,'{}','local-owner')",
+        org.as_uuid(),project.as_uuid(),json!(mrl_server::modules::providers::spec::Limits::default()))).await;
+    let mut plan = plan();
+    plan["providers"] = json!([mrl_server::modules::providers::provider_id_text(provider)]);
+    plan["template"] = json!({"model_version_id":a,"control":{"method":"linear","other":b}});
+    plan["mode"] = json!("full_permission");
+    let root = format!("/api/v1/projects/{project}");
+    let manual = uid();
+    open_session(&core, &root, &manual, plan.clone()).await;
+    plan["auto"] = json!(true);
+    open_session(&core, &root, &uid(), plan.clone()).await;
+    // A refused step (here: the provider is gone) ends the session with the reason.
+    let refused = uid();
+    plan["providers"] = json!([mrl_server::modules::providers::provider_id_text(
+        Uuid::now_v7()
+    )]);
+    open_session(&core, &root, &refused, plan).await;
+    let mut controls = 0;
+    for _ in 0..40 {
+        controls = core.db.count("weight_controls").await;
+        if controls > 0 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    }
+    assert_eq!(controls, 1, "only the automatic session takes a step");
+    let manual_steps: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM experiment_journal WHERE session_id=$1::uuid")
+            .bind(&manual)
+            .fetch_one(core.db.pool())
+            .await
+            .unwrap();
+    assert_eq!(manual_steps, 0);
+    let mut ended = None;
+    for _ in 0..40 {
+        ended = sqlx::query_as::<_, (bool, String, String)>(
+            "SELECT s.stopped,j.state,j.reason FROM experiment_sessions s
+             JOIN experiment_journal j ON j.session_id=s.id AND j.tool='finish' WHERE s.id=$1::uuid",
+        )
+        .bind(&refused)
+        .fetch_optional(core.db.pool())
+        .await
+        .unwrap();
+        if ended.is_some() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    }
+    let (stopped, state, reason) = ended.expect("the refused session ended");
+    assert!(stopped);
+    assert_eq!(state, "failed");
+    assert!(!reason.is_empty());
+    core.stop().await;
+}
+
 async fn open_session(core: &CoreServer, root: &str, id: &str, plan: Value) {
     let r = core
         .call(
@@ -1131,4 +1203,34 @@ async fn train_and_eval_launch_check_remaining_time_and_estimates() {
         }
     }
     core.stop().await;
+}
+
+/// B-9: session spend is exact money. Ten-cent and twenty-cent reservations fill a
+/// thirty-cent cap exactly (a float column refused the second), and one more cent is refused.
+#[tokio::test]
+#[ignore = "needs DATABASE_URL"]
+async fn session_spend_is_exact_money() {
+    let db = TestDb::new().await;
+    let session = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO experiment_sessions(id,org_id,project_id,owner_id,plan,deadline)
+         VALUES ($1,$2,$2,$2,'{}',now()+interval '1 hour')",
+    )
+    .bind(session)
+    .bind(Uuid::now_v7())
+    .execute(db.pool())
+    .await
+    .unwrap();
+    let mut tx = db.db().begin().await.unwrap();
+    let reserve = mrl_server::modules::experimenter::reserve_spend;
+    assert!(reserve(&mut tx, session, 0.1, 0.3).await.unwrap());
+    assert!(reserve(&mut tx, session, 0.2, 0.3).await.unwrap());
+    assert!(!reserve(&mut tx, session, 0.01, 0.3).await.unwrap());
+    let spend: String =
+        sqlx::query_scalar("SELECT spend::text FROM experiment_sessions WHERE id=$1")
+            .bind(session)
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap();
+    assert_eq!(spend, "0.300000");
 }

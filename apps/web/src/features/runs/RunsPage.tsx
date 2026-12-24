@@ -1,7 +1,6 @@
-import { Button, PageHeader } from '@mrl/ui';
+import { Button, PageHeader, StateChip } from '@mrl/ui';
 import { mrl } from '../../app/session';
-import { Failure, linkClass, Project, recordHref, usePages } from '../models/registry-ui';
-import { statusWords } from './live';
+import { Failure, linkClass, Project, recordHref, usePages } from '../../app/shared';
 
 export function useRuns(project: string) {
   return usePages(['project training runs', project], (cursor) =>
@@ -40,7 +39,7 @@ function Runs({ project }: { project: string }) {
               <a className={linkClass} href={recordHref('runs', run.id)}>
                 {run.name}
               </a>{' '}
-              · {statusWords(run.state)}
+              <StateChip machine="job" state={run.state} />
             </li>
           ))}
       </ul>

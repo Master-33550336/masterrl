@@ -2,18 +2,11 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { z } from 'zod';
 import { describeError } from '@mrl/api-client';
-import { Button } from '@mrl/ui';
+import { Button, StateChip } from '@mrl/ui';
 import { mrl } from '../../../app/session';
 import { useCurrentScope } from '../../../app/scopes';
 
 const envelope = z.strictObject({ bundle: z.string(), digest: z.string(), signature: z.string() });
-const status: Record<string, string> = {
-  PENDING_APPROVAL: 'Waiting for approval',
-  PROBING: 'Waiting for a machine to pass its check',
-  ENABLED: 'Ready on checked machines',
-  DISABLED: 'Turned off',
-  REVOKED: 'Turned off',
-};
 
 type Change = File | { ev: string; approve: boolean };
 
@@ -94,7 +87,7 @@ export default function Install() {
           <strong>
             {name} {version}
           </strong>
-          <span>{status[state]}</span>
+          <StateChip machine="engineVersion" state={state} />
           {state === 'PENDING_APPROVAL' && (
             <Button
               disabled={action.isPending}
