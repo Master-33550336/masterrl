@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { DataTable, Button } from '@mrl/ui';
 import { describeError } from '@mrl/api-client';
 import { mrl } from '../../app/session';
-import { Field, formValue, usePages } from '../models/registry-ui';
+import { Field, formValue, usePages } from '../../app/shared';
 const page = z.object({
   items: z.array(z.object({ index: z.number(), record: z.record(z.string(), z.unknown()) })),
   next_cursor: z.string().nullish(),

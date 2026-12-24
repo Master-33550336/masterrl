@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Button } from '@mrl/ui';
 import { mrl, type Schemas } from '../../app/session';
-import { Failure, panel } from '../models/registry-ui';
+import { Failure, panel } from '../../app/shared';
 /** Longest-path columns keep converging branches together. Cycle members occupy a final column. */
 export function layout({ nodes, edges }: Schemas['Graph']) {
   const links = new Map(nodes.map((n) => [n.id, [] as string[]]));

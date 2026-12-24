@@ -1,5 +1,9 @@
 import type { ComponentType } from 'react';
 import type { JsonObject, Level } from '@mrl/ui';
+import type { Schemas } from '../../app/session';
+
+/** The chosen method as `GET /capabilities` describes it, once known. */
+export type MethodInfo = Pick<Schemas['CapabilityItem'], 'requires'>;
 
 export interface WizardStepProps {
   /** The run draft being built; each step edits its own keys. */
@@ -15,8 +19,11 @@ export interface WizardStepEntry {
   title: string;
   /** Steps are shown in ascending order. */
   order: number;
-  /** Skip the step for drafts it does not apply to (e.g. reward setup only for RL methods). */
-  appliesTo?: (draft: JsonObject) => boolean;
+  /**
+   * Skip the step for drafts it does not apply to, decided from what the chosen method needs
+   * (`method`, from `/capabilities`), never from a list of method ids.
+   */
+  appliesTo?: (draft: JsonObject, method?: MethodInfo) => boolean;
   /** Plain message when the step is not done, or null. */
   validate?: (draft: JsonObject) => string | null;
   load: () => Promise<{ default: ComponentType<WizardStepProps> }>;
@@ -92,11 +99,7 @@ export const wizardSteps: readonly WizardStepEntry[] = [
     id: 'signals',
     title: 'Signals',
     order: 55,
-    appliesTo: (draft) =>
-      typeof draft.algorithm_id === 'string' &&
-      ['grpo', 'dapo', 'dr_grpo', 'gspo', 'rloo', 'reinforce_pp', 'ppo'].includes(
-        draft.algorithm_id,
-      ),
+    appliesTo: (_draft, method) => !!method && method.requires.reward !== 'none',
     validate: (draft) => {
       const data = draft.dataset_version_ids;
       const guided = draft.guided;

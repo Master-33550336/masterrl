@@ -1,7 +1,7 @@
 import { PreviewReport } from './Reports';
 import { useQuery } from '@tanstack/react-query';
 import { mrl } from '../../app/session';
-import { Failure, retryableRequest } from '../models/registry-ui';
+import { Failure, retryableRequest } from '../../app/shared';
 export function useWorkReport(dsv: string, job?: string) {
   return useQuery({
     queryKey: ['dataset work', dsv, job],

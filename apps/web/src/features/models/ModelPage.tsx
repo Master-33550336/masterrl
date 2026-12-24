@@ -2,7 +2,7 @@ import { VersionTable } from './VersionSummary';
 import { useQuery } from '@tanstack/react-query';
 import { PageHeader, Button } from '@mrl/ui';
 import { mrl } from '../../app/session';
-import { Failure, usePages, useRegistryId, panel } from './registry-ui';
+import { Failure, usePages, useRegistryId, panel } from '../../app/shared';
 export default function ModelPage() {
   const mdl = useRegistryId();
   const model = useQuery({

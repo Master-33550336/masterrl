@@ -1,5 +1,6 @@
+import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Button, PageHeader } from '@mrl/ui';
+import { Button, ChartFrame, PageHeader } from '@mrl/ui';
 import { usePrefs } from '../../../app/prefs';
 import { mrl } from '../../../app/session';
 import {
@@ -10,7 +11,7 @@ import {
   linkClass,
   panel,
   recordHref,
-} from '../../models/registry-ui';
+} from '../../../app/shared';
 import { useRegistrySubmission } from '../../models/submission';
 import { control } from '../../providers/shared';
 import { submitReward } from '../submission';
@@ -48,34 +49,38 @@ export function readPairs(fields: FormData) {
   }));
 }
 
+/** Score differences of one evaluator pair, with the shared "Show as table" alternative. */
 function Scatter({ points, label }: { points: number[][]; label: string }) {
   const limit = (index: number) => Math.max(...points.map((p) => Math.abs(p[index] ?? 0))) || 1;
   const x = limit(0),
     y = limit(1);
+  const [left = '', right = ''] = label.split(' and ');
   return (
-    <svg
-      viewBox="0 0 110 110"
-      width="110"
-      height="110"
-      role="img"
-      aria-label={
-        label +
-        ' score differences, first ' +
+    <ChartFrame
+      title={label}
+      summary={
+        'Score differences for the first ' +
         String(points.length) +
-        ' pairs. Horizontal and vertical axes meet at zero.'
+        ' pairs. The axes meet at zero.'
       }
+      table={() => ({
+        columns: ['Pair', left, right],
+        rows: points.map(([a, b], i) => [i + 1, a ?? 0, b ?? 0]),
+      })}
     >
-      <path d="M5 55h100M55 5v100" stroke="currentColor" opacity=".5" />
-      {points.map(([a, b], i) => (
-        <circle
-          key={i}
-          cx={55 + (50 * (a ?? 0)) / x}
-          cy={55 - (50 * (b ?? 0)) / y}
-          r="2"
-          fill="currentColor"
-        />
-      ))}
-    </svg>
+      <svg viewBox="0 0 110 110" width="110" height="110">
+        <path d="M5 55h100M55 5v100" stroke="currentColor" opacity=".5" />
+        {points.map(([a, b], i) => (
+          <circle
+            key={i}
+            cx={55 + (50 * (a ?? 0)) / x}
+            cy={55 - (50 * (b ?? 0)) / y}
+            r="2"
+            fill="currentColor"
+          />
+        ))}
+      </svg>
+    </ChartFrame>
   );
 }
 
@@ -177,6 +182,63 @@ export function Compare({ prj }: { prj: string }) {
   );
 }
 
+/** Paused runs of the project, then the chosen run's saved checkpoints (no typed IDs). */
+function RoundSource({ prj }: { prj: string }) {
+  const [run, setRun] = useState('');
+  const paused = useQuery({
+    queryKey: ['paused runs', prj],
+    queryFn: () =>
+      mrl().GET('/api/v1/projects/{prj}/runs', { path: { prj }, query: { state: 'PAUSED' } }),
+  });
+  const saved = useQuery({
+    queryKey: ['run checkpoints', run],
+    enabled: !!run,
+    queryFn: () =>
+      mrl().GET('/api/v1/runs/{run}/checkpoints', { path: { run }, query: { limit: '200' } }),
+  });
+  const runs = paused.data?.items ?? [];
+  const checkpoints = (saved.data?.items ?? []).filter((c) => c.state === 'COMMITTED');
+  return (
+    <>
+      <Failure error={paused.error ?? saved.error} />
+      {paused.isSuccess && runs.length === 0 && (
+        <p>No paused runs. Pause a run that saves answer pairs, then sample it here.</p>
+      )}
+      <label className="grid gap-1 text-sm font-medium">
+        Paused run
+        <select
+          className={control}
+          required
+          name="run"
+          value={run}
+          onChange={(e) => {
+            setRun(e.target.value);
+          }}
+        >
+          <option value="">Choose a paused run</option>
+          {runs.map((r) => (
+            <option key={r.id} value={r.id}>
+              {r.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="grid gap-1 text-sm font-medium">
+        Checkpoint
+        <select className={control} required name="checkpoint" key={run} disabled={!run}>
+          <option value="">Choose a saved checkpoint</option>
+          {checkpoints.map((c) => (
+            <option key={c.id} value={c.id}>
+              Step {c.step.toLocaleString()}
+              {c.is_final ? ' (final)' : ''}
+            </option>
+          ))}
+        </select>
+      </label>
+    </>
+  );
+}
+
 export function Rounds({ prj }: { prj: string }) {
   const cache = useQueryClient();
   const queryKey = ['feedback-rounds', prj];
@@ -215,8 +277,7 @@ export function Rounds({ prj }: { prj: string }) {
           sample.mutate(new FormData(event.currentTarget));
         }}
       >
-        <Field label="Paused run ID" name="run" />
-        <Field label="Checkpoint ID" name="checkpoint" />
+        <RoundSource prj={prj} />
         <Field label="Instructions for reviewers" name="guidelines" />
         <Button type="submit" disabled={sample.isPending}>
           Sample pairs

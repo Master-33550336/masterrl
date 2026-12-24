@@ -11,7 +11,6 @@ import {
   PageHeader,
   StateChip,
   formatDateTime,
-  type StateOf,
 } from '@mrl/ui';
 import { visibleFor } from '../../app/pages';
 import { usePrefs } from '../../app/prefs';
@@ -157,7 +156,7 @@ export default function MachinePage() {
         <>
           <PageHeader
             title={n.hostname}
-            meta={<StateChip machine="node" state={n.status as StateOf<'node'>} />}
+            meta={<StateChip machine="node" state={n.status} />}
             actions={
               <Actions
                 key={id}

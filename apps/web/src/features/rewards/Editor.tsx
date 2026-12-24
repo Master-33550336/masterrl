@@ -3,7 +3,7 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Button, type JsonObject } from '@mrl/ui';
 import { mrl, type Schemas } from '../../app/session';
-import { Failure, panel } from '../models/registry-ui';
+import { Failure, panel } from '../../app/shared';
 import { submitReward } from './submission';
 import { control, useNotice } from '../providers/shared';
 import { text } from '../training/draft';

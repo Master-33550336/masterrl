@@ -2,6 +2,16 @@ import { test, expect } from '../../../../apps/desktop/node_modules/@playwright/
 import { createRequire } from 'node:module';
 import { createHash } from 'node:crypto';
 const webRequire = createRequire(new URL('../../../../apps/web/package.json', import.meta.url));
+// The open project comes from the scope tree; there is no typed project ID (G-1).
+const PROJECT_A = {
+  orgs: [
+    {
+      id: 'org_a',
+      name: 'Lab',
+      workspaces: [{ id: 'ws_a', name: 'Default', projects: [{ id: 'prj_a', name: 'Demo' }] }],
+    },
+  ],
+};
 async function accessible(page) {
   await page.addScriptTag({ path: webRequire.resolve('axe-core/axe.min.js') });
   const violations = await page.evaluate(async () =>
@@ -42,7 +52,7 @@ test('imports only a resolved Hub commit and honors the opened version’s appro
       case '/api/v1/auth/me':
         return json({ principal_kind: 'local_owner', roles: [], sign_in: 'not_configured' });
       case '/api/v1/me/scopes':
-        return json({ orgs: [] });
+        return json(PROJECT_A);
       case '/api/v1/projects/prj_a/models':
         return json({ items: [] });
       case '/api/v1/projects/prj_a/models:resolve-hub':
@@ -76,8 +86,6 @@ test('imports only a resolved Hub commit and honors the opened version’s appro
     }
   });
   await page.goto('/#/models');
-  await page.getByLabel('Project ID', { exact: true }).fill('prj_a');
-  await page.getByRole('button', { name: 'Open project' }).click();
   await page.getByText('Import model', { exact: true }).click();
   await page.getByLabel('Repository (owner/name)').fill(repo);
   const start = page.getByRole('button', { name: 'Start import' });
@@ -100,8 +108,6 @@ test('imports only a resolved Hub commit and honors the opened version’s appro
   await start.click();
   await expect.poll(() => branchAdvanced).toBe(true);
   await page.reload();
-  await page.getByLabel('Project ID', { exact: true }).fill('prj_a');
-  await page.getByRole('button', { name: 'Open project' }).click();
   await page.getByText('Import model', { exact: true }).click();
   await expect(page.getByText(`Hub model · ${repo} · Pinned commit ${commit}`)).toBeVisible();
   await page.getByRole('button', { name: 'Retry saved Hub import' }).click();
@@ -124,7 +130,7 @@ test('Hub drafts stay separate across tabs and survive closing the renderer', as
           json: { principal_kind: 'local_owner', roles: [], sign_in: 'not_configured' },
         });
       case '/api/v1/me/scopes':
-        return route.fulfill({ json: { orgs: [] } });
+        return route.fulfill({ json: PROJECT_A });
       case '/api/v1/projects/prj_a/models':
         return route.fulfill({ json: { items: [] } });
       case '/api/v1/projects/prj_a/models:resolve-hub':
@@ -139,8 +145,6 @@ test('Hub drafts stay separate across tabs and survive closing the renderer', as
   });
   const prepare = async (tab, repo) => {
     await tab.goto('/#/models');
-    await tab.getByLabel('Project ID', { exact: true }).fill('prj_a');
-    await tab.getByRole('button', { name: 'Open project' }).click();
     await tab.getByText('Import model', { exact: true }).click();
     await tab.getByLabel('Model name').fill(repo);
     await tab.getByLabel('Repository (owner/name)').fill(repo);
@@ -482,7 +486,7 @@ test('import, resume across a reload, preview a transform and trace its parent',
     page.getByText('The app could not reach its core service on this computer.'),
   ).toBeVisible();
   await page.getByRole('button', { name: 'Start import' }).click();
-  await expect(page.getByText('READY · EXPERIMENTAL')).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: /Ready\s*Experimental/ })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Acknowledge license' })).toBeDisabled();
   await expect(page.getByText(/files can run hidden code/)).toBeVisible();
   await page.getByText('Stored license text', { exact: true }).click();
@@ -542,7 +546,7 @@ test('import, resume across a reload, preview a transform and trace its parent',
   for (const { upload, writes } of uploads.values())
     expect(writes.sort()).toEqual(Array.from({ length: upload.part_count ?? 0 }, (_, n) => n));
   await page.getByRole('button', { name: 'Prepare version' }).click();
-  await expect(page.getByText('READY · 2 records')).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: /Ready\s*2 records/ })).toBeVisible();
   await accessible(page);
   await page.getByRole('button', { name: 'Validation', exact: true }).click();
   await expect(page.getByText(/Validation passed/)).toBeVisible();

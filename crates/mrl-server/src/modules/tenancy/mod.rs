@@ -70,7 +70,8 @@ impl StartupStep for LocalOwnerStep {
     }
 }
 
-/// The solo owner and their personal org, made on first start. Returns the owner's id.
+/// The solo owner, their personal org, its `Default` workspace and a first project, made on
+/// first start. Returns the owner's id.
 pub async fn ensure_local_owner(db: &Db) -> Result<UserId, DbError> {
     db.transaction(|tx| {
         Box::pin(async move {
@@ -90,6 +91,16 @@ pub async fn ensure_local_owner(db: &Db) -> Result<UserId, DbError> {
                 .bind(org.as_uuid())
                 .execute(&mut **tx)
                 .await?;
+            // A first project, so a fresh install opens straight into the app (Doc 25 §1.5).
+            sqlx::query(
+                "INSERT INTO projects (id, org_id, workspace_id, slug, name) \
+                 VALUES ($1, $2, $3, 'my-first-project', 'My first project')",
+            )
+            .bind(ProjectId::new().as_uuid())
+            .bind(org.as_uuid())
+            .bind(ws.as_uuid())
+            .execute(&mut **tx)
+            .await?;
             sqlx::query("INSERT INTO users (id, display_name, is_local_owner) VALUES ($1, 'You', true)")
                 .bind(user.as_uuid())
                 .execute(&mut **tx)

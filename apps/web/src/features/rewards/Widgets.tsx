@@ -1,6 +1,6 @@
 import { Button, SchemaForm, type JsonObject } from '@mrl/ui';
 import { usePrefs } from '../../app/prefs';
-import { Failure } from '../models/registry-ui';
+import { Failure } from '../../app/shared';
 import { Notice, control, useProviders } from '../providers/shared';
 import { text, object } from '../training/draft';
 import type { WidgetProps } from './components.registry';

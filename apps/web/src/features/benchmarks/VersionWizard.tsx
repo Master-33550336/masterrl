@@ -478,7 +478,7 @@ export function VersionWizard({
                   model
                 </label>
                 <span id={`${ids.reward}-judge`} className="text-sm text-fg-muted">
-                  Judge metrics need a connected model provider, which isn&apos;t available yet.
+                  Scoring by an AI judge model comes after version 1.0.
                 </span>
               </fieldset>
               <div hidden={!metrics.includes('script') || kind === 'folder'}>

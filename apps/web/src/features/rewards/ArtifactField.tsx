@@ -4,7 +4,7 @@ import { Button } from '@mrl/ui';
 import { mrl, type Schemas } from '../../app/session';
 import { uploadFile } from '../models/UploadPanel';
 import { submitReward } from './submission';
-import { Failure } from '../models/registry-ui';
+import { Failure } from '../../app/shared';
 import { control } from '../providers/shared';
 
 /** Upload files through the resumable registry protocol, or use an existing project artifact. */

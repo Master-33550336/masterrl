@@ -230,6 +230,7 @@ describe('benchmarks', () => {
       'disabled',
       true,
     );
+    expect(screen.getByText('Scoring by an AI judge model comes after version 1.0.')).toBeTruthy();
     await user.click(screen.getByRole('button', { name: 'Import and check' }));
     await waitFor(() => {
       expect(fake.state.calls.find((c) => c.call === 'POST /benchmarks/versions')?.body).toEqual({

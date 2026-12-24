@@ -3,7 +3,7 @@ import { ValidationReport, Statistics } from './Reports';
 import { WorkReport, useWorkReport } from './WorkReport';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { PageHeader, Button } from '@mrl/ui';
+import { PageHeader, Button, ReasonError, StateChip } from '@mrl/ui';
 import { mrl, type Schemas } from '../../app/session';
 import {
   Failure,
@@ -13,7 +13,7 @@ import {
   recordHref,
   linkClass,
   panel,
-} from '../models/registry-ui';
+} from '../../app/shared';
 import { Records } from './Records';
 import { Transform } from './Transform';
 function Version({ dsv }: { dsv: string }) {
@@ -74,9 +74,10 @@ function Version({ dsv }: { dsv: string }) {
               View lineage
             </a>
             <p role="status">
-              {v.state} · {v.row_count?.toLocaleString() ?? 'Pending'} records
+              <StateChip machine="datasetVersion" state={v.state} />{' '}
+              {v.row_count?.toLocaleString() ?? 'Pending'} records
             </p>
-            {v.state_reason && <pre>{JSON.stringify(v.state_reason, null, 2)}</pre>}
+            <ReasonError reason={v.state_reason} />
             {info.data?.sensitivity === 'restricted-pii' && (
               <p>Restricted personal data. Handle individual records with care.</p>
             )}

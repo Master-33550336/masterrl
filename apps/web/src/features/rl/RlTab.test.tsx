@@ -6,7 +6,10 @@ import RlTab from './RlTab';
 
 const get = vi.fn();
 vi.mock('../../app/session', () => ({ mrl: () => ({ GET: get }) }));
-vi.mock('../runs/live', () => ({ runKey: () => ['run'], useRunFeed: () => 'Live' }));
+vi.mock('../runs/live', () => ({
+  runKey: () => ['run'],
+  useRunFeed: () => ({ freshness: 'live' }),
+}));
 vi.mock('@mrl/ui', async (original) => ({
   ...(await original<typeof import('@mrl/ui')>()),
   TimeSeriesChart: ({

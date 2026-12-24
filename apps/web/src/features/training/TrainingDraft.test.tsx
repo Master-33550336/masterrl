@@ -249,6 +249,12 @@ it.each([
   expect(saved).toHaveProperty('resources.roles.0.gpu', {});
 });
 
+it('offers one GPU per machine, as 1.0 trains on one GPU per machine (ADR-048)', () => {
+  show(<Fields />, initial);
+  expect(screen.getByLabelText('Number of graphics processors').getAttribute('max')).toBe('1');
+  expect(screen.getByText(/One GPU per machine in 1.0/)).toBeTruthy();
+});
+
 it('does not revive a pending check after editing and reverting settings', async () => {
   let finish!: (answer: typeof success) => void;
   const pending = new Promise<typeof success>((resolve) => {
@@ -278,7 +284,13 @@ it('does not revive a pending check after editing and reverting settings', async
 });
 
 it('keeps an implicit strategy blocked when its schema fails to load', async () => {
-  get.mockRejectedValueOnce(new Error('Schema unavailable')).mockResolvedValueOnce(schema);
+  let failed = false;
+  get.mockImplementation((path: string) => {
+    if (!path.endsWith('/schema')) return { items: [] };
+    if (failed) return schema;
+    failed = true;
+    throw new Error('Schema unavailable');
+  });
   show(<RunCheck />);
   await screen.findByText('Schema unavailable');
   const check = () => screen.getByRole<HTMLButtonElement>('button', { name: 'Check settings' });
@@ -287,4 +299,88 @@ it('keeps an implicit strategy blocked when its schema fails to load', async () 
   await waitFor(() => {
     expect(check().disabled).toBe(false);
   });
+});
+
+const item = (algorithm: string, family: string, reward: string, problem?: string) => ({
+  engine: 'trl',
+  version: '1',
+  algorithm,
+  display_name: algorithm.toUpperCase() + ' method',
+  maturity: 'stable',
+  runnable: !problem,
+  update_strategies: ['full'],
+  precision: [],
+  enabled_hardware: ['cpu'],
+  problems: problem
+    ? [
+        problem === 'MRL-CAP-245'
+          ? { code: problem, message: 'No machine is online.', hint: 'Connect one.' }
+          : { code: problem, message: 'Model too old.', hint: 'Pick another.' },
+      ]
+    : [],
+  family,
+  requires: { dataset_schemas: ['x.v1'], reward, reference: 'none', teacher: 'none' },
+});
+
+it('keeps a method selectable when only the hardware is missing, with the note', async () => {
+  get.mockImplementation((path: string) => {
+    if (path.endsWith('/schema')) return schema;
+    if (path.endsWith('/capabilities'))
+      return { hardware: [], items: [item('sft', 'supervised', 'none', 'MRL-CAP-245')] };
+    return { items: [] };
+  });
+  function Picker() {
+    return <MethodStep {...useTrainingDraft()} level="beginner" />;
+  }
+  show(<Picker />, initial);
+  const sft = await screen.findByRole<HTMLInputElement>('radio', { name: /SFT method/ });
+  expect(sft.disabled).toBe(false);
+  screen.getByText(/No machine is online\. Connect one\./);
+});
+
+it('groups methods from /capabilities by family, disables them with the reason, and picks the reward step from requires', async () => {
+  get.mockImplementation((path: string) => {
+    if (path.endsWith('/schema')) return schema;
+    if (path.endsWith('/capabilities'))
+      return {
+        hardware: ['cpu'],
+        items: [
+          item('sft', 'supervised', 'none'),
+          item('new_rl', 'rl', 'required'),
+          item('dpo', 'preference', 'none', 'MRL-CAP-244'),
+        ],
+      };
+    return { items: [] };
+  });
+  const { wizardSteps } = await import('./wizard-steps.registry');
+  const signals = wizardSteps.find((s) => s.id === 'signals');
+  function Probe() {
+    const { draft, method } = useTrainingDraft();
+    return <p>signals step: {String(signals?.appliesTo?.(draft, method))}</p>;
+  }
+  function Picker() {
+    const props = { ...useTrainingDraft(), level: 'beginner' as const };
+    return (
+      <>
+        <MethodStep {...props} />
+        <Probe />
+      </>
+    );
+  }
+  show(<Picker />, { ...initial, reward_version_id: 'rwdv_a' });
+  expect((await screen.findByRole('group', { name: 'Supervised' })).textContent).toContain(
+    'SFT method',
+  );
+  screen.getByRole('group', { name: 'Reinforcement learning' });
+  expect(screen.getByRole<HTMLInputElement>('radio', { name: /DPO method/ }).disabled).toBe(true);
+  screen.getByText(/Model too old\. Pick another\./);
+  expect(screen.getByText(/signals step:/).textContent).toBe('signals step: false');
+  fireEvent.click(await screen.findByRole('radio', { name: /NEW_RL method/ }));
+  expect(readDraft(localStorage, 'test')).toMatchObject({
+    algorithm_id: 'new_rl',
+    config: { common: { engine: 'trl@1' } },
+  });
+  await screen.findByText('signals step: true');
+  fireEvent.click(screen.getByRole('radio', { name: /SFT method/ }));
+  expect(readDraft(localStorage, 'test')).not.toHaveProperty('reward_version_id');
 });

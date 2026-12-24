@@ -40,6 +40,9 @@ it('edits recovery and battery limits with accessible labels', async () => {
     </QueryClientProvider>,
   );
   await user.click(await screen.findByRole('checkbox', { name: /Resume automatically/ }));
+  screen.getByRole('spinbutton', {
+    name: /^Memory kept free while training \(emergency limit\).*own, larger reserve/,
+  });
   const battery = screen.getByRole('spinbutton', { name: 'Pause on battery at (%)' });
   await user.clear(battery);
   await user.type(battery, '20');

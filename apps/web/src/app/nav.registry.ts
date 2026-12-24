@@ -111,6 +111,7 @@ export const navRegistry: readonly NavEntry[] = [
     icon: 'play',
     section: 'project',
     load: () => import('../routes/guided'),
+    homeCard: () => import('../features/guided/HomeCard'),
   },
   {
     id: 'runs',
@@ -119,6 +120,7 @@ export const navRegistry: readonly NavEntry[] = [
     icon: 'chart',
     section: 'project',
     load: () => import('../features/runs/RunsPage'),
+    homeCard: () => import('../features/runs/HomeCard'),
   },
   {
     id: 'checkpoints',
@@ -127,6 +129,7 @@ export const navRegistry: readonly NavEntry[] = [
     icon: 'archive',
     section: 'project',
     load: () => import('../features/checkpoints/CheckpointsPage'),
+    homeCard: () => import('../features/checkpoints/HomeCard'),
   },
   // <mrl:entries P37> P37 entries go right below this line.
   {
@@ -136,6 +139,7 @@ export const navRegistry: readonly NavEntry[] = [
     icon: 'alert',
     section: 'workspace',
     load: () => import('../features/alerts/AlertsPage'),
+    homeCard: () => import('../features/alerts/HomeCard'),
   },
   // <mrl:entries P38> P38 entries go right below this line.
   // <mrl:entries P39> P39 entries go right below this line.

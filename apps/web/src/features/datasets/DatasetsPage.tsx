@@ -10,7 +10,7 @@ import {
   panel,
   recordHref,
   usePages,
-} from '../models/registry-ui';
+} from '../../app/shared';
 function Datasets({ prj }: { prj: string }) {
   const list = usePages(['datasets', prj], (cursor) =>
     mrl().GET('/api/v1/projects/{prj}/datasets', { path: { prj }, query: { cursor } }),

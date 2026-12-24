@@ -24,4 +24,13 @@ describe('renderer lint rules', () => {
       'no-restricted-syntax',
     );
   });
+
+  it('bans local word maps for canonical states', async () => {
+    expect(await messages("export const w = { QUEUED: 'Waiting', RUNNING: 'Going' };")).toContain(
+      'no-restricted-syntax',
+    );
+    expect(await messages("export const w = { QUEUED: 'Waiting' };")).not.toContain(
+      'no-restricted-syntax',
+    );
+  });
 });

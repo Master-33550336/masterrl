@@ -5,7 +5,7 @@ import { ProblemError, toProblemError } from '@mrl/api-client';
 import type { Schemas } from '../../app/session';
 import { uploadTarget } from '../team/active';
 import { submitOnce } from './submission';
-import { Failure, retryableRequest } from './registry-ui';
+import { Failure, retryableRequest } from '../../app/shared';
 
 function hashFile(file: File): Promise<string> {
   const worker = new Worker(new URL('./file-hash.worker.ts', import.meta.url), { type: 'module' });

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { Button, LiveMetricsStore, PageHeader, TimeSeriesChart } from '@mrl/ui';
 import { mrl, type Schemas } from '../../app/session';
-import { Failure, linkClass, Project, recordHref } from '../models/registry-ui';
+import { Failure, linkClass, Project, recordHref } from '../../app/shared';
 import { useRuns } from '../runs/RunsPage';
 
 function Overlay({

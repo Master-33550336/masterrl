@@ -55,7 +55,7 @@ const edit = (source: string) => {
   else fireEvent.change(screen.getByRole('textbox'), { target: { value: 'new examples' } });
 };
 beforeEach(() => {
-  get.mockReset().mockResolvedValue({ state: 'READY' });
+  get.mockReset().mockResolvedValue({ state: 'READY', items: [] });
   post.mockReset().mockResolvedValueOnce({ id: 'ds_one' }).mockResolvedValueOnce({ id: 'dsv_one' });
 });
 

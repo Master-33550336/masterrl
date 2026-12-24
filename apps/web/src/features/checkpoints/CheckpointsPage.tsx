@@ -1,13 +1,15 @@
 import { useState } from 'react';
 import { Button, PageHeader } from '@mrl/ui';
-import { Failure, Project } from '../models/registry-ui';
+import { Failure, Project } from '../../app/shared';
 import { useRuns } from '../runs/RunsPage';
 import { CheckpointList } from './CheckpointList';
 
 function Checkpoints({ project }: { project: string }) {
   const runs = useRuns(project);
   const [selected, select] = useState('');
-  const runNames = new Map(runs.data?.pages.flatMap((p) => p.items.map((run) => [run.id, run.name])));
+  const runNames = new Map(
+    runs.data?.pages.flatMap((p) => p.items.map((run) => [run.id, run.name])),
+  );
   return (
     <>
       <PageHeader
