@@ -5,9 +5,17 @@
 // Needs: `cargo build -p mrl-server`, `cargo test -p mrl-testkit --lib --no-run`,
 // `pnpm --filter web build`, `pnpm --filter desktop build:main`, PostgreSQL programs on PATH or
 // in MRL_PGBUNDLE__BIN_DIR. Run: `pnpm --filter desktop test:e2e`.
-import { mkdirSync, readdirSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { createServer, type Server } from 'node:http';
-import { homedir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { expect, test } from '../../../apps/desktop/e2e/pw';
 import type { Bridge } from '../../../apps/desktop/src/main/ipc.registry';
@@ -344,4 +352,50 @@ test('starts offline after the first sign-in', async () => {
   await page.getByRole('link', { name: 'Settings' }).click();
   await page.getByRole('button', { name: 'Back up now' }).click();
   await expect(page.getByRole('status').filter({ hasText: 'Backup made' })).toBeVisible();
+});
+
+test('the data moves to another drive; the old copy goes only when asked (Doc 22 §10)', async () => {
+  const mover = new Computer('mover', supabase.url);
+  const old = path.join(mover.home, 'pg');
+  const drive = mkdtempSync(path.join(tmpdir(), 'mrl-e2e-drive-'));
+  const moved = path.join(drive, 'MasterRL');
+  try {
+    let d = await launch(mover, { MRL_PICK_FOLDER: drive });
+    await ready(d);
+    // First run: keep the data on another drive (the folder picker answers with the drive).
+    await d.page.getByRole('button', { name: 'Keep the data on another drive' }).click();
+    await d.page.getByRole('button', { name: 'Choose a folder' }).click();
+    await expect(
+      d.page.getByText(`The app keeps its data in ${moved}.`, { exact: false }),
+    ).toBeVisible({ timeout: 180_000 });
+    await ready(d);
+    // The database runs from the copy; the old folder is kept, with its id.
+    expect(mover.postgres()).toEqual([]);
+    expect(readFileSync(path.join(old, 'data-id'), 'utf8')).toBe(
+      readFileSync(path.join(moved, 'data-id'), 'utf8'),
+    );
+    // Work saved now lands in the moved database (the onboarding step).
+    await d.page.getByRole('button', { name: 'Get started' }).click();
+    await expect(d.page.getByText('Step 2 of 4: Sign in')).toBeVisible();
+    await d.quit();
+    open = null;
+
+    // The next start uses the moved folder and its password, and finds that step.
+    d = await launch(mover);
+    await ready(d);
+    await expect(d.page.getByText('Step 2 of 4: Sign in')).toBeVisible();
+    const status = await d.page.evaluate(() =>
+      (window as unknown as { mrl: Bridge }).mrl.data.status(),
+    );
+    expect(status).toMatchObject({ folder: moved, missing: false, oldCopy: { folder: old } });
+    expect(
+      await d.page.evaluate(() => (window as unknown as { mrl: Bridge }).mrl.data.removeOldCopy()),
+    ).toEqual({ status: 'removed' });
+    expect(existsSync(old)).toBe(false);
+    expect(existsSync(path.join(moved, 'pgdata'))).toBe(true);
+  } finally {
+    await open?.quit();
+    open = null;
+    rmSync(drive, { recursive: true, force: true });
+  }
 });

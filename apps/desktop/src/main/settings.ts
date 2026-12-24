@@ -7,13 +7,15 @@ const schema = z.object({
   closeToTray: z.catch(z.boolean(), true),
   checkForUpdates: z.catch(z.boolean(), true),
   dataDir: z.catch(z.optional(z.string()), undefined),
+  oldDataDir: z.catch(z.optional(z.string()), undefined),
 });
 
 /**
  * What is saved: the renderer's settings plus the data folder chosen by "Move data folder"
- * (absent: the core's default). The renderer never sets `dataDir`; only the move does.
+ * (absent: the core's default) and the copy that move left behind, until the person removes
+ * it. The renderer never sets these; only the data actions in Electron main do.
  */
-export type StoredSettings = DesktopSettings & { dataDir?: string };
+export type StoredSettings = DesktopSettings & { dataDir?: string; oldDataDir?: string };
 
 /** The desktop app's own settings, kept in `<userData>/desktop-settings.json`. */
 export class SettingsStore {

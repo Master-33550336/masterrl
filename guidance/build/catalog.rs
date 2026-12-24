@@ -3565,7 +3565,8 @@ pub static CATALOG: Value = Value::Map(&[
             ("what_to_do", Value::Map(&[
                 ("steps", Value::List(&[
                     Value::Str("Connect the drive with the data folder, then choose Try again."),
-                    Value::Str("If you moved the folder yourself, move it back to where it was."),
+                    Value::Str("If the folder is somewhere else now, open Settings, then Data, and choose Locate the folder."),
+                    Value::Str("To start without it, choose Use the default folder there. The data on the missing drive is not changed."),
                 ])),
             ])),
         ]),

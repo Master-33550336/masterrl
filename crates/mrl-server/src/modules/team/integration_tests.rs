@@ -1082,6 +1082,30 @@ async fn revoked_streams_and_existing_download_and_part_tickets_stop() {
         client.get(&get).send().await.unwrap().text().await.unwrap(),
         "rbac"
     );
+    // `proxy` (the desktop app and Reward Studio): a member's ticket is the team grant,
+    // served by this server; the web client accepts that form (rewards/preview.ts).
+    let proxied = post(
+        format!("/api/v1/artifacts/{artifact}:download"),
+        json!({"path":"rbac.bin","proxy":true}),
+    )
+    .await;
+    let path = proxied.json()["url"].as_str().unwrap().to_owned();
+    assert!(
+        path.starts_with("/api/v1/transfer/team-") && proxied.json()["presigned"] == false,
+        "{path}"
+    );
+    let through = format!("{}{path}", lab.address);
+    assert_eq!(
+        client
+            .get(&through)
+            .send()
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap(),
+        "rbac"
+    );
     let ds = Uuid::now_v7();
     let version = mrl_domain::ids::DatasetVersionId::new();
     let key = r.json()["key"].as_str().unwrap().to_owned();

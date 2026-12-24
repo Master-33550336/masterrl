@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { cp, lstat, readdir, rm, statfs } from 'node:fs/promises';
 import path from 'node:path';
 import type { MoveResult } from './ipc.registry';
@@ -21,18 +21,38 @@ export interface MoveSteps {
   start: () => Promise<string | null>;
 }
 
+/** The folder's id (`<folder>/data-id`), or null when it is not a data folder the core used. */
+export function readDataId(folder: string): string | null {
+  try {
+    const id = readFileSync(path.join(folder, ID_FILE), 'utf8').trim();
+    return /^[A-Za-z0-9-]{1,64}$/.test(id) ? id : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * The core's environment for the chosen data folder. A chosen folder that is gone is never
- * replaced by a new, empty database: the core does not start until the folder is back.
+ * replaced by a new, empty database: the core does not start until the folder is back, or
+ * the person locates it or goes back to the default (Settings, Data).
  */
 export function dataFolderEnv(folder: string | undefined): Record<string, string> {
   if (!folder) return {};
-  if (!existsSync(path.join(folder, ID_FILE))) {
+  if (readDataId(folder) === null) {
     throw new Error(
-      `${DATA_FOLDER_MISSING}: the data folder ${folder} is missing. Connect the drive it is on.`,
+      `${DATA_FOLDER_MISSING}: the data folder ${folder} is missing. Connect the drive it is ` +
+        'on, or open Settings, then Data, to locate it.',
     );
   }
   return { MRL_PGBUNDLE__DATA_DIR: folder };
+}
+
+/**
+ * An unpackaged build under test answers the folder picker with `MRL_PICK_FOLDER`
+ * (tests/e2e/desktop). Always undefined in an installed app.
+ */
+export function pickedForTests(packaged: boolean, env: NodeJS.ProcessEnv): string | undefined {
+  return packaged ? undefined : env.MRL_PICK_FOLDER?.trim() || undefined;
 }
 
 /** Sizes of every file under `dir`, by path inside it (sockets and folders left out). */
@@ -46,18 +66,31 @@ async function files(dir: string): Promise<Map<string, number>> {
   return sizes;
 }
 
+/** Bytes of every file under `dir` (0 when it is gone). */
+export async function folderBytes(dir: string): Promise<number> {
+  if (!existsSync(dir)) return 0;
+  return [...(await files(dir)).values()].reduce((a, b) => a + b, 0);
+}
+
 const inside = (parent: string, child: string) => {
   const rel = path.relative(parent, child);
   return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
 };
 
-const failed = (detail: string): MoveResult => ({ status: 'failed', code: MOVE_FAILED, detail });
+const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+const failed = (detail: string, code = MOVE_FAILED): MoveResult => ({
+  status: 'failed',
+  code,
+  detail,
+});
 
 /**
- * Moves the core's data folder `from` into `<chosen>/MasterRL`: stop the core, copy, check
- * the copy, switch, start the core on the copy, then remove the old folder. The database
- * password is keyed by the folder's `data-id`, which moves with it. Any failure before the
- * new core is ready removes the copy and starts the core on the old folder again.
+ * Moves the core's data folder `from` into `<chosen>/MasterRL`: stop the core, make sure its
+ * database stopped, copy, check the copy against the stopped folder, switch, and start the
+ * core on the copy. The database password is keyed by the folder's `data-id`, which moves
+ * with it. Any failure before the new core is ready removes the copy and starts the core on
+ * the old folder again. The old folder is kept; Settings offers to remove it
+ * ([`removeOldCopy`]).
  */
 export async function moveDataFolder(
   from: string,
@@ -69,23 +102,31 @@ export async function moveDataFolder(
     return failed('Choose a folder outside the current data folder.');
   }
   if (existsSync(to)) return failed(`${to} already exists. Choose another folder.`);
-  if (!existsSync(path.join(from, ID_FILE))) {
+  if (readDataId(from) === null) {
     return failed('The current data folder has no id yet. Restart the app, then try again.');
   }
+
+  await steps.stop();
+  const restart = async (why: string): Promise<MoveResult> => {
+    await steps.start();
+    return failed(why);
+  };
+  // A database still running would keep changing the files under the copy.
+  if (existsSync(path.join(from, 'pgdata', 'postmaster.pid'))) {
+    return restart('The database did not stop, so its data could not be copied safely.');
+  }
+  // Listed after the stop: stopping removes and changes files (lock, logs, statistics).
   const before = await files(from);
   const need = [...before.values()].reduce((a, b) => a + b, 0);
   const disk = await statfs(path.resolve(chosen));
   // ponytail: 5% headroom for the database's own growth while it starts on the copy.
   if (disk.bavail * disk.bsize < need * 1.05) {
-    return failed(`The chosen drive has too little free space (the data needs ${need} bytes).`);
+    return restart(`The chosen drive has too little free space (the data needs ${need} bytes).`);
   }
-
-  await steps.stop();
   const restore = async (why: string): Promise<MoveResult> => {
     await rm(to, { recursive: true, force: true });
     await steps.save(steps.previous);
-    await steps.start();
-    return failed(why);
+    return restart(why);
   };
   try {
     await cp(from, to, {
@@ -102,7 +143,7 @@ export async function moveDataFolder(
       after.size === before.size && [...before].every(([f, size]) => after.get(f) === size);
     if (!same) return await restore('The copy does not match the data folder.');
   } catch (e) {
-    return await restore(`The copy failed: ${e instanceof Error ? e.message : String(e)}`);
+    return await restore(`The copy failed: ${message(e)}`);
   }
 
   await steps.save(to);
@@ -111,7 +152,61 @@ export async function moveDataFolder(
     await steps.stop();
     return restore('The app could not start with the copied data.');
   }
-  // The core runs on the copy; the old folder is no longer used.
-  await rm(from, { recursive: true, force: true }).catch(() => undefined);
   return { status: 'moved', folder: to };
+}
+
+/**
+ * Uses `folder` as the data folder (undefined: the core's default), for a chosen folder that
+ * went missing: located again, or given up for the default. Must be a folder the core used
+ * (`data-id`). If the core does not start on it, the previous choice is kept.
+ */
+export async function switchDataFolder(
+  folder: string | undefined,
+  steps: MoveSteps,
+): Promise<MoveResult> {
+  if (folder !== undefined && readDataId(folder) === null) {
+    return failed(
+      `${folder} is not a MasterRL data folder (it has no data-id file).`,
+      DATA_FOLDER_MISSING,
+    );
+  }
+  await steps.stop();
+  await steps.save(folder);
+  const reported = await steps.start();
+  if (reported !== null && (!folder || path.resolve(reported) === path.resolve(folder))) {
+    return { status: 'moved', folder: reported };
+  }
+  await steps.stop();
+  await steps.save(steps.previous);
+  await steps.start();
+  return failed('The app could not start with that folder, so it keeps the one it had.');
+}
+
+/**
+ * Removes the copy a move left behind, only when asked and never the folder in use. A
+ * removal cut short reports what is left.
+ */
+export async function removeOldCopy(
+  old: string,
+  current: string | null,
+): Promise<{ status: 'removed' } | { status: 'failed'; detail: string }> {
+  if (!current) {
+    return {
+      status: 'failed',
+      detail: 'The core is not running, so the folder in use is unknown.',
+    };
+  }
+  if (inside(old, current) || inside(current, old)) {
+    return { status: 'failed', detail: `${old} is the data folder in use; it is kept.` };
+  }
+  try {
+    await rm(old, { recursive: true, force: true });
+    return { status: 'removed' };
+  } catch (e) {
+    const left = await folderBytes(old).catch(() => 0);
+    return {
+      status: 'failed',
+      detail: `Only part of ${old} was removed (${left} bytes are left): ${message(e)}`,
+    };
+  }
 }

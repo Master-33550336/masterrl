@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { appendFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -23,7 +24,17 @@ import { proxyToCore } from './core/proxy';
 import { GrpcPortMemory } from './core/ports';
 import { CoreSupervisor, type CoreLaunch } from './core/supervisor';
 import { NativeCrashes } from './crash/native';
-import { dataFolderEnv, moveDataFolder, MOVE_FAILED } from './data-folder';
+import {
+  dataFolderEnv,
+  folderBytes,
+  moveDataFolder,
+  MOVE_FAILED,
+  pickedForTests,
+  readDataId,
+  removeOldCopy,
+  switchDataFolder,
+  type MoveSteps,
+} from './data-folder';
 import { agentCrashFolder, CrashReports } from './crash/reports';
 import { deepLinkIn, routeDeepLink, SCHEME } from './deeplinks';
 import { registerIpc } from './ipc';
@@ -311,41 +322,84 @@ async function startCore(): Promise<string | null> {
   return s.phase === 'ready' ? coreDataDir() : null;
 }
 
-let moving = false;
-async function moveData(): Promise<MoveResult> {
-  if (moving) return { status: 'failed', code: MOVE_FAILED, detail: 'A move is already running.' };
-  const pick = await (win
-    ? dialog.showOpenDialog(win, MOVE_DIALOG)
-    : dialog.showOpenDialog(MOVE_DIALOG));
-  const chosen = pick.filePaths[0];
-  if (pick.canceled || !chosen) return { status: 'cancelled' };
-  const from = await coreDataDir();
-  if (!from) {
-    return {
-      status: 'failed',
-      code: MOVE_FAILED,
-      detail: 'This core uses a database you run yourself, so the app does not keep its data.',
-    };
-  }
-  moving = true;
+/** Asks for a folder (an unpackaged build under test reads `MRL_PICK_FOLDER`). */
+async function pickFolder(options: Electron.OpenDialogOptions): Promise<string | undefined> {
+  const preset = pickedForTests(app.isPackaged, process.env);
+  if (preset) return preset;
+  const pick = await (win ? dialog.showOpenDialog(win, options) : dialog.showOpenDialog(options));
+  return pick.canceled ? undefined : pick.filePaths[0];
+}
+
+const dataSteps = (): MoveSteps => ({
+  previous: settings.get().dataDir,
+  stop: stopCore,
+  save: async (dataDir) => {
+    await settings.set({ dataDir });
+  },
+  start: startCore,
+});
+
+/** One data-folder action at a time; each stops and starts the core. */
+let dataBusy = false;
+async function dataAction(run: () => Promise<MoveResult>): Promise<MoveResult> {
+  if (dataBusy)
+    return { status: 'failed', code: MOVE_FAILED, detail: 'Another data action is running.' };
+  dataBusy = true;
   try {
-    return await moveDataFolder(from, chosen, {
-      previous: settings.get().dataDir,
-      stop: stopCore,
-      save: async (dataDir) => {
-        await settings.set({ dataDir });
-      },
-      start: startCore,
-    });
+    return await run();
   } finally {
-    moving = false;
+    dataBusy = false;
   }
 }
-const MOVE_DIALOG: Electron.OpenDialogOptions = {
-  title: 'Choose where to keep the MasterRL data',
-  buttonLabel: 'Move here',
-  properties: ['openDirectory', 'createDirectory'],
-};
+
+const moveData = () =>
+  dataAction(async () => {
+    if (supervisor.status().phase !== 'ready') {
+      return {
+        status: 'failed',
+        code: MOVE_FAILED,
+        detail:
+          'The core is not running. Wait until it has started (or fix what it shows), then try again.',
+      };
+    }
+    const from = await coreDataDir();
+    if (!from) {
+      return {
+        status: 'failed',
+        code: MOVE_FAILED,
+        detail: 'This core uses a database you run yourself, so the app does not keep its data.',
+      };
+    }
+    const chosen = await pickFolder({
+      title: 'Choose where to keep the MasterRL data',
+      buttonLabel: 'Move here',
+      properties: ['openDirectory', 'createDirectory'],
+    });
+    if (!chosen) return { status: 'cancelled' };
+    const result = await moveDataFolder(from, chosen, dataSteps());
+    if (result.status === 'moved') await settings.set({ oldDataDir: from });
+    return result;
+  });
+
+/** Switches folders; a folder back in use is no longer a copy left behind. */
+async function switchData(folder: string | undefined): Promise<MoveResult> {
+  const result = await switchDataFolder(folder, dataSteps());
+  const old = settings.get().oldDataDir;
+  if (result.status === 'moved' && old && path.resolve(old) === path.resolve(result.folder)) {
+    await settings.set({ oldDataDir: undefined });
+  }
+  return result;
+}
+
+const locateData = () =>
+  dataAction(async () => {
+    const chosen = await pickFolder({
+      title: 'Where is the MasterRL data folder now?',
+      buttonLabel: 'Use this folder',
+      properties: ['openDirectory'],
+    });
+    return chosen ? switchData(chosen) : { status: 'cancelled' };
+  });
 
 void app.whenReady().then(async () => {
   if (!primary) return;
@@ -479,6 +533,27 @@ void app.whenReady().then(async () => {
     'update:check': () => updates.check(),
     'update:install': () => updates.install(),
     'data:move': moveData,
+    'data:status': async () => {
+      const { dataDir, oldDataDir } = settings.get();
+      return {
+        folder: dataDir ?? null,
+        missing: dataDir !== undefined && readDataId(dataDir) === null,
+        oldCopy:
+          oldDataDir && existsSync(oldDataDir)
+            ? { folder: oldDataDir, bytes: await folderBytes(oldDataDir) }
+            : null,
+      };
+    },
+    'data:locate': locateData,
+    'data:useDefault': () => dataAction(() => switchData(undefined)),
+    'data:removeOldCopy': async () => {
+      const old = settings.get().oldDataDir;
+      if (!old) return { status: 'removed' };
+      const current = supervisor.status().phase === 'ready' ? await coreDataDir() : null;
+      const done = await removeOldCopy(old, current);
+      if (done.status === 'removed') await settings.set({ oldDataDir: undefined });
+      return done;
+    },
     'settings:get': () => settings.get(),
     'settings:set': (patch) => settings.set(patch),
   });

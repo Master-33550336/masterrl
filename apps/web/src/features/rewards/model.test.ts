@@ -141,6 +141,21 @@ describe('reward policies', () => {
     expect(api.stream).not.toHaveBeenCalled();
   });
 
+  it("reads the preview with a team member's ticket on a team core", async () => {
+    const row = { i: 0, total: 1, resolution: 'SCORED', components: {}, flags: [] };
+    api.POST.mockResolvedValue({
+      url: '/api/v1/transfer/team-AbC_d-9',
+      method: 'GET',
+      presigned: false,
+      headers: {},
+    });
+    api.stream.mockResolvedValue(new Response(`${JSON.stringify(row)}\n`));
+    const rows = await readRows('art_one', new AbortController().signal);
+    expect(api.stream).toHaveBeenCalledWith('/api/v1/transfer/team-AbC_d-9', expect.anything());
+    expect(rows).toHaveLength(1);
+    api.stream.mockReset();
+  });
+
   it('reads the preview through the core, never from a presigned storage address', async () => {
     api.POST.mockResolvedValue({
       url: 'https://bucket.s3.example.com/rows.jsonl?X-Amz-Signature=s',

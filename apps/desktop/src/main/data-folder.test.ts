@@ -1,8 +1,15 @@
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { dataFolderEnv, moveDataFolder, type MoveSteps } from './data-folder';
+import {
+  dataFolderEnv,
+  moveDataFolder,
+  pickedForTests,
+  removeOldCopy,
+  switchDataFolder,
+  type MoveSteps,
+} from './data-folder';
 
 let root: string;
 let from: string;
@@ -18,9 +25,13 @@ beforeEach(async () => {
   await writeFile(path.join(from, 'data-id'), '0123456789abcdef');
   await writeFile(path.join(from, 'pgdata', 'PG_VERSION'), '17\n');
   await writeFile(path.join(from, 'objects', 'blobs', 'w.bin'), 'weights');
+  // A running database: its lock file and a log it keeps writing.
+  await writeFile(path.join(from, 'pgdata', 'postmaster.pid'), '4242\n');
+  await writeFile(path.join(from, 'postgres.log'), 'started\n');
 });
 
 afterEach(async () => {
+  await chmod(path.join(root, 'locked'), 0o700).catch(() => undefined);
   await rm(root, { recursive: true, force: true });
 });
 
@@ -30,9 +41,11 @@ function core(overrides: Partial<MoveSteps> = {}) {
   const log: string[] = [];
   const steps: MoveSteps = {
     previous: undefined,
-    stop: vi.fn(() => {
+    // Like the real core: stopping removes the database's lock file and writes its log.
+    stop: vi.fn(async () => {
       log.push('stop');
-      return Promise.resolve();
+      await rm(path.join(from, 'pgdata', 'postmaster.pid'), { force: true });
+      await writeFile(path.join(from, 'postgres.log'), 'started\nshut down cleanly\n');
     }),
     save: vi.fn((folder: string | undefined) => {
       saved = folder;
@@ -49,7 +62,7 @@ function core(overrides: Partial<MoveSteps> = {}) {
 }
 
 describe('moveDataFolder', () => {
-  it('copies, switches, restarts on the copy and removes the old folder', async () => {
+  it('copies the stopped folder, switches, restarts on the copy and keeps the old one', async () => {
     const { steps, log } = core();
     const to = path.join(drive, 'MasterRL');
     await expect(moveDataFolder(from, drive, steps)).resolves.toEqual({
@@ -63,8 +76,24 @@ describe('moveDataFolder', () => {
     if (process.platform !== 'win32') {
       expect((await stat(path.join(to, 'pgdata'))).mode & 0o777).toBe(0o700);
     }
-    await expect(stat(from)).rejects.toThrow();
+    expect(await readFile(path.join(to, 'postgres.log'), 'utf8')).toMatch(/shut down/);
+    await expect(stat(path.join(to, 'pgdata', 'postmaster.pid'))).rejects.toThrow();
+    // Kept: removed only when the person asks (removeOldCopy).
+    expect(await readFile(path.join(from, 'data-id'), 'utf8')).toBe('0123456789abcdef');
     expect(dataFolderEnv(to)).toEqual({ MRL_PGBUNDLE__DATA_DIR: to });
+  });
+
+  it('copies nothing while the database is still running', async () => {
+    const { steps, log } = core({
+      stop: vi.fn(() => {
+        log.push('stop');
+        return Promise.resolve();
+      }),
+    });
+    const result = await moveDataFolder(from, drive, steps);
+    expect(result.status === 'failed' ? result.detail : result.status).toMatch(/did not stop/);
+    expect(log).toEqual(['stop', 'start']);
+    await expect(stat(path.join(drive, 'MasterRL'))).rejects.toThrow();
   });
 
   it('keeps the old folder in use when the core does not start on the copy', async () => {
@@ -91,6 +120,63 @@ describe('moveDataFolder', () => {
     }
     expect(await moveDataFolder(from, drive, steps)).toMatchObject({ status: 'failed' });
     expect(steps.stop).not.toHaveBeenCalled();
+  });
+});
+
+describe('switchDataFolder (a missing folder located, or the default)', () => {
+  it('uses a located data folder, and refuses one the core never used', async () => {
+    await rm(path.join(from, 'pgdata', 'postmaster.pid'));
+    const { steps, log } = core();
+    expect(await switchDataFolder(drive, steps)).toMatchObject({
+      status: 'failed',
+      code: 'MRL-ENV-996',
+    });
+    expect(log).toEqual([]);
+    expect(await switchDataFolder(from, steps)).toEqual({ status: 'moved', folder: from });
+    expect(log).toEqual(['stop', `save ${from}`, 'start']);
+  });
+
+  it('goes back to the default folder, and keeps the old choice if the core fails there', async () => {
+    const { steps, log } = core({ previous: '/Volumes/Gone/MasterRL' });
+    expect(await switchDataFolder(undefined, steps)).toEqual({ status: 'moved', folder: from });
+    steps.start = vi.fn(() => {
+      log.push('start');
+      return Promise.resolve(null);
+    });
+    expect(await switchDataFolder(undefined, steps)).toMatchObject({ status: 'failed' });
+    expect(log.slice(-3)).toEqual(['stop', 'save /Volumes/Gone/MasterRL', 'start']);
+  });
+});
+
+describe('removeOldCopy', () => {
+  it('never removes the folder in use, and removes the old copy when asked', async () => {
+    expect(await removeOldCopy(from, from)).toMatchObject({ status: 'failed' });
+    expect(await removeOldCopy(from, null)).toMatchObject({ status: 'failed' });
+    await expect(stat(from)).resolves.toBeDefined();
+    expect(await removeOldCopy(from, path.join(drive, 'MasterRL'))).toEqual({
+      status: 'removed',
+    });
+    await expect(stat(from)).rejects.toThrow();
+  });
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'says what is left when the removal is cut short',
+    async () => {
+      const locked = path.join(root, 'locked');
+      await mkdir(path.join(locked, 'inner'), { recursive: true });
+      await writeFile(path.join(locked, 'inner', 'x.bin'), 'abc');
+      await chmod(path.join(locked, 'inner'), 0o500);
+      const done = await removeOldCopy(locked, from);
+      await chmod(path.join(locked, 'inner'), 0o700);
+      expect(done.status === 'failed' ? done.detail : done.status).toMatch(/3 bytes are left/);
+    },
+  );
+});
+
+describe('pickedForTests', () => {
+  it('is never used by an installed app', () => {
+    expect(pickedForTests(true, { MRL_PICK_FOLDER: '/x' })).toBeUndefined();
+    expect(pickedForTests(false, { MRL_PICK_FOLDER: '/x' })).toBe('/x');
   });
 });
 

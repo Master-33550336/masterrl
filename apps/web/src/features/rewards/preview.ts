@@ -22,7 +22,8 @@ export async function readRows(art: string, signal: AbortSignal) {
       signal,
     }),
   );
-  const match = /^\/api\/v1\/transfer\/(v1\.[\w-]+\.[\w-]+)$/.exec(ticket.url);
+  // A signed ticket (`v1.…`), or a team member's grant (`team-…`, team cores).
+  const match = /^\/api\/v1\/transfer\/(v1\.[\w-]+\.[\w-]+|team-[\w-]+)$/.exec(ticket.url);
   if (!match) throw new Error('The sample download ticket is invalid.');
   const response = await mrl().stream(`/api/v1/transfer/${match[1]}`, { signal });
   if (!response.ok || !response.body) throw new Error('Could not read the preview answers.');

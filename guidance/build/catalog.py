@@ -1887,8 +1887,10 @@ CATALOG: dict[str, Any] = {'schema_version': 1,
                     'The drive it is on may be disconnected, or the folder was moved or renamed.',
              'what_to_do': {'steps': ['Connect the drive with the data folder, then choose Try '
                                       'again.',
-                                      'If you moved the folder yourself, move it back to where it '
-                                      'was.']}},
+                                      'If the folder is somewhere else now, open Settings, then '
+                                      'Data, and choose Locate the folder.',
+                                      'To start without it, choose Use the default folder there. '
+                                      'The data on the missing drive is not changed.']}},
             {'code': 'MRL-ENV-997',
              'title': 'The data folder could not be moved.',
              'why': 'The new place is inside the current folder, already has a MasterRL folder, or '

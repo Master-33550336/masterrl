@@ -1286,7 +1286,10 @@ async fn artifacts_register_and_download(kind: Kind) {
         .await;
     assert_eq!(r.status, 200, "{}", r.text());
     let t = r.json();
-    assert_eq!((t["presigned"].clone(), t["headers"].clone()), (json!(false), json!({})));
+    assert_eq!(
+        (t["presigned"].clone(), t["headers"].clone()),
+        (json!(false), json!({}))
+    );
     let r = e.srv.get(&token_of(&t)).await;
     assert_eq!((r.status, r.text().as_str()), (200, "hello world"));
     let issued = e
