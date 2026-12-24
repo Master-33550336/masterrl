@@ -1146,14 +1146,23 @@ async fn place_one(
                     .unwrap_or_default();
                 let packed = topology == Topology::Packed
                     && !crate::modules::gang::requested(&job.resource_request);
-                let too_big = packed
+                let mut too_big = packed
                     .then(|| super::placement::never_fits(&demand, all))
                     .flatten();
+                if too_big.is_some() && !may_grow(core, pool.id, demand.gpus() > 0).await? {
+                    // The cached capacity is from the start of the tick. Decide on a read taken
+                    // after `may_grow`: a machine report committing meanwhile shows in one.
+                    let fresh = provider.capacity(pool.id).await?;
+                    too_big = super::placement::never_fits(&demand, &fresh);
+                    capacity.insert(pool.id, fresh);
+                } else {
+                    too_big = None;
+                }
                 match too_big {
-                    Some(r) if !may_grow(core, pool.id, demand.gpus() > 0).await? => {
+                    Some(r) => {
                         never.get_or_insert(r);
                     }
-                    _ => could_wait = true,
+                    None => could_wait = true,
                 }
                 keep(2, codes::NEVER_FITS.to_string(), msg);
             }

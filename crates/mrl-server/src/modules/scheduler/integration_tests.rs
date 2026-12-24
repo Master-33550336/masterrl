@@ -19,8 +19,9 @@ use mrl_proto::common::v1::{AttemptRef, Failure, FailureClass};
 use mrl_proto::worker::v1::ExitKind;
 use mrl_server::config::Mode;
 use mrl_server::db::Db;
+use mrl_server::db::Tx;
 use mrl_server::modules::artifacts::{ArtifactStore, ArtifactsModule};
-use mrl_server::modules::compute::LocalAgentPool;
+use mrl_server::modules::compute::{ComputeProvider, LocalAgentPool, NodeCapacity};
 use mrl_server::modules::jobs::{
     Chains, CompletionVerifier, JobChange, JobRow, JobTransitions, NewJob, Verification,
 };
@@ -32,6 +33,7 @@ use mrl_server::modules::scheduler::pipeline::{
     Demand, LaunchContributor, LaunchError, LaunchPlan, PauseSupport, Pipeline, Placement,
 };
 use mrl_server::modules::scheduler::placement::SingleNodePacking;
+use mrl_server::modules::scheduler::reservations::{NewReservation, ReservationRow};
 use mrl_server::modules::scheduler::{
     invariants, ReservationRequest, Reserved, SchedError, Scheduler, SchedulerConfig,
     SchedulerModule,
@@ -168,8 +170,63 @@ fn pipeline(db: &Db, pause: bool) -> Pipeline {
             )),
         ],
         vec![Arc::new(CanPause(pause))],
-        vec![Arc::new(LocalAgentPool::new(db.clone()))],
+        vec![Arc::new(ReportAfterRead(
+            LocalAgentPool::new(db.clone()),
+            db.clone(),
+        ))],
     )
+}
+
+/// `(pool, machine, cores)`: right after the pool's next capacity read, the machine reports
+/// that many cores (a report committing just after the scheduler cached the pool).
+static AFTER_READ: Mutex<Vec<(Uuid, Uuid, i64)>> = Mutex::new(Vec::new());
+
+/// The agent pool, plus [`AFTER_READ`].
+struct ReportAfterRead(LocalAgentPool, Db);
+
+#[async_trait::async_trait]
+impl ComputeProvider for ReportAfterRead {
+    fn kind(&self) -> &'static str {
+        self.0.kind()
+    }
+
+    async fn capacity(&self, pool: Uuid) -> Result<Vec<NodeCapacity>, SchedError> {
+        let read = self.0.capacity(pool).await?;
+        let armed = {
+            let mut a = AFTER_READ.lock().unwrap();
+            let i = a.iter().position(|(p, _, _)| *p == pool);
+            i.map(|i| a.remove(i))
+        };
+        if let Some((_, node, cores)) = armed {
+            sqlx::query(
+                "UPDATE compute_nodes SET inventory = jsonb_set(inventory, '{cpu_cores}', to_jsonb($2::bigint))
+                 WHERE id = $1",
+            )
+            .bind(node)
+            .bind(cores)
+            .execute(self.1.pool())
+            .await
+            .unwrap();
+        }
+        Ok(read)
+    }
+
+    async fn place(
+        &self,
+        tx: &mut Tx,
+        new: &NewReservation,
+    ) -> Result<Option<ReservationRow>, SchedError> {
+        self.0.place(tx, new).await
+    }
+
+    async fn release(
+        &self,
+        tx: &mut Tx,
+        held: &ReservationRow,
+        why: &str,
+    ) -> Result<ReservationRow, SchedError> {
+        self.0.release(tx, held, why).await
+    }
 }
 
 const HIDDEN_PROJECT: Uuid = Uuid::from_u128(910);
@@ -2475,6 +2532,37 @@ async fn a_job_that_could_fit_later_waits_and_one_that_never_can_fails() {
     let r = failed.state_reason.unwrap();
     assert!(r["message"].as_str().unwrap().contains("in all"), "{r}");
     assert_eq!(w.job(offline).await.state, "QUEUED");
+    w.invariants().await;
+}
+
+/// A machine report that commits after the tick cached the pool (here: more cores) must not
+/// fail a job that now fits: the failure is decided on a fresh read.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL (just test-integration)"]
+async fn a_machine_grown_after_the_cached_read_does_not_fail_the_job() {
+    let w = World::start(false).await;
+    let m = w.agent(1).await;
+    let cores: i64 = sqlx::query_scalar(
+        "SELECT (inventory->>'cpu_cores')::bigint FROM compute_nodes WHERE id = $1",
+    )
+    .bind(m.node)
+    .fetch_one(w.db.pool())
+    .await
+    .unwrap();
+    AFTER_READ.lock().unwrap().push((w.pool, m.node, cores * 2));
+    let job = w
+        .queue_with(
+            json!({"roles": [{"role": "trainer", "replicas": 1, "gpu_count": 0,
+                "cpu_millis": (cores + 1) * 1000, "mem_bytes": 1 << 20}]}),
+            None,
+        )
+        .await;
+    w.running(job).await;
+    assert!(AFTER_READ
+        .lock()
+        .unwrap()
+        .iter()
+        .all(|(p, _, _)| *p != w.pool));
     w.invariants().await;
 }
 
