@@ -17,7 +17,7 @@ calls to the server's API.
 ## 2. Build
 
 ```bash
-git clone https://github.com/01fe25bec239-collab/masterrl.git
+git clone https://github.com/Master-33550336/masterrl.git
 cd masterrl
 cargo build --locked -p mrl-server -p mrl-agent -p mrl-cli --bins
 uv sync --locked

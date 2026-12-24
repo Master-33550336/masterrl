@@ -231,6 +231,50 @@ export function command(suite, nodes, dir) {
   throw Error('Choose a supported wave and machine count. See tools/gpu-session/README.md.');
 }
 
+const trl = 'python/adapters/mrl-adapter-trl/.venv/bin/python';
+/** Wave 10 milestone suites before the soak. One local CUDA laptop: M3 and distillation.
+ * Two machines: M4, which for 1.0 is TRL multi-machine training through the product. */
+export function milestones(nodes, dir, only) {
+  const [a, b] = nodes;
+  const suites = b
+    ? [
+        [
+          'm4',
+          ['uv', 'run', '--locked', 'python', 'tests/gpu/distributed/laptops.py']
+            .concat(['--project', required('MRL_PROJECT'), '--model', required('MRL_MODEL')])
+            .concat(['--dataset', required('MRL_DATASET'), '--a', a.id, '--b', b.id]),
+        ],
+      ]
+    : [
+        [
+          'm3',
+          [trl, 'tests/gpu/m3/run_laptop.py', '--model', required('MODEL')].concat([
+            '--gb',
+            required('MRL_VRAM'),
+            '--output',
+            join(dir, 'm3.json'),
+          ]),
+        ],
+        [
+          'distillation',
+          [trl, 'tests/gpu/advanced/distillation.py', required('MODEL')].concat([
+            required('MRL_TEACHER'),
+            required('MRL_TRAIN'),
+          ]),
+        ],
+      ];
+  if (only && !['m3', 'm4', 'distillation', 'soak'].includes(only))
+    throw Error('Use --only m3, distillation, m4 or soak.');
+  const chosen = only ? suites.filter(([name]) => name === only) : suites;
+  if (only && only !== 'soak' && !chosen.length)
+    throw Error(
+      'Select ' + (only === 'm4' ? 'two machines' : 'one machine') + ' for ' + only + '.',
+    );
+  if (chosen.length && !b && (a.hostname !== hostname() || process.platform !== 'linux'))
+    throw Error('Run M3 and distillation on the selected CUDA laptop, inside Linux or WSL2.');
+  return chosen;
+}
+
 export async function sample(call, machine, requireAttempt, starting = false) {
   if ((starting || machine.placement) && !(await checkPlacement(call, machine))) return false;
   const stream = await call(
@@ -295,7 +339,11 @@ export async function runSuite([file, ...args], env, log, secrets) {
 
 async function run() {
   const { values } = parseArgs({
-    options: { machines: { type: 'string' }, suite: { type: 'string' } },
+    options: {
+      machines: { type: 'string' },
+      suite: { type: 'string' },
+      only: { type: 'string' },
+    },
   });
   const names = values.machines?.split(',') ?? [];
   const suite = values.suite;
@@ -306,6 +354,7 @@ async function run() {
     names.some((n) => !/^\w[\w.-]{0,79}$/.test(n))
   )
     throw Error('Use --machines NAME[,NAME] --suite wave-NN.');
+  if (values.only && suite !== 'wave-10') throw Error('Use --only with --suite wave-10.');
   const git = (...args) =>
     execFileSync('git', args, { encoding: 'utf8', env: childEnv(process.env, false) }).trim();
   const base = join(
@@ -338,11 +387,9 @@ async function run() {
   try {
     const archived = suite === 'wave-08' && names.length === 2;
     const call = archived ? null : solo();
-    const nodes = (report.machines = archived
+    let nodes = (report.machines = archived
       ? names.map((name) => ({ id: nodeId(name) }))
-      : suite === 'wave-10'
-        ? await prepareSoak(call, names)
-        : await doctors(call, names));
+      : await doctors(call, names));
     const archive = archived
       ? JSON.parse(readFileSync(required('MRL_M2_GPU_RESULTS'), 'utf8'))
       : null;
@@ -358,6 +405,23 @@ async function run() {
     const secrets = [env.MRL_LAUNCH_SECRET, env.DATABASE_URL, env.MRL_DATABASE__URL].filter(
       Boolean,
     );
+    if (suite === 'wave-10') {
+      report.steps = {};
+      for (const [name, step] of milestones(nodes, dir, values.only)) {
+        report.steps[name] = 'running';
+        save();
+        const code = await runSuite(step, env, log, secrets);
+        report.steps[name] = code === 0 ? 'passed' : 'failed';
+        save();
+        if (code !== 0) throw Error('The ' + name + ' suite failed. Check the filtered log.');
+      }
+      if (values.only && values.only !== 'soak') {
+        report.passed = true;
+        return;
+      }
+      // The soak starts on idle GPUs, after Doctors again, and pins the new workloads.
+      nodes = report.machines = await prepareSoak(call, names);
+    }
     let active = false;
     const collect = async () => {
       if (active) return;

@@ -32,18 +32,22 @@ export async function feed(dir, percentage, channels) {
   }
   if (versions.size !== 1) throw Error('Expected exactly one release version.');
   const [version] = versions;
-  for (const os of channels) {
+  // electron-updater reads latest-linux.yml on x64 and latest-linux-arm64.yml on arm64.
+  for (const channel of channels) {
     const targets = {
       linux: ['x64.AppImage', 'x64.deb', 'x64.rpm'],
+      'linux-arm64': ['arm64.AppImage', 'arm64.deb', 'arm64.rpm'],
       win: ['x64.exe'],
       mac: ['arm64.zip', 'x64.zip', 'arm64.dmg', 'x64.dmg'],
-    }[os];
+    }[channel];
+    if (!targets) throw Error('Unknown channel ' + channel);
+    const os = channel.split('-')[0];
     const files = targets.map((target) => {
       const asset = assets.find((a) => a.os === os && a.arch + '.' + a.ext === target);
       if (!asset) throw Error('Missing ' + os + ' ' + target);
       return asset.info;
     });
-    const suffix = os === 'win' ? '' : '-' + os;
+    const suffix = channel === 'win' ? '' : '-' + channel;
     writeFileSync(
       join(dir, 'latest' + suffix + '.yml'),
       JSON.stringify(

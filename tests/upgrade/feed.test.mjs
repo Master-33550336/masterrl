@@ -27,3 +27,18 @@ test('feeds include both Mac architectures and checksums, rejecting incomplete o
   writeFileSync(join(dir, 'MasterRL-0.9.0-win-x64.exe'), 'previous');
   await assert.rejects(feed(dir, 20, ['mac']), /exactly one/);
 });
+
+test('Linux arm64 gets its own update channel', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'mrl-feed-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  for (const target of ['arm64.AppImage', 'arm64.deb'])
+    writeFileSync(join(dir, 'MasterRL-1.0.0-linux-' + target), target);
+  await assert.rejects(feed(dir, 10, ['linux-arm64']), /Missing linux arm64\.rpm/);
+  writeFileSync(join(dir, 'MasterRL-1.0.0-linux-arm64.rpm'), 'rpm');
+  await assert.rejects(feed(dir, 10, ['linux']), /Missing linux x64/);
+  await assert.rejects(feed(dir, 10, ['linux-riscv']), /Unknown channel/);
+  await feed(dir, 10, ['linux-arm64']);
+  const data = JSON.parse(readFileSync(join(dir, 'latest-linux-arm64.yml')));
+  assert.equal(data.path, 'MasterRL-1.0.0-linux-arm64.AppImage');
+  assert.equal(data.files.length, 3);
+});

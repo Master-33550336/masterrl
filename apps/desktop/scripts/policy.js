@@ -13,7 +13,7 @@ import { installedImage, remember, recover } from './recovery.js';
 
 const manual =
   process.platform === 'darwin' && !existsSync(join(process.resourcesPath, 'legal', 'signed-mac'));
-const downloads = 'https://github.com/01fe25bec239-collab/masterrl/releases/latest';
+const downloads = 'https://github.com/Master-33550336/masterrl/releases/latest';
 
 export class Updates extends DesktopUpdates {
   constructor(options) {

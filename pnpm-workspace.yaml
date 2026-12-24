@@ -1,6 +1,7 @@
 packages:
   - apps/*
   - packages/*
+  - site
 
 # Install scripts allowed: Electron fetches its binary, esbuild picks its native build.
 allowBuilds:
@@ -14,8 +15,11 @@ engineStrict: true
 overrides:
   cross-spawn: 7.1.1 # GHSA-w3gc-668g-rf8f
   dompurify: 3.5.0 # GHSA-hrxw-jjj6-2g2j
-  "tar@<8.0.5": 8.0.5 # GHSA-7c32-79xj-j3jp
-  "vite@>=8.3.0 <8.3.7": 8.3.8 # GHSA-p4f5-76q4-ffq7
+  'tar@<8.0.5': 8.0.5 # GHSA-7c32-79xj-j3jp
+  css-what: 8.1.0 # site: lighthouse's copy
+  'domutils@<4.0.3': 4.1.2 # GHSA-42h4-gpjh-8xhf, GHSA-67qx-9g9r-35qr (site: astro > svgo)
+  'vite@>=8.3.0 <8.3.7': 8.3.8 # GHSA-p4f5-76q4-ffq7
+  'plist@<5.0.1': 5.0.1 # GHSA-p4f5-76q4-ffq7, GHSA-rwwr-mcmf-whxp (electron-builder)
 
 minimumReleaseAgeExclude:
   - tar@8.0.5

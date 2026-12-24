@@ -53,6 +53,30 @@ jobs:
           # The core upgrades before its agents: the run starts on the previous agent and core.
           uv run --locked python tests/upgrade/training.py target/previous target/previous-build/debug/mrl-agent
 
+  # Hosted Windows runs elevated, the case PostgreSQL refuses unless pg_ctl starts it.
+  # Windows minutes cost 2x: skip on private-repo PRs like release.yml.
+  windows-database:
+    if: github.event_name != 'pull_request' || !github.event.repository.private
+    runs-on: windows-2025
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2
+      - name: Bundled database as an administrator (preinstalled PostgreSQL)
+        run: |
+          export MRL_TEST_PG_BIN="${PGBIN:-C:/Program Files/PostgreSQL/17/bin}"
+          cargo test --locked -p mrl-server --lib -- --ignored --exact \
+            pgbundle::tests::init_start_stop_and_start_again_keeps_data \
+            pgbundle::tests::a_crashed_server_is_restarted \
+            pgbundle::tests::a_start_cancelled_while_the_server_starts_leaves_none_running \
+            pgbundle::tests::a_server_started_through_pg_ctl_is_watched
+
   site-and-examples:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -73,8 +97,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter desktop exec vitest run scripts
       - run: pnpm --filter desktop exec playwright install --with-deps chromium
-      - run: npm --prefix site ci --ignore-scripts
-      - run: npm --prefix site audit --audit-level high
-      - run: npm --prefix site test
-      - run: npm --prefix site run build
-      - run: npm --prefix site run check
+      # The site is a pnpm workspace package; ci-security's pnpm audit covers it.
+      - run: pnpm --filter masterrl-site test
+      - run: pnpm --filter masterrl-site build
+      - run: pnpm --filter masterrl-site check

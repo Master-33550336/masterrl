@@ -83,6 +83,37 @@ class ReportTest(unittest.TestCase):
         self.registry.unlink()
         self.assertEqual(self.run_tool(repo(self, {"a": "b"}))[0], 2)
 
+    def test_ci_mode_reports_the_milestone_map_without_a_registry(self):
+        files = {
+            "tests/m1/test_e2e.py": f"# {REQ} FR-RUN-2\n",
+            ".github/workflows/ci-m1.yml": "name: m1\n",
+            "tools/traceability/milestones.yaml": (
+                "- {test: tests/m1, milestone: M1, workflow: ci-m1.yml, requires: [FR-RUN-1]}\n"
+                "- {test: tests/gpu.py, milestone: M1, requires: [NFR-10]}\n"
+            ),
+        }
+        root = repo(self, files)
+        out = StringIO()
+        with redirect_stdout(out):
+            code = report.main(["--ci", str(root)])
+        self.assertEqual(code, 1)
+        text = out.getvalue()
+        self.assertIn("| **FR-RUN-1** | `tests/m1 (M1, ci-m1.yml)` |", text)
+        self.assertIn("| **FR-RUN-2** | `tests/m1/test_e2e.py:1` |", text)
+        self.assertIn("- tests/gpu.py: no tracked test at this path", text)
+        (root / "tests/gpu.py").write_text("")
+        subprocess.run(["git", "-C", str(root), "add", "-A"], check=True)
+        with redirect_stdout(StringIO()):
+            self.assertEqual(report.main(["--ci", str(root)]), 0)
+        (root / "tools/traceability/milestones.yaml").write_text(
+            "- {test: tests/gpu.py, workflow: gone.yml, requires: [FR-run-1]}\n"
+        )
+        out = StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(report.main(["--ci", str(root)]), 1)
+        self.assertIn("workflow gone.yml does not exist", out.getvalue())
+        self.assertIn("FR-run-1 is not a requirement ID", out.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()
