@@ -147,7 +147,7 @@ def cluster(allocation: Allocation, scratch: Path, attempt: str):
         # do that while the driver has live control and reward channels.
         command = [
             "-m",
-            "mrl_adapter_verl._node",
+            "mrl_adapter_rl_reference._node",
             str(scratch.resolve()),
             local,
             head,

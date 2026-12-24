@@ -46,10 +46,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut trl_files = vec![trl.join("uv.lock"), trl.join("pyproject.toml")];
     runtime_files(&trl.join("src"), &mut trl_files)?;
     write_runtime(&mut out, &root, "TRL_FILES", trl_files)?;
-    let verl = root.join("adapters/mrl-adapter-verl");
-    let mut verl_files = vec![verl.join("uv.lock"), verl.join("pyproject.toml")];
-    runtime_files(&verl.join("src"), &mut verl_files)?;
-    write_runtime(&mut out, &root, "VERL_FILES", verl_files)?;
+    let rl_reference = root.join("adapters/mrl-adapter-rl-reference");
+    let mut rl_reference_files = vec![
+        rl_reference.join("uv.lock"),
+        rl_reference.join("pyproject.toml"),
+    ];
+    runtime_files(&rl_reference.join("src"), &mut rl_reference_files)?;
+    write_runtime(&mut out, &root, "RL_REFERENCE_FILES", rl_reference_files)?;
     out.flush()?;
     Ok(())
 }

@@ -1,4 +1,4 @@
-"""Experimental verl engine entry point."""
+"""Reference RL trainer (CPU, experimental) entry point."""
 
 from pathlib import Path
 

@@ -4,8 +4,8 @@
 import asyncio
 
 import pytest
-from mrl_adapter_verl.config import SWITCH
-from mrl_adapter_verl.conformance import profile
+from mrl_adapter_rl_reference.config import SWITCH
+from mrl_adapter_rl_reference.conformance import profile
 
 from mrl_runtime.testkit.conformance import run_suite
 

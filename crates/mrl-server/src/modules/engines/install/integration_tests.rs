@@ -92,6 +92,15 @@ async fn post(server: &TestServer, path: &str, body: &Value) -> TestResponse {
         .await
 }
 
+async fn events(db: &TestDb) -> Vec<String> {
+    sqlx::query_scalar(
+        "SELECT type FROM outbox_events WHERE aggregate_kind='engine_version' ORDER BY id",
+    )
+    .fetch_all(db.pool())
+    .await
+    .unwrap()
+}
+
 async fn pending(db: &TestDb, key: &rcgen::KeyPair, secrets: Arc<InMemorySecretStore>) -> String {
     let (server, service) = start(db, key, secrets).await;
     let manifest: Value = serde_json::from_str(HELLO).unwrap();
@@ -115,8 +124,20 @@ async fn pending(db: &TestDb, key: &rcgen::KeyPair, secrets: Arc<InMemorySecretS
     assert_eq!(a.status, 200, "{}", a.text());
     assert_eq!(a.json(), b.json());
     assert_eq!(a.json()["status"], "PENDING_APPROVAL");
+    assert_eq!(a.json()["id"], "ext-hello@0.1.0");
     service.tick().await.unwrap();
-    assert_eq!(db.count("engine_versions").await, 0);
+    // The registry holds the one status: the version is registered and waits for approval.
+    let (status, origin): (String, String) = sqlx::query_as(
+        "SELECT v.status, e.origin FROM engine_versions v JOIN training_engines e ON e.id=v.engine_id",
+    )
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(
+        (status.as_str(), origin.as_str()),
+        ("PENDING_APPROVAL", "third_party")
+    );
+    assert_eq!(events(db).await, ["engine_version.registered"]);
     assert_eq!(db.count("engine_install_probes").await, 0);
     let id = a.json()["id"].as_str().unwrap().to_owned();
     server.shutdown().await.unwrap();
@@ -131,29 +152,55 @@ async fn signature_approval_restart_and_disable() {
     let secrets = Arc::new(InMemorySecretStore::default());
     let id = pending(&db, &key, secrets.clone()).await;
     let (server, service) = start(&db, &key, secrets).await;
-    let approve = format!("engine-installs/{id}/approve");
+    let approve = format!("engine-versions/{id}:approve");
+    let disable = format!("engine-versions/{id}:disable");
     for _ in 0..2 {
         let result = post(&server, &approve, &Value::Null).await;
         assert_eq!(result.status, 200, "{}", result.text());
         assert_eq!(result.json()["status"], "PROBING");
     }
     service.tick().await.unwrap();
-    assert_eq!(db.count("engine_versions").await, 0);
-    let result = post(
-        &server,
-        &format!("engine-installs/{id}/disable"),
-        &Value::Null,
-    )
-    .await;
+    assert_eq!(db.count("engine_versions").await, 1);
+    assert_eq!(
+        post(
+            &server,
+            "engine-versions/ext-hello@9.9.9:approve",
+            &Value::Null
+        )
+        .await
+        .status,
+        404
+    );
+    assert_eq!(
+        post(
+            &server,
+            &format!("engine-versions/{id}:enable"),
+            &Value::Null
+        )
+        .await
+        .status,
+        404
+    );
+    let result = post(&server, &disable, &Value::Null).await;
     assert_eq!(result.json()["status"], "DISABLED");
+    // It never passed a machine check, so it cannot come back.
     assert_eq!(post(&server, &approve, &Value::Null).await.status, 409);
-    let result = post(
-        &server,
-        &format!("engine-installs/{id}/disable"),
-        &Value::Null,
-    )
-    .await;
+    let result = post(&server, &disable, &Value::Null).await;
     assert_eq!(result.json()["status"], "DISABLED");
+    // Every change went through the domain machine with an event and no blind update.
+    assert_eq!(
+        events(&db).await,
+        [
+            "engine_version.registered",
+            "engine_version.approved",
+            "engine_version.disabled"
+        ]
+    );
+    let seq: i64 = sqlx::query_scalar("SELECT state_version FROM engine_versions")
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+    assert_eq!(seq, 2);
     assert!(
         mrl_server::modules::engines::store::candidates(db.db(), Some("x-ext-hello.unigram"))
             .await
@@ -251,14 +298,20 @@ async fn hello_installs_probes_and_runs() {
     ));
     let answer = post(
         &server,
-        &format!("engine-installs/{id}/approve"),
+        &format!("engine-versions/{id}:approve"),
         &Value::Null,
     )
     .await;
     assert_eq!(answer.status, 200, "{}", answer.text());
     for _ in 0..240 {
         service.tick().await.unwrap();
-        if db.count("engine_versions").await == 1 {
+        let enabled: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM engine_versions WHERE status='ENABLED')",
+        )
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+        if enabled {
             break;
         }
         let fail: Option<Value> = sqlx::query_scalar(
@@ -272,7 +325,7 @@ async fn hello_installs_probes_and_runs() {
     }
     // A new signature and version with the same lock cannot reuse the old installation.
     let newer = post(&server, "engines", &stale).await.json();
-    let approve = format!("engine-installs/{}/approve", newer["id"].as_str().unwrap());
+    let approve = format!("engine-versions/{}:approve", newer["id"].as_str().unwrap());
     assert_eq!(post(&server, &approve, &Value::Null).await.status, 200);
     tokio::time::timeout(Duration::from_secs(60), async {
         loop {
@@ -295,7 +348,12 @@ async fn hello_installs_probes_and_runs() {
     .unwrap();
     cancel.cancel();
     task.await.unwrap().unwrap();
-    assert_eq!(db.count("engine_versions").await, 1);
+    let enabled: Vec<String> =
+        sqlx::query_scalar("SELECT version FROM engine_versions WHERE status='ENABLED'")
+            .fetch_all(db.pool())
+            .await
+            .unwrap();
+    assert_eq!(enabled, ["0.1.0"]);
     assert_eq!(db.count("capability_evidence").await, 1);
     assert_eq!(db.count("machine_environment_requests").await, 2);
     let candidates =
@@ -324,7 +382,7 @@ async fn hello_installs_probes_and_runs() {
         .success());
     let result = post(
         &server,
-        &format!("engine-installs/{id}/disable"),
+        &format!("engine-versions/{id}:disable"),
         &Value::Null,
     )
     .await;
@@ -335,6 +393,14 @@ async fn hello_installs_probes_and_runs() {
             .unwrap()
             .is_empty()
     );
+    // A version that passed its check can be enabled again.
+    let again = post(
+        &server,
+        &format!("engine-versions/{id}:approve"),
+        &Value::Null,
+    )
+    .await;
+    assert_eq!(again.json()["status"], "ENABLED");
     server.shutdown().await.unwrap();
 }
 
@@ -353,6 +419,7 @@ fn assert_machine_gate(
         manifest: &linux,
         schemas: &candidate.schemas,
         enabled: &candidate.enabled,
+        nodes: candidate.nodes.as_ref(),
     };
     let check = |id, mixed| {
         let machine = Machine {
@@ -448,8 +515,11 @@ async fn team_authority_and_terminal_commands() {
     let hash = serde_json::from_str::<Value>(HELLO).unwrap()["spec"]["runtime"]["environments"][0]
         ["lockSha256"]
         .clone();
-    sqlx::query("INSERT INTO engine_installs (id,name,version,digest,document,signature,lock_hash,org,status,approved_by)
-      VALUES(gen_random_uuid(),'ext-hello','0.1.0',$1,$2,$3,$4,$5,'PROBING','owner')")
+    sqlx::query("WITH e AS (INSERT INTO training_engines(id,name,kind,origin) VALUES(gen_random_uuid(),'ext-hello','engine','third_party') RETURNING id),
+      v AS (INSERT INTO engine_versions(id,engine_id,version,manifest,manifest_sha256,status,approved_by)
+        SELECT gen_random_uuid(),e.id,'0.1.0','{}',repeat('a',64),'PROBING','owner' FROM e RETURNING id)
+      INSERT INTO engine_installs (id,name,version,digest,document,signature,lock_hash,org)
+      SELECT v.id,'ext-hello','0.1.0',$1,$2,$3,$4,$5 FROM v")
       .bind(req["digest"].as_str()).bind(req["bundle"].as_str()).bind(req["signature"].as_str()).bind(hash.as_str()).bind(org.to_string()).execute(db.pool()).await.unwrap();
     for tenant in [org, OrgId::new()] {
         db.seed(&format!("INSERT INTO compute_pools(id,org_id,name) VALUES(gen_random_uuid(),'{0}','Shared machines');
@@ -476,26 +546,28 @@ async fn team_authority_and_terminal_commands() {
 
 #[tokio::test]
 #[ignore = "needs PostgreSQL"]
-async fn verl_resolution_and_rollback_use_the_training_budget_and_rate() {
+async fn reference_trainer_aliases_reach_the_budget_and_rollback() {
     use crate::p22_telemetry::{points, send_metrics, World};
     use crate::p37_guardian::{checkpoint, opt_in_to_rollback};
     use mrl_server::modules::{
         audit::PgAuditSink, engines, safety::SafetyModule, submission::resolve,
     };
-    for (common, engine, steps, rate) in [
+    // The manifest's schema (x-mrl-alias) decides where each setting lives: the step budget
+    // in common (the checkpoint verifier reads it), the learning rate in engine (the safety
+    // rollback halves it). The same setting given in both places with two values is refused.
+    for (common, engine, expected) in [
         (
             json!({"max_steps":50,"learning_rate":0.002}),
             json!({}),
-            50,
-            0.002,
+            Some((50, 0.002)),
         ),
         (
-            json!({"max_steps":50,"learning_rate":0.002}),
+            json!({}),
             json!({"max_steps":2,"learning_rate":0.001}),
-            2,
-            0.001,
+            Some((2, 0.001)),
         ),
-        (json!({}), json!({}), 10, 0.00001),
+        (json!({"max_steps":50}), json!({"max_steps":2}), None),
+        (json!({}), json!({}), Some((10, 0.00001))),
     ] {
         let w = World::solo().await;
         let db = &w.db;
@@ -503,25 +575,33 @@ async fn verl_resolution_and_rollback_use_the_training_budget_and_rate() {
         engines::store::register(db.db(), &bundles.iter().collect::<Vec<_>>(), false)
             .await
             .unwrap();
-        for (name, method) in [("trl", "sft"), ("trl", "grpo"), ("verl", "grpo")] {
+        for (name, method) in [
+            ("trl", "sft"),
+            ("trl", "grpo"),
+            ("mrl-rl-reference", "grpo"),
+        ] {
             let mut input = json!({"common":common,"engine":engine});
             input["common"]["engine"] = json!(name);
-            let resolved = resolve::resolve(db.db(), Some(method), &input, None, None)
-                .await
-                .unwrap();
-            let picked = resolved.method.unwrap();
+            let resolved = resolve::resolve(db.db(), Some(method), &input, None, None).await;
             if name == "trl" {
+                // TRL's SFT and GRPO forms name no aliases: their settings stay as given.
+                let resolved = resolved.unwrap();
+                let picked = resolved.method.unwrap();
                 let mut original = resolve::layer(&input, None, picked.schema.as_ref());
                 original["common"]["engine"] = json!(picked.engine_ref());
                 assert_eq!(resolved.config, original);
                 continue;
             }
-            let cfg = resolved.config;
+            let Some((steps, rate)) = expected else {
+                assert!(resolved.is_err(), "{input}");
+                continue;
+            };
+            let cfg = resolved.unwrap().config;
+            assert_eq!(cfg["common"]["max_steps"], steps);
+            assert_eq!(cfg["engine"]["learning_rate"], rate);
+            assert!(cfg["engine"].get("max_steps").is_none(), "{cfg}");
+            assert!(cfg["common"].get("learning_rate").is_none(), "{cfg}");
             verify_budget(db, cfg.clone(), steps).await;
-            for block in ["common", "engine"] {
-                assert_eq!(cfg[block]["max_steps"], steps);
-                assert_eq!(cfg[block]["learning_rate"], rate);
-            }
             let s = crate::p22_telemetry::seed_run(db, uuid::Uuid::nil(), cfg).await;
             sqlx::query("UPDATE jobs SET current_attempt_id=$1 WHERE id=$2")
                 .bind(s.attempt)
@@ -555,6 +635,67 @@ async fn verl_resolution_and_rollback_use_the_training_budget_and_rate() {
     }
 }
 
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn an_unnamed_engine_never_defaults_to_the_experimental_reference_trainer() {
+    use crate::p22_telemetry::World;
+    use mrl_server::modules::{engines, submission::resolve};
+    // "mrl-rl-reference" sorts before "trl"; its GRPO is experimental, so it goes last.
+    let w = World::solo().await;
+    let db = &w.db;
+    let bundles = engines::embedded_bundles().unwrap();
+    engines::store::register(db.db(), &bundles.iter().collect::<Vec<_>>(), false)
+        .await
+        .unwrap();
+    for method in ["grpo", "rloo", "dapo"] {
+        let resolved = resolve::resolve(db.db(), Some(method), &json!({}), None, None)
+            .await
+            .unwrap();
+        assert_eq!(resolved.method.unwrap().engine, "trl", "{method}");
+        let candidates = engines::store::candidates(db.db(), Some(method))
+            .await
+            .unwrap();
+        assert_eq!(candidates[0].name, "trl", "{method}");
+        assert!(
+            candidates.iter().any(|c| c.name == "mrl-rl-reference"),
+            "{method}"
+        );
+    }
+    w.srv.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL"]
+async fn a_branch_patch_at_an_alias_replaces_the_parent_value() {
+    use crate::p22_telemetry::World;
+    use mrl_server::modules::{engines, submission::resolve};
+    let w = World::solo().await;
+    let db = &w.db;
+    let bundles = engines::embedded_bundles().unwrap();
+    engines::store::register(db.db(), &bundles.iter().collect::<Vec<_>>(), false)
+        .await
+        .unwrap();
+    let parent =
+        || json!({"common": {"engine": "mrl-rl-reference", "max_steps": 10}, "engine": {}});
+    for patch in [
+        json!({"engine": {"max_steps": 2}}),
+        json!({"common": {"max_steps": 2}}),
+    ] {
+        let (mut config, mut patch) = (parent(), patch);
+        resolve::move_patch_aliases(db.db(), "grpo", &mut config, &mut patch)
+            .await
+            .unwrap();
+        resolve::merge_patch(&mut config, &patch);
+        assert_eq!(config["common"]["max_steps"], 2, "{config}");
+        assert!(config["engine"].get("max_steps").is_none(), "{config}");
+        let input = json!({"common": config["common"], "engine": config["engine"]});
+        resolve::resolve(db.db(), Some("grpo"), &input, None, None)
+            .await
+            .unwrap();
+    }
+    w.srv.shutdown().await.unwrap();
+}
+
 async fn wait_for_safety(db: &TestDb, count: i64) {
     tokio::time::timeout(Duration::from_secs(10), async {
         while db.count("safety_metric_receipts").await < count {
@@ -585,9 +726,9 @@ async fn launch_locks_approval_until_enqueue_for_runs_and_probes() {
         .unwrap();
     let s = crate::p37_guardian::running(&db).await;
     let estimate = uuid::Uuid::now_v7();
-    db.seed(&format!("INSERT INTO engine_installs(id,name,version,digest,document,signature,lock_hash,approved_by,status)
-        VALUES('{id}','ext-hello','1','d','doc','sig','lock','owner','ENABLED');
-        UPDATE engine_versions SET status='ENABLED' WHERE id='{id}';
+    db.seed(&format!("INSERT INTO engine_installs(id,name,version,digest,document,signature,lock_hash)
+        VALUES('{id}','ext-hello','1','d','doc','sig','lock');
+        UPDATE engine_versions SET status='ENABLED',approved_by='owner' WHERE id='{id}';
         UPDATE runs SET engine_version_id='{id}' WHERE id='{run}';
         INSERT INTO resource_estimates(id,org_id,project_id,job_id,inputs_sha256,engine_version_id,algorithm_id,calibration_key,estimator_version,probe_spec,state,deadline)
         VALUES('{estimate}','{org}','{project}','{job}',decode(repeat('00',32),'hex'),'{id}','x-ext-hello.unigram','key','1','{{}}','PENDING',now()+interval '1 minute')",
@@ -595,7 +736,7 @@ async fn launch_locks_approval_until_enqueue_for_runs_and_probes() {
     let contributor = Launch(db.db().clone());
     for probe in [false, true] {
         db.seed(&format!(
-            "UPDATE engine_installs SET status='ENABLED' WHERE id='{id}'"
+            "UPDATE engine_versions SET status='ENABLED' WHERE id='{id}'"
         ))
         .await;
         let mut tx = db.db().begin().await.unwrap();
@@ -617,7 +758,7 @@ async fn launch_locks_approval_until_enqueue_for_runs_and_probes() {
             .unwrap()
             .is_none());
         let locked: Option<uuid::Uuid> =
-            sqlx::query_scalar("SELECT id FROM engine_installs WHERE id=$1 FOR UPDATE SKIP LOCKED")
+            sqlx::query_scalar("SELECT id FROM engine_versions WHERE id=$1 FOR UPDATE SKIP LOCKED")
                 .bind(id)
                 .fetch_optional(db.pool())
                 .await
@@ -625,7 +766,7 @@ async fn launch_locks_approval_until_enqueue_for_runs_and_probes() {
         assert_eq!(locked, None);
         tx.commit().await.unwrap();
         db.seed(&format!(
-            "UPDATE engine_installs SET status='DISABLED' WHERE id='{id}'"
+            "UPDATE engine_versions SET status='DISABLED' WHERE id='{id}'"
         ))
         .await;
         let mut tx = db.db().begin().await.unwrap();

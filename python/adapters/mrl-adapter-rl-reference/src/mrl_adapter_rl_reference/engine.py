@@ -76,7 +76,7 @@ def load_model(path):
     ).eval()
 
 
-class VerlEngine(BaseEngine):
+class ReferenceRlEngine(BaseEngine):
     """Run a small language model with a Ray sampler inside this job's reservation."""
 
     def classify_failure(self, exc, exit_code, log_tail):

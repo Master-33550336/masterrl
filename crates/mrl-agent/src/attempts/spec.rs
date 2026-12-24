@@ -336,8 +336,10 @@ impl AttemptSpec {
                     use crate::envs::builtin;
                     let embedded = match launch.engine_name.as_str() {
                         "builtin" => builtin::project(state_dir, &lock_sha256)?,
-                        "verl" if launch.engine_version == builtin::EMBEDDED_VERL_VERSION => {
-                            builtin::verl_project(state_dir, &lock_sha256)?
+                        "mrl-rl-reference"
+                            if launch.engine_version == builtin::EMBEDDED_RL_REFERENCE_VERSION =>
+                        {
+                            builtin::rl_reference_project(state_dir, &lock_sha256)?
                         }
                         "trl" | "trl-distributed"
                             if launch.engine_version == builtin::EMBEDDED_TRL_VERSION =>
@@ -565,7 +567,7 @@ impl AttemptSpec {
     }
 
     pub(crate) fn ray_group(&self) -> bool {
-        self.engine == "verl"
+        self.engine == "mrl-rl-reference"
             && (self.placement.world_size > 1 || self.barrier || self.placement.node_rank != 0)
     }
 
@@ -807,7 +809,7 @@ mod tests {
     #[test]
     fn ray_groups_have_one_writer_and_require_two_fenced_cpu_ranks() {
         let mut spec = AttemptSpec::from_launch(&launch(), &[], Path::new("/s")).unwrap();
-        spec.engine = "verl".into();
+        spec.engine = "mrl-rl-reference".into();
         spec.roles[0].gpus.clear();
         assert!(!spec.ray_group());
         assert!(spec.trains());

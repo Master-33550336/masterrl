@@ -522,7 +522,7 @@ fn apply_probe_settings(
     engine: &str,
 ) {
     if let Value::Object(mut submitted) = resolved {
-        if engine == "verl" {
+        if engine == "mrl-rl-reference" {
             if let Some(value) = submitted.remove("execution") {
                 job_spec.insert("execution".into(), value);
             }
@@ -850,7 +850,7 @@ mod tests {
             json!({"sandbox": "none", "target_device": {"kind": "cpu"},
                 "base_model_sha256": "forged", "reward": {"version_id": "forged"},
                 "harness": {"limits": false}, "common": {"seed": 9}, "engine": {"max_steps": 1}, "execution":{"mode":"async"}}),
-            "verl",
+            "mrl-rl-reference",
         );
         assert_eq!(launch["sandbox"], "worker");
         assert_eq!(launch["target_device"]["kind"], "cuda");

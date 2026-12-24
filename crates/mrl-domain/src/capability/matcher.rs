@@ -397,6 +397,9 @@ pub struct Engine<'a> {
     pub schemas: &'a BTreeMap<String, Value>,
     /// Hardware classes where a probe passed.
     pub enabled: &'a BTreeSet<HardwareClass>,
+    /// An installed (third-party) version may run only on these machines, where its signed
+    /// runtime passed the check; `None` (first-party) leaves it to the hardware classes.
+    pub nodes: Option<&'a BTreeSet<crate::ids::NodeId>>,
 }
 
 /// One problem found.
@@ -934,7 +937,7 @@ pub fn check_with_placement(engine: Engine<'_>, req: &Request) -> Result<Placeme
     }
     // <mrl:capability-rules P46> P46 rule calls (push to `out`) go right below this line.
     // <mrl:capability-rules P47> P47 rule calls (push to `out`) go right below this line.
-    if m.metadata.name == "verl"
+    if m.metadata.name == "mrl-rl-reference"
         && req
             .config
             .as_ref()
@@ -947,16 +950,10 @@ pub fn check_with_placement(engine: Engine<'_>, req: &Request) -> Result<Placeme
             "Remove the separate critic model. CPU PPO trains its own value head.",
         ));
     }
-    // Third-party versions receive their machine allowlist from the installation
-    // service. The P24 host-class result alone is insufficient, even on retry.
-    if m.metadata.name.starts_with("ext-") {
-        let probed = |node: &crate::ids::NodeId| {
-            engine
-                .schemas
-                .get("__mrl_nodes")
-                .and_then(serde_json::Value::as_array)
-                .is_some_and(|ids| ids.iter().any(|id| id == &node.as_uuid().to_string()))
-        };
+    // An installed version runs only where its runtime passed the install check. The
+    // host-class result alone is insufficient, even on retry.
+    if let Some(allowed) = engine.nodes {
+        let probed = |node: &crate::ids::NodeId| allowed.contains(node);
         for fit in placement.values_mut() {
             fit.nodes.retain(probed);
         }

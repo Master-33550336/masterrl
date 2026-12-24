@@ -13,16 +13,22 @@ and writes crates/mrl-server/engines/first_party/<engine>.json plus embedded.rs 
 the server compiles in). An adapter with no manifest yet is skipped, and the run says so.
 
 It also keeps each first-party manifest's `lockSha256` pins equal to the sha256 of the lock
-they name, so a lane that changes Python dependencies only reruns `just gen`.
+they name, so a lane that changes Python dependencies only reruns `just gen`, and refuses a
+manifest whose `spec.upstream` versions differ from that lock (Doc 05 §15: the agent checks
+the lock hash at Hello, so the pinned upstream versions are what runs).
 
-Usage: engines.py [--check]          fail if any output would change
-       engines.py --validate <dir>   check one manifest folder (tests use it), write nothing
+Usage: engines.py [--check]                 fail if any output would change
+       engines.py --validate <dir>          check one manifest folder (tests use it), write nothing
+       engines.py --check-versions <ref>    fail if a bundle changed since git <ref> but kept its
+                                            version (a changed manifest MUST get a new version)
 """
 
 import hashlib
 import json
 import re
+import subprocess
 import sys
+import tomllib
 from pathlib import Path
 from typing import Any, cast
 
@@ -211,8 +217,8 @@ def manifest_dir(adapter: Path) -> Path | None:
     return found[0] if found else None
 
 
-def lock_pins() -> dict[Path, str]:
-    """Manifests whose `lockSha256` pins are stale, with their re-pinned text.
+def manifest_locks() -> list[tuple[Path, Path]]:
+    """Each first-party manifest with the uv lock its environments name.
 
     The fake engine's lock lives in python/fake-engine-env; an adapter's in its own project.
     """
@@ -222,15 +228,22 @@ def lock_pins() -> dict[Path, str]:
         root = manifest_dir(adapter)
         if root is not None:
             found.append((root / MANIFEST_FILE, adapter))
-    out: dict[Path, str] = {}
+    out: list[tuple[Path, Path]] = []
     for manifest, project in found:
         envs = read_yaml(manifest).get("spec", {}).get("runtime", {}).get("environments", [])
         locks = {e["lockfile"] for e in envs if e.get("kind") == "uv" and "lockfile" in e}
-        if not locks:
-            continue
         if len(locks) > 1:
             raise ManifestError(f"{manifest.relative_to(ROOT)}: environments name different locks")
-        digest = hashlib.sha256((project / locks.pop()).read_bytes()).hexdigest()
+        if locks:
+            out.append((manifest, project / locks.pop()))
+    return out
+
+
+def lock_pins() -> dict[Path, str]:
+    """Manifests whose `lockSha256` pins are stale, with their re-pinned text."""
+    out: dict[Path, str] = {}
+    for manifest, lock in manifest_locks():
+        digest = hashlib.sha256(lock.read_bytes()).hexdigest()
         text = manifest.read_text(encoding="utf-8")
         new = re.sub(
             r"""(^[ \t]*lockSha256:[ \t]*)(["']?)[0-9a-f]{64}\2(?=[ \t]*(?:#|$))""",
@@ -241,6 +254,47 @@ def lock_pins() -> dict[Path, str]:
         if new != text:
             out[manifest] = new
     return out
+
+
+def _package(name: str) -> str:
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def upstream_drift() -> list[str]:
+    """`spec.upstream` pins that differ from (or are missing in) the manifest's lock."""
+    problems: list[str] = []
+    for manifest, lock in manifest_locks():
+        locked = {
+            _package(p["name"]): str(p.get("version", "")).split("+")[0]
+            for p in tomllib.loads(lock.read_text(encoding="utf-8")).get("package", [])
+        }
+        for pin in read_yaml(manifest).get("spec", {}).get("upstream", []):
+            have = locked.get(_package(pin["name"]))
+            if have != str(pin["version"]):
+                problems.append(
+                    f"{manifest.relative_to(ROOT)}: upstream {pin['name']} {pin['version']} "
+                    f"but {lock.relative_to(ROOT)} has {have or 'no such package'}"
+                )
+    return problems
+
+
+def version_reuse(ref: str) -> list[str]:
+    """Bundles whose manifest or schemas changed since git `ref` under the same version."""
+    problems: list[str] = []
+    for path in sorted(OUT.glob("*.json")):
+        rel = path.relative_to(ROOT).as_posix()
+        old = subprocess.run(
+            ["git", "show", f"{ref}:{rel}"], cwd=ROOT, capture_output=True, text=True, check=False
+        )
+        if old.returncode != 0:
+            continue  # a new engine
+        before, after = json.loads(old.stdout), json.loads(path.read_text(encoding="utf-8"))
+        version = after["manifest"]["metadata"]["version"]
+        same_version = before["manifest"]["metadata"]["version"] == version
+        changed = (before["manifest"], before["schemas"]) != (after["manifest"], after["schemas"])
+        if same_version and changed:
+            problems.append(f"{rel}: the manifest changed but kept version {version}; bump it")
+    return problems
 
 
 def outputs() -> dict[Path, str]:
@@ -278,6 +332,14 @@ def main() -> int:
             load_engine(Path(args[1]).resolve(), dev_only=False)
             print("engines: the manifest is valid")
             return 0
+        if args[:1] == ["--check-versions"] and len(args) == 2:
+            reused = version_reuse(args[1])
+            for problem in reused:
+                print(f"engines: {problem}", file=sys.stderr)
+            return 1 if reused else 0
+        drift = upstream_drift()
+        if drift:
+            raise ManifestError("; ".join(drift))
         pins = lock_pins()
         if not check:
             for p, text in pins.items():

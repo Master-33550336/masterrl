@@ -1,7 +1,8 @@
 name: ci-engines
 
-# P24 engine registry: the embedded first-party bundles are current, the generator refuses the
-# reserved metric prefix, and the registry/probe/L0 tests pass against PostgreSQL.
+# P24 engine registry: the embedded first-party bundles are current, a changed manifest got a
+# new version, upstream pins match the locks, the generator refuses the reserved metric prefix,
+# and the registry/probe/L0 tests pass against PostgreSQL.
 on:
   pull_request:
   push:
@@ -25,6 +26,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
 
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
@@ -32,6 +35,36 @@ jobs:
 
       - name: embedded bundles are current
         run: tools/gen/engines.py --check
+
+      - name: a changed engine manifest has a new version
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          if git cat-file -e "${BASE}^{commit}" 2>/dev/null; then
+            tools/gen/engines.py --check-versions "$BASE"
+          fi
+
+      - name: a changed manifest that keeps its version is refused
+        run: |
+          set -uo pipefail
+          f=crates/mrl-server/engines/first_party/fake.json
+          python3 -c "import json,sys; p=sys.argv[1]; d=json.load(open(p)); d['manifest']['metadata']['description']+='.'; open(p,'w').write(json.dumps(d))" "$f"
+          if tools/gen/engines.py --check-versions HEAD; then
+            echo "::error::a changed manifest kept its version"; exit 1
+          fi
+          git checkout -- "$f"
+
+      - name: an upstream pin that differs from the lock is refused
+        run: |
+          set -uo pipefail
+          m=python/adapters/mrl-adapter-trl/src/mrl_adapter_trl/mrl-engine.yaml
+          sed -i 's/{ name: trl, version: [^,]*,/{ name: trl, version: 0.0.0,/' "$m"
+          if tools/gen/engines.py --check 2> /tmp/out; then
+            echo "::error::the generator accepted an upstream pin missing from the lock"; exit 1
+          fi
+          grep -q "upstream trl 0.0.0" /tmp/out
+          git checkout -- "$m"
 
       - name: a manifest using the reserved resource/ prefix is refused
         run: |

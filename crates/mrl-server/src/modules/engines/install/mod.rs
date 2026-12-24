@@ -1,4 +1,13 @@
 //! Owner-approved, signed platform adapters. The control plane only handles metadata.
+//!
+//! `POST /engines` stores the signed bundle (`engine_installs`) and registers the version in
+//! the P24 registry at PENDING_APPROVAL. Its lifecycle is the registry's
+//! (`engine_versions.status`, Doc 20 item 9), changed only through the domain machine:
+//! `POST /engine-versions/{ev}:approve` (PENDING_APPROVAL → PROBING, or a disabled version that
+//! passed its check back to ENABLED) and `:disable` (PROBING/ENABLED → DISABLED; a version
+//! never approved → REVOKED). `{ev}` is `<engine>@<version>`. The first machine where the
+//! signed runtime passes its check enables it; each machine that passed is recorded in
+//! `engine_install_probes`, which the matcher reads as the version's machine allowlist.
 
 mod probes;
 pub use probes::Launch;
@@ -7,6 +16,7 @@ use crate::app::{AppState, ServerModule, Task};
 use crate::config::{Mode, Role};
 use crate::db::Db;
 use crate::error::{ApiError, ErrorCode};
+use crate::modules::engines::{store, EnginesError};
 use crate::modules::jobs::{error::render, JobsError};
 use crate::modules::machines::audit;
 use crate::modules::nodes::{
@@ -50,9 +60,11 @@ struct EngineInstallRequest {
 
 #[derive(Serialize, ToSchema)]
 struct EngineInstallReceipt {
+    /// `<engine>@<version>`: the `{ev}` of `/engine-versions/{ev}:approve` and `:disable`.
     id: String,
     name: String,
     version: String,
+    /// The engine version's status: PENDING_APPROVAL, PROBING, ENABLED, DISABLED or REVOKED.
     status: String,
 }
 
@@ -84,12 +96,10 @@ fn verify(req: &EngineInstallRequest, settings: &Settings) -> Result<(Bundle, St
             .iter()
             .all(|a| a.id.starts_with(&prefix) && a.maturity == "experimental")
     }) && !bundle.dev_only
-        && bundle
-            .source
-            .strip_prefix("sha256:")
-            .is_some_and(mrl_agent::attempts::spec::is_sha256)
+        && bundle.source.strip_prefix("sha256:").is_some_and(|h| {
+            h.len() == 64 && h.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        })
         && bundle.name.starts_with("ext-")
-        && !bundle.schemas.contains_key("__mrl_nodes")
         && spec["adapter"]["workerProtocol"] == ">=1.0,<2"
         && spec["adapter"]["adapterApi"] == ">=1.0,<2"
         && spec["runtime"]["environments"]
@@ -166,34 +176,84 @@ async fn authorize(
 
 type Reply = Result<Json<EngineInstallReceipt>, JobsError>;
 
-fn summary(row: &sqlx::postgres::PgRow) -> Result<EngineInstallReceipt, sqlx::Error> {
-    Ok(EngineInstallReceipt {
-        id: row.try_get::<Uuid, _>("id")?.to_string(),
-        name: row.try_get("name")?,
-        version: row.try_get("version")?,
-        status: row.try_get("status")?,
-    })
+fn from_registry(e: EnginesError) -> JobsError {
+    match e {
+        EnginesError::Changed { .. } => {
+            JobsError::illegal("This version already has a different signed bundle.")
+        }
+        EnginesError::Event(_) => JobsError::changed("engine version"),
+        EnginesError::Db(e) => JobsError::Db(e),
+        e => JobsError::Seam(e.into()),
+    }
 }
 
-fn receipt(row: &sqlx::postgres::PgRow) -> Reply {
-    Ok(Json(summary(row)?))
+/// The installed version `{ev}` (`<engine>@<version>`) of this authority, with its bundle.
+async fn installed(
+    tx: &mut crate::db::Tx,
+    ctx: &RequestContext,
+    ev: &str,
+) -> Result<sqlx::postgres::PgRow, JobsError> {
+    let missing = || JobsError::not_found("engine version");
+    let (name, version) = ev.split_once('@').ok_or_else(missing)?;
+    sqlx::query(
+        "SELECT i.* FROM engine_installs i JOIN engine_versions v ON v.id = i.id
+         WHERE i.name = $1 AND i.version = $2 AND i.org IS NOT DISTINCT FROM $3",
+    )
+    .bind(name)
+    .bind(version)
+    .bind(&ctx.org)
+    .fetch_optional(&mut **tx)
+    .await?
+    .ok_or_else(missing)
+}
+
+async fn receipt(tx: &mut crate::db::Tx, id: Uuid) -> Reply {
+    let row = sqlx::query(
+        "SELECT te.name, ev.version, ev.status FROM engine_versions ev
+         JOIN training_engines te ON te.id = ev.engine_id WHERE ev.id = $1",
+    )
+    .bind(id)
+    .fetch_one(&mut **tx)
+    .await?;
+    let (name, version): (String, String) = (row.try_get("name")?, row.try_get("version")?);
+    Ok(Json(EngineInstallReceipt {
+        id: format!("{name}@{version}"),
+        name,
+        version,
+        status: row.try_get("status")?,
+    }))
 }
 
 #[utoipa::path(get,path="/engine-installs",tag="engines",operation_id="list_engine_installs",
-    responses((status=200,description="Installations for this authority.",body=[EngineInstallReceipt])))]
+    responses((status=200,description="Installed versions of this authority; `id` is the `{ev}` of the approve and disable routes.",body=[EngineInstallReceipt])))]
 async fn list(
     State(state): State<AppState>,
     Extension(service): Extension<Installs>,
     ctx: RequestContext,
 ) -> Result<Json<Vec<EngineInstallReceipt>>, JobsError> {
     authorize(&state, &ctx, true).await?;
-    let rows = sqlx::query("SELECT id,name,version,status FROM engine_installs WHERE org IS NOT DISTINCT FROM $1 ORDER BY id DESC")
-        .bind(&ctx.org).fetch_all(service.db.pool()).await?;
-    Ok(Json(rows.iter().map(summary).collect::<Result<_, _>>()?))
+    let rows = sqlx::query(
+        "SELECT i.name, i.version, v.status FROM engine_installs i JOIN engine_versions v ON v.id = i.id
+         WHERE i.org IS NOT DISTINCT FROM $1 ORDER BY i.id DESC",
+    )
+    .bind(&ctx.org)
+    .fetch_all(service.db.pool())
+    .await?;
+    let mut out = Vec::with_capacity(rows.len());
+    for row in rows {
+        let (name, version): (String, String) = (row.try_get("name")?, row.try_get("version")?);
+        out.push(EngineInstallReceipt {
+            id: format!("{name}@{version}"),
+            name,
+            version,
+            status: row.try_get("status")?,
+        });
+    }
+    Ok(Json(out))
 }
 
 #[utoipa::path(post,path="/engines",tag="engines",operation_id="install_signed_engine",
-    request_body=EngineInstallRequest,responses((status=200,description="Installation status.",body=EngineInstallReceipt)))]
+    request_body=EngineInstallRequest,responses((status=200,description="The registered version, PENDING_APPROVAL until approved.",body=EngineInstallReceipt)))]
 async fn install(
     State(state): State<AppState>,
     Extension(service): Extension<Installs>,
@@ -203,95 +263,139 @@ async fn install(
     authorize(&state, &ctx, false).await?;
     let (bundle, lock) = verify(&req, &service.settings)?;
     let mut tx = service.db.begin().await?;
-    let id = Uuid::now_v7();
-    let created = sqlx::query("INSERT INTO engine_installs(id,name,version,digest,document,signature,lock_hash,org,status)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8,'PENDING_APPROVAL') ON CONFLICT DO NOTHING")
-        .bind(id).bind(bundle.name).bind(bundle.version).bind(&req.digest)
-        .bind(req.bundle).bind(req.signature).bind(lock).bind(&ctx.org).execute(&mut *tx).await?;
-    let row = sqlx::query("SELECT id,name,version,status FROM engine_installs WHERE digest=$1 AND org IS NOT DISTINCT FROM $2")
-        .bind(req.digest).bind(&ctx.org).fetch_optional(&mut *tx).await?
-        .ok_or_else(||JobsError::illegal("This version already has a different signed bundle."))?;
-    if created.rows_affected() == 1 {
-        audit(&mut tx, &state, &ctx, "engines.install", &id.to_string()).await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtext('mrl.engines.register'))")
+        .execute(&mut *tx)
+        .await?;
+    let id = store::register_one(&mut tx, &bundle, false)
+        .await
+        .map_err(from_registry)?;
+    let created = sqlx::query(
+        "INSERT INTO engine_installs(id,name,version,digest,document,signature,lock_hash,org)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING",
+    )
+    .bind(id)
+    .bind(&bundle.name)
+    .bind(&bundle.version)
+    .bind(&req.digest)
+    .bind(&req.bundle)
+    .bind(&req.signature)
+    .bind(lock)
+    .bind(&ctx.org)
+    .execute(&mut *tx)
+    .await?;
+    let same: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM engine_installs WHERE id=$1 AND digest=$2 AND org IS NOT DISTINCT FROM $3)",
+    )
+    .bind(id)
+    .bind(&req.digest)
+    .bind(&ctx.org)
+    .fetch_one(&mut *tx)
+    .await?;
+    if !same {
+        return Err(JobsError::illegal(
+            "This version already has a different signed bundle.",
+        ));
     }
+    if created.rows_affected() == 1 {
+        audit(
+            &mut tx,
+            &state,
+            &ctx,
+            "engines.install",
+            &format!("{}@{}", bundle.name, bundle.version),
+        )
+        .await?;
+    }
+    let out = receipt(&mut tx, id).await?;
     tx.commit().await?;
-    receipt(&row)
+    Ok(out)
 }
 
-#[utoipa::path(post,path="/engine-installs/{id}/approve",tag="engines",operation_id="approve_engine_install",
-    params(("id"=String,Path)), responses((status=200,description="Machine checks requested.",body=EngineInstallReceipt)))]
-async fn approve(
+#[utoipa::path(post,path="/engine-versions/{ev}:approve",tag="engines",operation_id="approve_engine_version",
+    params(("ev"=String,Path,description="`<engine>@<version>` of an installed adapter.")),
+    responses((status=200,description="Machine checks requested (PROBING), or a checked version enabled again.",body=EngineInstallReceipt),
+              (status=404,description="No installed version with this name.",body=crate::error::Problem),
+              (status=409,description="The version was revoked, or it never passed its check after being disabled.",body=crate::error::Problem)))]
+async fn approve(state: &AppState, service: &Installs, ctx: &RequestContext, ev: &str) -> Reply {
+    change(state, service, ctx, ev, true).await
+}
+
+#[utoipa::path(post,path="/engine-versions/{ev}:disable",tag="engines",operation_id="disable_engine_version",
+    params(("ev"=String,Path,description="`<engine>@<version>` of an installed adapter.")),
+    responses((status=200,description="New launches blocked: DISABLED, or REVOKED for a version never approved.",body=EngineInstallReceipt),
+              (status=404,description="No installed version with this name.",body=crate::error::Problem)))]
+async fn disable(state: &AppState, service: &Installs, ctx: &RequestContext, ev: &str) -> Reply {
+    change(state, service, ctx, ev, false).await
+}
+
+/// `POST /engine-versions/{ev}:approve|:disable` (axum sees the action in the segment).
+async fn action(
     State(state): State<AppState>,
     Extension(service): Extension<Installs>,
     ctx: RequestContext,
-    Path(id): Path<String>,
+    Path(segment): Path<String>,
 ) -> Reply {
-    change(&state, &service, &ctx, &id, true).await
-}
-
-#[utoipa::path(post,path="/engine-installs/{id}/disable",tag="engines",operation_id="disable_engine_install",
-    params(("id"=String,Path)),responses((status=200,description="New launches blocked.",body=EngineInstallReceipt)))]
-async fn disable(
-    State(state): State<AppState>,
-    Extension(service): Extension<Installs>,
-    ctx: RequestContext,
-    Path(id): Path<String>,
-) -> Reply {
-    change(&state, &service, &ctx, &id, false).await
+    match segment.rsplit_once(':') {
+        Some((ev, "approve")) => approve(&state, &service, &ctx, ev).await,
+        Some((ev, "disable")) => disable(&state, &service, &ctx, ev).await,
+        _ => Err(ApiError::new(ErrorCode::RouteNotFound, "No endpoint has this path.").into()),
+    }
 }
 
 async fn change(
     state: &AppState,
     service: &Installs,
     ctx: &RequestContext,
-    raw: &str,
+    ev: &str,
     approval: bool,
 ) -> Reply {
+    use mrl_domain::state::{EngineVersionEvent as E, EngineVersionState as S};
     authorize(state, ctx, approval).await?;
-    let missing = || JobsError::not_found("engine installation");
-    let id = Uuid::parse_str(raw).map_err(|_| missing())?;
     let mut tx = service.db.begin().await?;
-    let row = sqlx::query(
-        "SELECT * FROM engine_installs WHERE id=$1 AND org IS NOT DISTINCT FROM $2 FOR UPDATE",
-    )
-    .bind(id)
-    .bind(&ctx.org)
-    .fetch_optional(&mut *tx)
-    .await?
-    .ok_or_else(missing)?;
-    let status: String = row.try_get("status")?;
-    match (approval, status.as_str()) {
-        (true, "PENDING_APPROVAL") => {
+    let row = installed(&mut tx, ctx, ev).await?;
+    let id: Uuid = row.try_get("id")?;
+    let (status, seq, probes) = store::lock_version(&mut tx, id)
+        .await
+        .map_err(from_registry)?
+        .ok_or_else(|| JobsError::not_found("engine version"))?;
+    let detail = serde_json::json!({ "by": ctx.principal.id });
+    let (event, action) = match (approval, status) {
+        (true, S::PendingApproval) => {
             verify(&request(&row)?, &service.settings)?;
-            sqlx::query("UPDATE engine_installs SET status='PROBING',approved_by=$2 WHERE id=$1")
+            sqlx::query("UPDATE engine_versions SET approved_by=$2 WHERE id=$1")
                 .bind(id)
                 .bind(&ctx.principal.id)
                 .execute(&mut *tx)
                 .await?;
-            audit(&mut tx, state, ctx, "engines.approve", raw).await?;
+            (E::Approve, "engines.approve")
         }
-        (true, "DISABLED") => {
+        (true, S::Disabled) if !store::enabled_classes(&probes).is_empty() => {
+            verify(&request(&row)?, &service.settings)?;
+            (E::Enable, "engines.enable")
+        }
+        (true, S::Disabled) => {
             return Err(JobsError::illegal(
-                "This version was disabled. Sign a new version.",
+                "This version never passed its machine check. Install a new signed version.",
             ))
         }
-        (false, "DISABLED") | (true, _) => return receipt(&row),
-        (false, _) => {
-            sqlx::query("UPDATE engine_installs SET status='DISABLED' WHERE id=$1")
-                .bind(id)
-                .execute(&mut *tx)
-                .await?;
-            sqlx::query("UPDATE engine_versions SET status='DISABLED',state_version=state_version+1 WHERE id=$1")
-                .bind(id).execute(&mut *tx).await?;
-            audit(&mut tx, state, ctx, "engines.disable", raw).await?;
+        (true, S::Revoked) => {
+            return Err(JobsError::illegal(
+                "This version was revoked. Install a new signed version.",
+            ))
         }
-    }
-    let row = sqlx::query("SELECT * FROM engine_installs WHERE id=$1")
-        .bind(id)
-        .fetch_one(&mut *tx)
-        .await?;
+        // Never approved: refusing it is final.
+        (false, S::PendingApproval) => (E::Revoke, "engines.revoke"),
+        (false, S::Probing | S::Enabled) => (E::Disable, "engines.disable"),
+        // Already where the caller wants it.
+        _ => return receipt(&mut tx, id).await,
+    };
+    store::transition(&mut tx, id, (status, seq), event, detail)
+        .await
+        .map_err(from_registry)?;
+    audit(&mut tx, state, ctx, action, ev).await?;
+    let out = receipt(&mut tx, id).await?;
     tx.commit().await?;
-    receipt(&row)
+    Ok(out)
 }
 
 fn request(row: &sqlx::postgres::PgRow) -> Result<EngineInstallRequest, sqlx::Error> {
@@ -304,7 +408,7 @@ fn request(row: &sqlx::postgres::PgRow) -> Result<EngineInstallRequest, sqlx::Er
 
 #[derive(OpenApi)]
 #[openapi(
-    paths(install, list, approve, disable),
+    paths(list, install, approve, disable),
     components(schemas(EngineInstallRequest, EngineInstallReceipt))
 )]
 struct Doc;
@@ -315,10 +419,9 @@ impl ServerModule for Installs {
     }
     fn routes(&self) -> Router<AppState> {
         Router::new()
-            .route("/engines", post(install))
             .route("/engine-installs", get(list))
-            .route("/engine-installs/{id}/approve", post(approve))
-            .route("/engine-installs/{id}/disable", post(disable))
+            .route("/engines", post(install))
+            .route("/engine-versions/{ev}", post(action))
             .layer(Extension(self.clone()))
             .layer(axum::middleware::from_fn(render))
     }
@@ -351,30 +454,5 @@ impl ServerModule for Installs {
                 }
             },
         )]
-    }
-}
-
-/// Pin the adapter's effective settings for both the checkpoint verifier and safety rollback.
-pub(crate) fn normalize_verl(name: &str, config: &mut serde_json::Value) {
-    if name != "verl"
-        || !config.is_object()
-        || ["common", "engine"]
-            .iter()
-            .any(|key| config.get(key).is_some_and(|v| !v.is_object()))
-    {
-        return;
-    }
-    // An explicit engine patch (including a rollback) wins over common settings.
-    for (key, default) in [
-        ("max_steps", serde_json::json!(10)),
-        ("learning_rate", serde_json::json!(1e-5)),
-    ] {
-        let value = config["engine"]
-            .get(key)
-            .or_else(|| config["common"].get(key))
-            .cloned()
-            .unwrap_or(default);
-        config["common"][key] = value.clone();
-        config["engine"][key] = value;
     }
 }

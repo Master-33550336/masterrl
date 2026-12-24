@@ -1,14 +1,14 @@
-name: ci-verl
+name: ci-rl-reference
 on:
   pull_request:
   push:
-    branches: [main, wave-10/p47-verl]
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   cpu:
-    name: M4 adapter and evidence (CPU)
+    name: Reference RL trainer and evidence (CPU)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -28,14 +28,14 @@ jobs:
       - name: Run tiny HF jobs and exercise Ray teardown
         run: |
           uv run --locked python tools/fixtures/make_fixtures.py
-          adapter=python/adapters/mrl-adapter-verl
+          adapter=python/adapters/mrl-adapter-rl-reference
           uv sync --locked --project "$adapter"
           "$adapter/.venv/bin/python" -m pytest -vv -x -p no:cacheprovider \
             -o faulthandler_timeout=180 -o faulthandler_exit_on_timeout=true \
             "$adapter/tests" tests/chaos/m4
 
   installs:
-    name: M4 signed adapter and live machine (CPU)
+    name: Signed third-party adapter and live machine (CPU)
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
@@ -57,7 +57,7 @@ jobs:
           cargo test --locked -p mrl-testkit --lib -- --ignored p47_install every_route_answers_by_role_in_team_mode
 
   gang:
-    name: M4 two-agent Ray, resume and peer loss (CPU)
+    name: Reference RL two-agent Ray, resume and peer loss (CPU)
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
@@ -92,6 +92,6 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: verl-gang-diagnostics
+          name: rl-reference-gang-diagnostics
           path: target/m1/p47-*/diagnostics.txt
           if-no-files-found: ignore

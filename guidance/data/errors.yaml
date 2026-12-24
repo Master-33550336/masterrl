@@ -327,10 +327,10 @@ errors:
 
   - code: MRL-CAP-002
     title: PPO is not available with the TRL engine.
-    why: PPO trains a second model that judges each step. The app runs that setup only on verl.
+    why: PPO trains a second model that judges each step. The app runs that setup only on the experimental reference RL trainer, which runs on the processor.
     what_to_do:
       steps:
-        - Switch the engine to verl to use PPO.
+        - Switch the engine to the reference RL trainer to try PPO on a small model.
         - Or keep TRL and pick GRPO or RLOO instead.
 
   - code: MRL-CAP-003
@@ -397,10 +397,10 @@ errors:
 
   - code: MRL-CAP-011
     title: DAPO dynamic sampling is not available with TRL.
-    why: Dynamic sampling skips prompts and refills each batch. In this app, only verl can do that.
+    why: Dynamic sampling skips prompts and refills each batch. In this app, only the experimental reference RL trainer can do that, on the processor.
     what_to_do:
       steps:
-        - Switch the engine to verl to use dynamic sampling.
+        - Switch the engine to the reference RL trainer to try dynamic sampling on a small model.
         - Or turn off dynamic sampling to keep TRL.
 
   - code: MRL-CAP-012

@@ -367,10 +367,11 @@ async fn get_engine_version(
     .map_err(internal)?
     .ok_or_else(|| missing("engine version"))?;
     let id: Uuid = row.try_get("id").map_err(internal)?;
-    let algorithms = sqlx::query(
-        "SELECT algorithm_id, display_name, summary, maturity, fidelity, verified_hw
-         FROM algorithm_definitions WHERE engine_version_id = $1 ORDER BY algorithm_id",
-    )
+    let algorithms = sqlx::query(concat!(
+        "SELECT algorithm_id, display_name, summary, maturity, fidelity, verified_hw, ",
+        store::ci_verified_sql!(),
+        " FROM algorithm_definitions ad WHERE engine_version_id = $1 ORDER BY algorithm_id",
+    ))
     .bind(id)
     .fetch_all(c.db.pool())
     .await
@@ -381,7 +382,10 @@ async fn get_engine_version(
             id: r.try_get("algorithm_id")?,
             display_name: r.try_get("display_name")?,
             summary: r.try_get("summary")?,
-            maturity: r.try_get("maturity")?,
+            maturity: store::shown_maturity(
+                &r.try_get::<String, _>("maturity")?,
+                r.try_get("ci_verified")?,
+            ),
             fidelity: r.try_get("fidelity")?,
             verified_hw: r.try_get("verified_hw")?,
         })
@@ -564,6 +568,7 @@ async fn get_capabilities(
                 manifest: &cand.manifest,
                 schemas: &cand.schemas,
                 enabled: &cand.enabled,
+                nodes: cand.nodes.as_ref(),
             };
             let problems = matcher::check(engine, &req);
             let qlora = matcher::offers_qlora(engine, &req);
@@ -581,7 +586,10 @@ async fn get_capabilities(
                 version: cand.version.clone(),
                 algorithm: algo.id.clone(),
                 display_name: algo.display_name.clone(),
-                maturity: algo.maturity.clone(),
+                maturity: store::shown_maturity(
+                    &algo.maturity,
+                    cand.ci_verified.contains(&algo.id),
+                ),
                 runnable: problems.is_empty(),
                 update_strategies: updates,
                 precision: caps.precision.clone(),
@@ -639,16 +647,18 @@ async fn get_algorithm_schema(
             }
         },
     };
-    let row = sqlx::query(
+    let row = sqlx::query(concat!(
         "SELECT te.name, ev.version, ad.display_name, ad.summary, ad.maturity, ad.fidelity,
-                ad.fidelity_note, ad.switch, ad.defaults, ad.config_schema, ad.ui_schema, ad.presets
-         FROM algorithm_definitions ad
+                ad.fidelity_note, ad.switch, ad.defaults, ad.config_schema, ad.ui_schema, ad.presets, ",
+        store::ci_verified_sql!(),
+        " FROM algorithm_definitions ad
          JOIN engine_versions ev ON ev.id = ad.engine_version_id
          JOIN training_engines te ON te.id = ev.engine_id
          WHERE te.listed AND ev.status IN ('PROBING', 'ENABLED') AND ad.algorithm_id = $1
+           AND (te.origin = 'first_party' OR ev.status = 'ENABLED')
            AND ($2::text IS NULL OR te.name = $2) AND ($3::text IS NULL OR ev.version = $3)
          ORDER BY ev.status = 'ENABLED' DESC, ev.id DESC LIMIT 1",
-    )
+    ))
     .bind(&algo)
     .bind(&name)
     .bind(&version)
@@ -663,7 +673,10 @@ async fn get_algorithm_schema(
         algorithm: algo,
         display_name: row.try_get("display_name").map_err(internal)?,
         summary: row.try_get("summary").map_err(internal)?,
-        maturity: row.try_get("maturity").map_err(internal)?,
+        maturity: store::shown_maturity(
+            &row.try_get::<String, _>("maturity").map_err(internal)?,
+            row.try_get("ci_verified").map_err(internal)?,
+        ),
         fidelity: row.try_get("fidelity").map_err(internal)?,
         fidelity_note: row.try_get("fidelity_note").map_err(internal)?,
         switch: get("switch")?,

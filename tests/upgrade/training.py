@@ -1,4 +1,8 @@
-"""Carry a live CPU worker across a real previous-to-current core restart."""
+"""Carry a live CPU worker across a real previous-to-current core restart.
+
+The core upgrades before its agents (server N serves agents N-1 and N), so the
+previous agent keeps training under the previous core and then under the current one.
+"""
 
 import os
 import sys
@@ -14,7 +18,7 @@ from e2e1 import Run, submission  # pyright: ignore[reportMissingImports]
 from stack import Stack  # pyright: ignore[reportMissingImports]
 
 
-def upgrade(previous: Path) -> None:
+def upgrade(previous: Path, previous_agent: Path) -> None:
     from mrl_sdk import Client  # noqa: PLC0415 - build the SDK opener after clearing proxy settings
 
     current = stack.BIN
@@ -23,8 +27,8 @@ def upgrade(previous: Path) -> None:
         old = root / "bin"
         old.mkdir()
         (old / "mrl-server").symlink_to(previous.resolve(strict=True))
-        for name in ("mrl", "mrl-agent"):
-            (old / name).symlink_to(current / name)
+        (old / "mrl-agent").symlink_to(previous_agent.resolve(strict=True))
+        (old / "mrl").symlink_to(current / "mrl")
         services = Stack(
             work=root,
             db_name=f"mrl_upgrade_{uuid.uuid4().hex}",
@@ -47,7 +51,9 @@ def upgrade(previous: Path) -> None:
             saved = max(chaos.committed(run), key=lambda c: c["step"])
             assert services.run_state(run)["state"] == "RUNNING"
             services.stop_core(kill=True)
-            stack.BIN = current
+            # Only the core moves to the current build; the previous agent stays.
+            (old / "mrl-server").unlink()
+            (old / "mrl-server").symlink_to(current / "mrl-server")
             services.start_core()
             chaos.recover(run, allow_resume=False)
             checkpoints = [c for c in exercise.checkpoints(run) if c["state"] == "COMMITTED"]
@@ -65,4 +71,4 @@ if __name__ == "__main__":
         if key.lower().endswith("_proxy"):
             del os.environ[key]
     os.environ["NO_PROXY"] = os.environ["no_proxy"] = "127.0.0.1,localhost"
-    upgrade(Path(sys.argv[1]))
+    upgrade(Path(sys.argv[1]), Path(sys.argv[2]))

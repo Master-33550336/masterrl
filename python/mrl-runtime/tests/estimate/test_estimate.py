@@ -645,7 +645,7 @@ def test_interconnect_needs() -> None:
     assert close(multi.gb_per_step or 0, 3 * 15.23, 0.01)
     assert 3 <= multi.seconds_per_step["rdma_100g"] <= 4
     assert multi.seconds_per_step["eth_slow"] >= 35
-    assert multi.classes["eth_slow"] == "rejected"
+    assert multi.classes["eth_slow"] == "slow"  # ADR-032: a warning, never a rejection
     lora = estimate(QWEN_7B, TrainConfig(seq_len=512), nodes).interconnect[0]
     assert lora.parallelism == "data parallel"
     assert lora.classes["eth_25g"] == "supported"
@@ -653,7 +653,7 @@ def test_interconnect_needs() -> None:
     assert full_ddp.classes == {
         "rdma_100g": "supported",
         "eth_25g": "experimental",
-        "eth_slow": "rejected",
+        "eth_slow": "slow",
     }
     tp = dataclasses.replace(B_BASE, rollout=RolloutConfig(8, 64, 64, 0.3, tensor_parallel=2))
     roles = {n.role: n for n in estimate(QWEN_1_5B, tp, gpu(80)).interconnect}
