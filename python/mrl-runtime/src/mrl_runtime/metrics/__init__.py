@@ -6,10 +6,8 @@ matching namespace prefix. Declared metrics carry their freshness (live, sampled
 anything else is forwarded as undeclared (Doc 05 §11.6 rule 6).
 """
 
-import json
 import sys
 from collections.abc import Mapping, Sequence
-from pathlib import Path
 
 from mrl_runtime._generated.mrl.worker.v1 import worker_control_pb2 as pb
 from mrl_runtime.adapter.events import Metrics, Samples
@@ -106,19 +104,17 @@ def add_resource_peaks(batch: pb.MetricsBatch, step: int, phase: str) -> None:
 
 
 class SampleEmitter:
-    """Redacts samples; a batch above the message cap goes to a staged JSONL file instead."""
+    """Redacts samples and splits a step's samples into batches that each fit one message."""
 
-    def __init__(self, staging_dir: Path, redactor: Redactor, max_message_bytes: int) -> None:
-        self._staging = staging_dir
-        self._dir = staging_dir / "samples"
+    def __init__(self, redactor: Redactor, max_message_bytes: int) -> None:
         self._redactor = redactor
-        self._max = max_message_bytes
-        self._files = 0
+        self._budget = max_message_bytes * 9 // 10  # leave room for the envelope
 
-    def batch(self, event: Samples) -> pb.SampleBatch:
-        out = pb.SampleBatch(step=event.step)
+    def batches(self, event: Samples) -> list[pb.SampleBatch]:
+        out = [pb.SampleBatch(step=event.step)]
+        size = out[0].ByteSize()
         for s in event.items:
-            out.samples.add(
+            sample = pb.Sample(
                 sample_id=s.sample_id,
                 group_id=s.group_id,
                 prompt=self._redactor.text(s.prompt),
@@ -129,26 +125,25 @@ class SampleEmitter:
                 completion_tokens=s.completion_tokens,
                 policy_version=s.policy_version,
             )
-        if out.ByteSize() <= self._max * 9 // 10:  # leave room for the envelope
-            return out
-        self._dir.mkdir(parents=True, exist_ok=True)
-        self._files += 1
-        path = self._dir / f"step-{event.step:09d}-{self._files:04d}.jsonl"
-        with path.open("w", encoding="utf-8") as f:
-            for s in out.samples:
-                row = {
-                    "sample_id": s.sample_id,
-                    "group_id": s.group_id,
-                    "prompt": s.prompt,
-                    "completion": s.completion,
-                    "reward_total": s.reward_total,
-                    "reward_components": dict(s.reward_components),
-                    "truncated": s.truncated,
-                    "completion_tokens": s.completion_tokens,
-                    "policy_version": s.policy_version,
-                }
-                f.write(json.dumps(row) + "\n")
-        # The agent uploads staged files and rewrites this local ref to an object-store ref.
-        return pb.SampleBatch(
-            step=event.step, overflow_ref=path.relative_to(self._staging).as_posix()
-        )
+            cost = self._fit(sample) + _FIELD_OVERHEAD
+            if out[-1].samples and size + cost > self._budget:
+                out.append(pb.SampleBatch(step=event.step))
+                size = out[-1].ByteSize()
+            out[-1].samples.append(sample)
+            size += cost
+        return out
+
+    def _fit(self, sample: pb.Sample) -> int:
+        """Trims the texts of a sample that alone would exceed one message. Returns its size."""
+        if (size := sample.ByteSize()) <= self._budget - 64:  # fits an empty batch
+            return size
+        keep = self._budget // 4  # bytes each for prompt and completion
+        for name in ("prompt", "completion"):
+            raw = getattr(sample, name).encode()
+            if len(raw) > keep:
+                setattr(sample, name, raw[:keep].decode(errors="ignore") + TRIMMED)
+        return sample.ByteSize()
+
+
+TRIMMED = " [trimmed]"
+_FIELD_OVERHEAD = 6  # repeated-field tag and length prefix

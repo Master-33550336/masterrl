@@ -1,15 +1,21 @@
 """Map TRL completion groups to the pinned platform reward service."""
 
+import hashlib
 from collections import Counter, defaultdict
-from collections.abc import Callable, Mapping
-from math import fsum, isfinite
+from collections.abc import Callable, Mapping, Sequence
+from math import ceil, fsum, isfinite
+from pathlib import Path
 from statistics import correlation, mean, pstdev
 from typing import Any
+
+import pyarrow as pa
+import pyarrow.parquet as pq
 
 from mrl_adapter_trl.failures import ConfigError
 from mrl_runtime._generated.mrl.worker.v1 import worker_control_pb2 as pb
 from mrl_runtime.adapter.events import Metrics, RolloutBatch, RolloutSample, Samples
 from mrl_runtime.errors import MrlError
+from mrl_runtime.redact import Redactor
 from mrl_runtime.rewards_client import (
     RewardClient,
     RewardDescription,
@@ -26,6 +32,44 @@ from mrl_runtime.rl import (
 )
 
 REWARD_POLICY_ERROR = "MRL-CAP-383"
+ARCHIVE_ALL_BATCHES = 50  # Doc 06 §2.4: every sample of the first 50 batches
+ARCHIVE_MAX_BYTES = 64 << 20  # the agent uploads no larger archive
+ARCHIVE_SCHEMA = pa.schema(
+    [
+        ("sample_id", pa.string()),
+        ("group_id", pa.string()),
+        ("batch_no", pa.int64()),
+        ("prompt", pa.string()),
+        ("completion", pa.string()),
+        ("token_count", pa.int64()),
+        ("finish_reason", pa.string()),
+        ("policy_version", pa.int64()),
+        ("reward_total", pa.float64()),
+        ("components", pa.map_(pa.string(), pa.float64())),
+        ("status", pa.string()),
+        ("resolution", pa.string()),
+        ("flags", pa.list_(pa.string())),
+    ]
+)
+
+
+def archive_selection(
+    batch: int, ids: Sequence[str], rewards: Sequence[float | None], not_ok: Sequence[bool]
+) -> list[int]:
+    """Doc 06 §2.4: all of the first 50 batches; then a 2% uniform sample, the top and
+    bottom 1% by reward and every sample whose reward status is not OK."""
+    if batch <= ARCHIVE_ALL_BATCHES:
+        return list(range(len(ids)))
+    # A hash of the sample id, so a resumed attempt picks the same samples.
+    keep = {
+        i
+        for i, sid in enumerate(ids)
+        if not_ok[i] or int.from_bytes(hashlib.sha256(sid.encode()).digest()[:8]) < 2**64 // 50
+    }
+    scored = sorted((r, i) for i, r in enumerate(rewards) if r is not None)
+    if tail := ceil(len(scored) / 100):
+        keep.update(i for _, i in scored[:tail] + scored[-tail:])
+    return sorted(keep)
 
 
 def reward_inputs(reward: object) -> RewardInputs:
@@ -81,6 +125,8 @@ class Rewards:
         self.max_tokens = max_tokens
         self.emit = emit
         self.allow_samples = False
+        self.archive_dir: Path | None = None  # the staging folder, when archiving is allowed
+        self._redactor = Redactor()
         self.batch = 0
         self.optimizer_batch_size: int | None = None
         self.components: tuple[RewardComponent, ...] = ()
@@ -228,10 +274,52 @@ class Rewards:
                     tokens_generated=sum(s.completion_token_count for s in samples),
                     truncated_frac=sum(s.finish_reason == "length" for s in samples) / len(samples),
                     reward_version_id=self.client.version,
+                    staged_archive=self._archive(samples, outcomes, version),
                 )
             )
         )
         return values
+
+    def _archive(
+        self, samples: list[Sample], outcomes: list[RewardOutcome], version: int
+    ) -> pb.RolloutArchiveStaged | None:
+        """Stage this batch's sampled rollouts for the agent to upload (Doc 06 §2.4)."""
+        if self.archive_dir is None:
+            return None
+        ids = [f"{self.batch}:{i}" for i in range(len(samples))]
+        chosen = archive_selection(
+            self.batch, ids, [o.value for o in outcomes], [o.worst_status != "OK" for o in outcomes]
+        )
+        if not chosen:
+            return None
+        rows = [
+            {
+                "sample_id": ids[i],
+                "group_id": samples[i].group_id,
+                "batch_no": self.batch,
+                "prompt": self._redactor.text(samples[i].prompt),
+                "completion": self._redactor.text(samples[i].completion),
+                "token_count": samples[i].completion_token_count,
+                "finish_reason": samples[i].finish_reason,
+                "policy_version": version,
+                "reward_total": outcomes[i].value,
+                "components": dict(outcomes[i].components),
+                "status": outcomes[i].worst_status,
+                "resolution": outcomes[i].resolution,
+                "flags": list(outcomes[i].flags),
+            }
+            for i in chosen
+        ]
+        path = self.archive_dir / "rollouts" / str(version) / f"{self.batch}.parquet"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        pq.write_table(pa.Table.from_pylist(rows, schema=ARCHIVE_SCHEMA), path)
+        size = path.stat().st_size
+        if size > ARCHIVE_MAX_BYTES:
+            path.unlink()
+            return None
+        with path.open("rb") as f:
+            sha = hashlib.file_digest(f, "sha256").hexdigest()
+        return pb.RolloutArchiveStaged(policy_version=version, size=size, sha256=sha)
 
     def _emit_samples(
         self,

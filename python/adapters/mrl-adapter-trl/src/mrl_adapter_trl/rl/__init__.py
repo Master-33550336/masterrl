@@ -455,6 +455,8 @@ class TrlEngine(TrlSftEngine):
             client, sync, engine.num_generations, engine.max_completion_length, bridge.emit
         )
         rewards.allow_samples = cfg.raw.get("allow_reward_samples") is True
+        if cfg.raw.get("rollout_archive_allowed") is True:
+            rewards.archive_dir = ctx.staging_dir
         rewards.components = needs.components
         if state:
             rewards.batch = state["batch"]
