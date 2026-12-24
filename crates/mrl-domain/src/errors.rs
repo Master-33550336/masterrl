@@ -1256,6 +1256,23 @@ pub const REGISTRY: &[(ErrorCode, &str)] = &[
         code(ErrorFamily::Link, 934),
         "The link between these machines will slow training.",
     ),
+    // Gap audit 2026-12-24, part 10: several GPUs on one machine (966-969).
+    (
+        code(ErrorFamily::Cap, 966),
+        "This method can't use this many GPUs on one machine.",
+    ),
+    (
+        code(ErrorFamily::Cap, 967),
+        "Training on several machines uses one GPU on each.",
+    ),
+    (
+        code(ErrorFamily::Cap, 968),
+        "Several GPUs on one machine need DDP or FSDP.",
+    ),
+    (
+        code(ErrorFamily::Cap, 969),
+        "Several GPUs on one machine train with full SFT only.",
+    ),
     // Gap audit 2026-12-24, part 3: checkpoints (988-991).
     (
         code(ErrorFamily::State, 988),

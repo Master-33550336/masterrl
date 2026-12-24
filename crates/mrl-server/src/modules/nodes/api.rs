@@ -104,6 +104,8 @@ pub struct GpuView {
     pub arch: String,
     /// Memory.
     pub vram_total_bytes: i64,
+    /// Indexes of the GPUs on this machine it reaches over NVLink (empty: none or unknown).
+    pub nvlink_peers: Vec<i32>,
     /// OK, DEGRADED, FAILED or QUARANTINED.
     pub health: String,
     /// Latest utilization (TELEMETRY lane).

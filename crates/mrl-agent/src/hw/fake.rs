@@ -125,6 +125,16 @@ impl FakeHw {
         }
     }
 
+    /// Connects devices `a` and `b` with NVLink, both ways (shows from the next inventory).
+    pub fn link(&self, a: u32, b: u32) {
+        let mut s = self.lock();
+        let uuid = |s: &State, i: u32| s.slots.get(i as usize).map(|x| x.device.uuid.clone());
+        if let (Some(ua), Some(ub)) = (uuid(&s, a), uuid(&s, b)) {
+            s.slots[a as usize].device.nvlink_peers.push(ub);
+            s.slots[b as usize].device.nvlink_peers.push(ua);
+        }
+    }
+
     /// Injects a fault.
     pub fn inject(&self, fault: Fault) {
         let mut s = self.lock();

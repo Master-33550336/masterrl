@@ -1672,6 +1672,43 @@ async fn mixed_gang(gpus: &[(u64, &str)], b_gib: u64, request: &str, expected: &
     check_launch(&w, &a, &b, &run, expected, [index, 0]).await;
 }
 
+/// GB-10: TRL full SFT on two GPUs of one machine is accepted, holds both GPUs and starts
+/// with TRL's group launcher; LoRA on two GPUs is refused at submit.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL (just test-integration)"]
+async fn trl_full_sft_runs_on_two_gpus_of_one_machine() {
+    let w = World::start(60).await;
+    let m = w
+        .machine_with_gpus(&[(24, "8.6"), (24, "8.6")], Answer::Estimate(2.0, 2.0))
+        .await;
+    let mut body = sft(&w.fixture, &[m.node]);
+    body["resources"]["roles"][0]["gpu_count"] = json!(2);
+    let mut lora = body.clone();
+    lora["config"] = json!({"preset": "sft-lora-beginner", "common": {"parallelism": "ddp"}});
+    let (run, _, _) = submit(&w, lora, "two-gpu-lora").await;
+    assert_eq!(run["state"], "REJECTED", "{run}");
+    assert_eq!(run["state_reason"]["code"], "MRL-CAP-969", "{run}");
+    body["config"] = json!({"preset": "sft-full",
+        "common": {"parallelism": "ddp", "update": {"strategy": "full"}}});
+    let (run, _, _) = submit(&w, body, "two-gpu").await;
+    assert_ne!(run["state"], "REJECTED", "{run}");
+    until("the group launcher starts", || async {
+        m.script.distributed_precision.lock().unwrap().is_some()
+    })
+    .await;
+    let id = RunId::from_str(run["id"].as_str().unwrap()).unwrap();
+    let held: Vec<i32> = sqlx::query_scalar(
+        "SELECT d.index_on_node FROM jobs j JOIN resource_reservations r ON r.attempt_id = j.current_attempt_id
+         JOIN reservation_devices h ON h.reservation_id = r.id JOIN gpu_devices d ON d.id = h.gpu_device_id
+         WHERE j.run_id = $1 ORDER BY 1",
+    )
+    .bind(id.as_uuid())
+    .fetch_all(w.pool())
+    .await
+    .unwrap();
+    assert_eq!(held, [0, 1]);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs PostgreSQL (just test-integration)"]
 async fn single_node_trl_uses_wsl2_linux_runtime_only_when_allowed() {

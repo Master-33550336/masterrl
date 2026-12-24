@@ -512,6 +512,8 @@ message Gpu {
   uint64 memory_bytes = 5;
   string compute_capability = 6;
   string driver_version = 7;
+  // UUIDs of the GPUs on this machine it has an NVLink to (NVML; empty elsewhere).
+  repeated string nvlink_peers = 8;
 }
 
 message NodeTelemetry {

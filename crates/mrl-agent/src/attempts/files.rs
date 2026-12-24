@@ -295,6 +295,18 @@ fn open_beneath(staging: &Path, rel: &Path) -> std::io::Result<std::fs::File> {
     ))
 }
 
+/// The last `max` bytes of the regular file `rel` beneath `staging` (no link followed), or
+/// `None` when it is missing, unsafe or not a regular file.
+pub fn read_tail(staging: &Path, rel: &str, max: u64) -> Option<Vec<u8>> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = open_beneath(staging, &safe_relative(rel).ok()?).ok()?;
+    let len = f.metadata().ok().filter(std::fs::Metadata::is_file)?.len();
+    f.seek(SeekFrom::Start(len.saturating_sub(max))).ok()?;
+    let mut out = Vec::new();
+    f.take(max).read_to_end(&mut out).ok()?;
+    Some(out)
+}
+
 /// Copies a staged file into an agent-owned snapshot (`<attempt>/uploads/`, outside staging)
 /// and checks the snapshot's size and sha256. The snapshot is what gets uploaded, so the bytes
 /// sent are exactly the bytes checked. `Err` holds the plain reason.

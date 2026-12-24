@@ -426,7 +426,15 @@ impl World {
 
     /// An enrolled agent with `gpus` fake GPUs and a scripted attempt runtime.
     async fn agent(&self, gpus: u32) -> Machine {
+        self.agent_linked(gpus, &[]).await
+    }
+
+    /// [`World::agent`] whose GPU pairs in `links` are joined by NVLink.
+    async fn agent_linked(&self, gpus: u32, links: &[(u32, u32)]) -> Machine {
         let agent = TestAgent::new(gpus, |_| {});
+        for &(a, b) in links {
+            agent.hw.link(a, b);
+        }
         let r = self
             .post(
                 &format!(
@@ -896,6 +904,39 @@ impl Machine {
 }
 
 // ---------------------------------------------------------------------------------------
+
+/// GB-10: the NVLink links an agent reads are stored by GPU index, and a job asking for two
+/// GPUs on a four-GPU machine gets the linked pair, not the lowest indices.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL (just test-integration)"]
+async fn several_gpus_of_one_machine_prefer_the_nvlinked_pair() {
+    let w = World::start(false).await;
+    let m = w.agent_linked(4, &[(1, 3)]).await;
+    let peers: Vec<(i32, Vec<i32>)> = sqlx::query_as(
+        "SELECT index_on_node, nvlink_peers FROM gpu_devices WHERE node_id = $1 ORDER BY 1",
+    )
+    .bind(m.node)
+    .fetch_all(w.db.pool())
+    .await
+    .unwrap();
+    assert_eq!(
+        peers,
+        vec![(0, vec![]), (1, vec![3]), (2, vec![]), (3, vec![1])]
+    );
+    let run = w.run().await;
+    let job = w
+        .queue_with(
+            json!({"roles": [{"role": "trainer", "replicas": 1, "gpu_count": 2,
+            "cpu_millis": 100, "mem_bytes": 1 << 20}]}),
+            Some(run),
+        )
+        .await;
+    w.running(job).await;
+    let l = m.script.launches();
+    assert_eq!(l[0].allocation.as_ref().unwrap().gpu_indices, vec![1, 3]);
+    assert_eq!(l[0].roles[0].gpu_indices, vec![1, 3]);
+    w.invariants().await;
+}
 
 /// Queued → placed → launched → RUNNING → completed; the GPU is held while it runs and given
 /// back after; the launch carries the placement, lease and job spec.
@@ -2532,6 +2573,56 @@ async fn a_job_that_could_fit_later_waits_and_one_that_never_can_fails() {
     let r = failed.state_reason.unwrap();
     assert!(r["message"].as_str().unwrap().contains("in all"), "{r}");
     assert_eq!(w.job(offline).await.state, "QUEUED");
+    w.invariants().await;
+}
+
+/// GB-10: never-fits counts all of a machine's GPUs: asking for more than any machine has in
+/// all fails; asking for GPUs that exist but one is missing for now waits, then runs.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL (just test-integration)"]
+async fn several_gpus_never_fit_only_when_no_machine_has_them_in_all() {
+    let w = World::start(false).await;
+    let m = w.agent(2).await;
+    let gpus = |n: u32| {
+        json!({"roles": [{"role": "trainer", "replicas": 1, "gpu_count": n,
+            "cpu_millis": 100, "mem_bytes": 1 << 20}]})
+    };
+    let too_many = w.queue_with(gpus(3), None).await;
+    let r = w.wait_state(too_many, "FAILED").await.state_reason.unwrap();
+    assert!(
+        r["message"]
+            .as_str()
+            .unwrap()
+            .contains("3 GPU(s) of one model"),
+        "{r}"
+    );
+    sqlx::query("UPDATE gpu_devices SET present = false WHERE node_id = $1 AND index_on_node = 1")
+        .bind(m.node)
+        .execute(w.db.pool())
+        .await
+        .unwrap();
+    let two = w.queue_with(gpus(2), None).await;
+    w.until("a reason", || async {
+        w.job(two).await.state_reason.is_some()
+    })
+    .await;
+    let j = w.job(two).await;
+    assert_eq!(j.state, "QUEUED", "{:?}", j.state_reason);
+    assert_eq!(j.state_reason.unwrap()["code"], "MRL-CAP-210");
+    sqlx::query("UPDATE gpu_devices SET present = true WHERE node_id = $1")
+        .bind(m.node)
+        .execute(w.db.pool())
+        .await
+        .unwrap();
+    w.running(two).await;
+    assert_eq!(
+        m.script.launches()[0]
+            .allocation
+            .as_ref()
+            .unwrap()
+            .gpu_indices,
+        vec![0, 1]
+    );
     w.invariants().await;
 }
 

@@ -586,9 +586,10 @@ impl JobValidator for Preflight {
                 spec.resolved["common"]["parallelism"].as_str(),
                 Some("ddp" | "fsdp")
             )
-            && !roles
-                .iter()
-                .any(|r| r.role == WorkloadRole::Trainer && r.replicas > 1)
+            // DDP/FSDP needs several machines, or several GPUs of one machine (GB-10).
+            && !roles.iter().any(|r| {
+                r.role == WorkloadRole::Trainer && (r.replicas > 1 || r.gpu_count > 1)
+            })
         {
             return Ok(Verdict::Reject(vec![Rejection::new(
                 codes::NEVER_FITS,

@@ -1,9 +1,12 @@
-"""One agent-supervised TRL/Accelerate worker per node, one device per worker."""
+"""TRL/Accelerate training groups: one agent-supervised worker per machine with one GPU each,
+or one worker on one machine whose rank 0 starts one process per extra GPU."""
 
 # pyright: reportMissingImports=false
 
+import multiprocessing
 import os
 import shutil
+import signal
 import socket
 from collections.abc import Iterator
 from dataclasses import replace
@@ -77,21 +80,73 @@ def environment(allocation: Allocation, strategy: str) -> dict[str, str]:
             NCCL_NET="Socket",
             TORCH_NCCL_ASYNC_ERROR_HANDLING="1",
         )
-    if strategy == "fsdp":
-        env.update(
-            FSDP_VERSION="1",
-            FSDP_SHARDING_STRATEGY="FULL_SHARD",
-            FSDP_AUTO_WRAP_POLICY="TRANSFORMER_BASED_WRAP",
-            FSDP_STATE_DICT_TYPE="FULL_STATE_DICT",
-            FSDP_USE_ORIG_PARAMS="true",
-        )
-    return env
+    return env | _fsdp(strategy)
 
 
-def _collect_rng(folder: Path, rank: int, world: int, device: Any) -> None:
-    """Transfer bounded opaque bytes. Object collectives would unpickle peer input."""
+def _fsdp(strategy: str) -> dict[str, str]:
+    if strategy != "fsdp":
+        return {}
+    return {
+        "FSDP_VERSION": "1",
+        "FSDP_SHARDING_STRATEGY": "FULL_SHARD",
+        "FSDP_AUTO_WRAP_POLICY": "TRANSFORMER_BASED_WRAP",
+        "FSDP_STATE_DICT_TYPE": "FULL_STATE_DICT",
+        "FSDP_USE_ORIG_PARAMS": "true",
+    }
+
+
+def local_environment(gpus: int, strategy: str, port: int) -> dict[str, str]:
+    """Several GPUs of one machine: rank 0 here, one process per other GPU, on loopback."""
+    if not 2 <= gpus <= MAX_RANKS or strategy not in ("ddp", "fsdp"):
+        raise ValueError("Choose DDP or FSDP for several GPUs on one machine.")
+    env = {
+        "MASTER_ADDR": "127.0.0.1",
+        "MASTER_PORT": str(port),
+        "RANK": "0",
+        "WORLD_SIZE": str(gpus),
+        "LOCAL_RANK": "0",
+        "LOCAL_WORLD_SIZE": str(gpus),
+        "ACCELERATE_USE_CPU": "false",
+        "ACCELERATE_USE_FSDP": str(strategy == "fsdp").lower(),
+        "ACCELERATE_USE_DEEPSPEED": "false",
+        "TORCH_NCCL_ASYNC_ERROR_HANDLING": "1",
+    }
+    return env | _fsdp(strategy)
+
+
+def _free_port() -> int:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+# What a spawned rank needs from rank 0's prepare (all picklable).
+GROUP_STATE = ("strategy", "env", "group", "timeout", "resume")
+
+
+def _follow(state: dict[str, Any], ctx: JobContext) -> None:
+    """A spawned rank > 0 on the same machine: train in step with rank 0, report nothing.
+
+    The agent signals the whole process tree on cancel. Rank 0 handles it (pause, checkpoint)
+    and the shared step-end vote stops every rank, so this one ignores the signal; a kill
+    still ends it, and a lost rank 0 ends it through the group timeout."""
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(sig, signal.SIG_IGN)
+    engine = DistributedSft()
+    engine.__dict__.update(state)
+    for _ in engine.run(ctx):
+        pass
+
+
+def _collect_rng(folder: Path, rank: int, world: int, device: Any, *, shared: bool) -> None:
+    """Transfer bounded opaque bytes. Object collectives would unpickle peer input.
+    `shared`: one machine, one folder; every rank saved its own file there already."""
     import torch  # noqa: PLC0415
     import torch.distributed as dist  # noqa: PLC0415
+
+    if shared:
+        dist.barrier()
+        return
 
     path = folder / f"rng_state_{rank}.pth"
     if path.is_symlink() or not path.is_file() or not 0 < path.stat().st_size <= RNG_LIMIT:
@@ -113,6 +168,20 @@ def _collect_rng(folder: Path, rank: int, world: int, device: Any) -> None:
                 out.write(gathered[peer][: lengths[peer]].cpu().numpy().tobytes())
 
 
+def _check(followers: list[Any]) -> None:
+    if any(p.exitcode != 0 for p in followers):
+        raise RuntimeError("A training process for one of the GPUs failed.")
+
+
+def _end(followers: list[Any], grace: float = 30.0) -> None:
+    """Wait for the other ranks to finish; stop any still running (rank 0 failed or ended)."""
+    for p in followers:
+        p.join(grace)
+        if p.is_alive():
+            p.kill()  # it ignores SIGTERM (see _follow)
+            p.join(5)
+
+
 class DistributedSft(TrlSftEngine):
     """Defer process-group creation until every agent receives StartAttempt."""
 
@@ -129,12 +198,22 @@ class DistributedSft(TrlSftEngine):
 
     def prepare(self, ctx: JobContext) -> PreparedJob:
         self.strategy = str(ctx.config.common.get("parallelism", "ddp"))
-        self.env = environment(ctx.allocation, self.strategy)
-        epoch = int(ctx.allocation.role_endpoints.get("fencing_epoch", "0"))
-        if epoch < 1 or not ctx.attempt_id:
-            raise ValueError("The training group needs an attempt and a fencing epoch.")
-        self.group = f"{ctx.attempt_id}/{epoch}"
-        self.timeout = 600 if ctx.allocation.role_endpoints.get("wifi") == "true" else 180
+        gpus = ctx.allocation.gpu_indices
+        if ctx.allocation.world_size == 1 and len(gpus) > 1:
+            # One machine: the group lives and dies with this attempt's processes.
+            if not ctx.attempt_id:
+                raise ValueError("The training group needs an attempt.")
+            self.env = local_environment(len(gpus), self.strategy, _free_port())
+            self.group = f"{ctx.attempt_id}/local"
+            self.timeout = 180
+        else:
+            self.env = environment(ctx.allocation, self.strategy)
+            epoch = int(ctx.allocation.role_endpoints.get("fencing_epoch", "0"))
+            if epoch < 1 or not ctx.attempt_id:
+                raise ValueError("The training group needs an attempt and a fencing epoch.")
+            self.group = f"{ctx.attempt_id}/{epoch}"
+            self.timeout = 600 if ctx.allocation.role_endpoints.get("wifi") == "true" else 180
+        world = int(self.env["WORLD_SIZE"])
         settings, issues = self._settings(ctx.config)
         if settings is None:
             raise ConfigError(INVALID, issues[0].message)
@@ -144,7 +223,7 @@ class DistributedSft(TrlSftEngine):
             materialize(
                 ctx.resume_from,
                 self.resume,
-                resume=(ctx.allocation.world_size, self.strategy),
+                resume=(world, self.strategy),
                 fp16=_precision(settings, detect_device()) == "fp16",
             )
         e = settings.engine
@@ -152,13 +231,54 @@ class DistributedSft(TrlSftEngine):
             effective_config={
                 **settings.effective(),
                 "parallelism": self.strategy,
-                "world_size": ctx.allocation.world_size,
+                "world_size": world,
                 "global_batch": e.per_device_train_batch_size
                 * e.gradient_accumulation_steps
-                * ctx.allocation.world_size,
+                * world,
             },
             total_steps=e.max_steps or 0,
         )
+
+    def _join(
+        self, ctx: JobContext, rank: int, world: int, *, cuda: bool, spawn: bool
+    ) -> list[Any]:
+        """Join the process group. With `spawn`, rank 0 of one machine first starts the other
+        ranks (spawned: CUDA can't fork); they see the same GPUs (CUDA_VISIBLE_DEVICES from
+        the agent) and each uses its own index. Returns the started ranks."""
+        import torch.distributed as dist  # noqa: PLC0415
+
+        followers: list[Any] = []
+        timeout = timedelta(seconds=self.timeout if cuda else 20)
+        try:
+            if spawn:
+                start = multiprocessing.get_context("spawn")
+                for peer in range(1, world):
+                    env = self.env | {"RANK": str(peer), "LOCAL_RANK": str(peer)}
+                    state = {k: getattr(self, k) for k in GROUP_STATE} | {"env": env}
+                    p = start.Process(target=_follow, args=(state, ctx), name=f"mrl-rank-{peer}")
+                    p.start()
+                    followers.append(p)
+            # A late peer may reach a new listener after the old reservation ends.
+            # Namespace every collective bootstrap key before exchanging any tensors.
+            store = dist.TCPStore(
+                self.env["MASTER_ADDR"],
+                int(self.env["MASTER_PORT"]),
+                world,
+                rank == 0,
+                timeout=timeout,
+                wait_for_workers=False,
+            )
+            dist.init_process_group(
+                "nccl" if cuda else "gloo",
+                store=dist.PrefixStore(self.group, store),
+                rank=rank,
+                world_size=world,
+                timeout=timeout,
+            )
+        except BaseException:
+            _end(followers, 0)
+            raise
+        return followers
 
     def run(self, ctx: JobContext) -> Iterator[EngineEvent]:
         import torch  # noqa: PLC0415
@@ -167,33 +287,17 @@ class DistributedSft(TrlSftEngine):
         from transformers import TrainerCallback  # noqa: PLC0415
 
         os.environ.update(self.env)
-        rank, world = ctx.allocation.node_rank, ctx.allocation.world_size
+        rank, world = int(self.env["RANK"]), int(self.env["WORLD_SIZE"])
+        one_machine = self.env["LOCAL_WORLD_SIZE"] != "1"
         if rank == 0 and self.timeout == 600:
             yield EngineWarning(
                 "Wi-Fi can slow training. Ethernet is recommended. Network timeouts were extended."
             )
         cuda = bool(ctx.allocation.gpu_indices)
-        device = torch.device("cuda", 0) if cuda else torch.device("cpu")
+        device = torch.device("cuda", int(self.env["LOCAL_RANK"])) if cuda else torch.device("cpu")
         if cuda:
             torch.cuda.set_device(device)
-        timeout = timedelta(seconds=self.timeout if cuda else 20)
-        # A late peer may reach a new listener after the old reservation ends.
-        # Namespace every collective bootstrap key before exchanging any tensors.
-        store = dist.TCPStore(
-            self.env["MASTER_ADDR"],
-            int(self.env["MASTER_PORT"]),
-            world,
-            rank == 0,
-            timeout=timeout,
-            wait_for_workers=False,
-        )
-        dist.init_process_group(
-            "nccl" if cuda else "gloo",
-            store=dist.PrefixStore(self.group, store),
-            rank=rank,
-            world_size=world,
-            timeout=timeout,
-        )
+        followers = self._join(ctx, rank, world, cuda=cuda, spawn=one_machine and rank == 0)
 
         class SyncControl(TrainerCallback):
             def on_step_end(self, args: Any, state: Any, control: Any, **kw: Any) -> None:
@@ -223,7 +327,7 @@ class DistributedSft(TrlSftEngine):
             trainer.add_callback(SyncControl())
             for event in super().run(local):
                 if isinstance(event, CheckpointReady):
-                    _collect_rng(event.path, rank, world, device)
+                    _collect_rng(event.path, rank, world, device, shared=one_machine)
                     if rank == 0:
                         # Trainer reserializes defaults and runtime metadata. Keep the original
                         # model config so the server can verify every architecture setting.
@@ -239,3 +343,5 @@ class DistributedSft(TrlSftEngine):
         finally:
             PartialState.wait_for_everyone = wait
             dist.destroy_process_group()
+            _end(followers)
+        _check(followers)
