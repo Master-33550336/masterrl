@@ -481,13 +481,7 @@ impl CheckpointService {
 
     /// A checkpoint's files.
     pub async fn files(&self, id: Uuid) -> Result<Vec<FileRow>, JobsError> {
-        Ok(sqlx::query_as::<_, FileRow>(
-            "SELECT path, role, object_key, staging_key, sha256, size_bytes, storage_checksum \
-             FROM checkpoint_files WHERE checkpoint_id = $1 ORDER BY path",
-        )
-        .bind(id)
-        .fetch_all(self.db.pool())
-        .await?)
+        files_of(&self.db, id).await
     }
 
     // ---- staging ----
@@ -1193,35 +1187,11 @@ impl CheckpointService {
 
     // ---- full verification ----
 
-    /// Reads and hashes every current file. The caller must recheck the snapshot before applying
-    /// the result, since stripping or deletion may have changed the file set during the read.
-    pub(crate) async fn check_hashes(
-        &self,
-        row: &CheckpointRow,
-    ) -> Result<Option<String>, JobsError> {
-        let store = self.org_store(&row.storage_org).await?;
-        let files = self.files(row.id).await?;
-        if files.is_empty() {
-            return Ok(Some("the checkpoint files".into()));
-        }
-        for f in files {
-            let actual = match store.sha256(&f.object_key).await {
-                Ok(s) => s,
-                Err(StorageError::NotFound { .. }) => return Ok(Some(f.path)),
-                Err(e) => return Err(storage(e)),
-            };
-            if actual != hex(&f.sha256) {
-                return Ok(Some(f.path));
-            }
-        }
-        Ok(None)
-    }
-
     /// Applies a hash check against the locked current version. The caller owns the transaction.
     pub(crate) async fn record_verification(
         tx: &mut Tx,
         row: &CheckpointRow,
-        bad_file: Option<&str>,
+        hashed: &Hashed,
     ) -> Result<CheckpointRow, JobsError> {
         let locked = lock_row(tx, row.id)
             .await?
@@ -1229,13 +1199,26 @@ impl CheckpointService {
         if !same_committed_files(&locked, row) {
             return Err(JobsError::changed("checkpoint"));
         }
-        if let Some(path) = bad_file {
-            return mark_corrupt(
-                tx,
-                &locked,
-                &format!("{path} is missing or does not hash to its recorded sha256"),
+        let etags = match hashed {
+            Err(path) => {
+                return mark_corrupt(
+                    tx,
+                    &locked,
+                    &format!("{path} is missing or does not hash to its recorded sha256"),
+                )
+                .await
+            }
+            Ok(etags) => etags,
+        };
+        for (path, etag) in etags {
+            sqlx::query(
+                "UPDATE checkpoint_files SET verified_etag = $3 WHERE checkpoint_id = $1 AND path = $2",
             )
-            .await;
+            .bind(row.id)
+            .bind(path)
+            .bind(etag)
+            .execute(&mut **tx)
+            .await?;
         }
         Ok(sqlx::query_as::<_, CheckpointRow>(concat!(
             "UPDATE checkpoints SET verification_level = 'full_rehash', verified_at = now() WHERE id = $1 RETURNING ",
@@ -1246,28 +1229,82 @@ impl CheckpointService {
     /// Re-reads every committed file. A mismatch marks the checkpoint CORRUPT (MRL-STORE-011).
     pub async fn rehash(&self, id: Uuid) -> Result<CheckpointRow, JobsError> {
         let row = self.committed(id).await?;
-        let bad = self.check_hashes(&row).await?;
-        let mut tx = self.db.begin().await?;
-        lock_run(&mut tx, row.run_id).await?;
-        let result = Self::record_verification(&mut tx, &row, bad.as_deref()).await?;
-        system_audit(&mut tx, &self.db, &row, "checkpoints.verify").await?;
-        tx.commit().await.map_err(DbError::from)?;
-        match bad {
-            Some(path) => Err(mismatch(&path)),
-            None => Ok(result),
-        }
+        let store = self.org_store(&row.storage_org).await?;
+        rehash_row(&self.db, &store, &row).await
     }
 
-    /// Verifies the current COMMITTED checkpoint before promotion or export.
+    /// The current COMMITTED checkpoint once every byte was re-read (`full_rehash`) and no file
+    /// changed since (size and entity tag, no byte read). Otherwise the re-hash runs in the
+    /// background ([`Self::verify_in_background`]); a result within [`VERIFY_WAIT`] is used
+    /// here, else MRL-STATE-988 asks the caller to try again (GB-4: no request reads the bytes).
     pub async fn require_full_verification(&self, id: Uuid) -> Result<CheckpointRow, JobsError> {
+        self.require_verified_within(id, VERIFY_WAIT).await
+    }
+
+    /// [`Self::require_full_verification`], waiting at most `wait` for a re-hash (the
+    /// scheduler's launch path passes zero, so it never stalls other launches).
+    pub async fn require_verified_within(
+        &self,
+        id: Uuid,
+        wait: Duration,
+    ) -> Result<CheckpointRow, JobsError> {
         let row = self.committed(id).await?;
-        if row.verification_level.as_deref() == Some("full_rehash") && self.unchanged(&row).await? {
-            let current = self.committed(id).await?;
-            if same_committed_files(&current, &row) {
-                return Ok(current);
+        if self.verified_unchanged(&row).await? {
+            return Ok(row);
+        }
+        if self.verify_in_background(&row, wait).await? {
+            if let Some(after) = self.find(id).await?.filter(|r| r.state == "CORRUPT") {
+                return Err(corrupt_error(&after));
+            }
+            let after = self.committed(id).await?;
+            if self.verified_unchanged(&after).await? {
+                return Ok(after);
             }
         }
-        self.rehash(id).await
+        Err(JobsError::domain(
+            super::codes::VERIFYING,
+            axum::http::StatusCode::CONFLICT,
+            "Every file of this checkpoint is being checked first. Try again in a minute.",
+        ))
+    }
+
+    /// Starts the full re-hash of `row` as a background task (or joins the one running) and
+    /// waits up to `wait` for it. True: it finished. The task outlives the request,
+    /// so a client that gives up doesn't stop it and a retry doesn't start it again.
+    /// ponytail: one task per checkpoint per core process; on a restart the next use starts it again.
+    pub(crate) async fn verify_in_background(
+        &self,
+        row: &CheckpointRow,
+        wait: Duration,
+    ) -> Result<bool, JobsError> {
+        let store = self.org_store(&row.storage_org).await?;
+        let mut done = {
+            let mut running = VERIFYING.lock().unwrap_or_else(|e| e.into_inner());
+            match running.get(&row.id) {
+                Some(done) => done.clone(),
+                None => {
+                    let (tx, rx) = tokio::sync::watch::channel(false);
+                    running.insert(row.id, rx.clone());
+                    let (db, row) = (self.db.clone(), row.clone());
+                    tokio::spawn(async move {
+                        let _running = Running(row.id);
+                        match rehash_row(&db, &store, &row).await {
+                            Ok(_) => {}
+                            Err(e) => {
+                                tracing::warn!(checkpoint = %row.id, code = e.code(), "checkpoint re-hash: {e}")
+                            }
+                        }
+                        drop(_running);
+                        let _ = tx.send(true);
+                    });
+                    rx
+                }
+            }
+        };
+        let finished = tokio::time::timeout(wait, done.wait_for(|d| *d))
+            .await
+            .is_ok();
+        Ok(finished)
     }
 
     pub(crate) async fn committed(&self, id: Uuid) -> Result<CheckpointRow, JobsError> {
@@ -1304,6 +1341,32 @@ impl CheckpointService {
                         }
                     }
                 }
+                Ok(_) | Err(StorageError::NotFound { .. }) => return Ok(false),
+                Err(e) => return Err(storage(e)),
+            }
+        }
+        Ok(true)
+    }
+
+    /// True if the checkpoint was fully re-hashed and every object still has the size and
+    /// entity tag it had then. Reads no bytes.
+    async fn verified_unchanged(&self, row: &CheckpointRow) -> Result<bool, JobsError> {
+        if row.verification_level.as_deref() != Some("full_rehash") {
+            return Ok(false);
+        }
+        let store = self.org_store(&row.storage_org).await?;
+        let files: Vec<(String, i64, Option<String>)> = sqlx::query_as(
+            "SELECT object_key, size_bytes, verified_etag FROM checkpoint_files WHERE checkpoint_id = $1",
+        )
+        .bind(row.id)
+        .fetch_all(self.db.pool())
+        .await?;
+        if files.is_empty() {
+            return Ok(false);
+        }
+        for (key, size, verified) in files {
+            match store.head(&key).await {
+                Ok(i) if i.size == size as u64 && i.etag.is_some() && i.etag == verified => {}
                 Ok(_) | Err(StorageError::NotFound { .. }) => return Ok(false),
                 Err(e) => return Err(storage(e)),
             }
@@ -1905,6 +1968,96 @@ enum Head {
     Waiting(Vec<String>),
     /// Something is wrong; the checkpoint is corrupt.
     Bad(String),
+}
+
+/// A hash check: every file's entity tag when it was read (all matched), or the first path
+/// that is missing or doesn't match.
+pub(crate) type Hashed = Result<Vec<(String, Option<String>)>, String>;
+
+/// How long a request waits for a background re-hash before MRL-STATE-988.
+pub const VERIFY_WAIT: Duration = Duration::from_secs(5);
+
+/// The checkpoints being re-hashed in this process; the flag turns true when one is done.
+static VERIFYING: std::sync::LazyLock<
+    std::sync::Mutex<HashMap<Uuid, tokio::sync::watch::Receiver<bool>>>,
+> = std::sync::LazyLock::new(Default::default);
+
+/// Takes its checkpoint out of [`VERIFYING`] when dropped, a panic included.
+struct Running(Uuid);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        VERIFYING
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.0);
+    }
+}
+
+async fn files_of(db: &Db, id: Uuid) -> Result<Vec<FileRow>, JobsError> {
+    Ok(sqlx::query_as::<_, FileRow>(
+        "SELECT path, role, object_key, staging_key, sha256, size_bytes, storage_checksum \
+         FROM checkpoint_files WHERE checkpoint_id = $1 ORDER BY path",
+    )
+    .bind(id)
+    .fetch_all(db.pool())
+    .await?)
+}
+
+/// Streams every file through sha256. The entity tag is taken before the read, so a later
+/// change can't hide behind it. The caller must recheck the snapshot before applying the
+/// result ([`CheckpointService::record_verification`] does), since stripping or deletion may
+/// have changed the file set during the read.
+async fn hash_files(store: &Store, files: &[FileRow]) -> Result<Hashed, JobsError> {
+    if files.is_empty() {
+        return Ok(Err("the checkpoint files".into()));
+    }
+    let mut etags = Vec::with_capacity(files.len());
+    for f in files {
+        let etag = match store.head(&f.object_key).await {
+            Ok(i) => i.etag,
+            Err(StorageError::NotFound { .. }) => return Ok(Err(f.path.clone())),
+            Err(e) => return Err(storage(e)),
+        };
+        match store.sha256(&f.object_key).await {
+            Ok(s) if s == hex(&f.sha256) => etags.push((f.path.clone(), etag)),
+            Ok(_) | Err(StorageError::NotFound { .. }) => return Ok(Err(f.path.clone())),
+            Err(e) => return Err(storage(e)),
+        }
+    }
+    Ok(Ok(etags))
+}
+
+/// Re-hashes `row` and records the result (audited); a mismatch is MRL-STORE-011.
+async fn rehash_row(
+    db: &Db,
+    store: &Store,
+    row: &CheckpointRow,
+) -> Result<CheckpointRow, JobsError> {
+    let hashed = hash_files(store, &files_of(db, row.id).await?).await?;
+    let mut tx = db.begin().await?;
+    lock_run(&mut tx, row.run_id).await?;
+    let result = CheckpointService::record_verification(&mut tx, row, &hashed).await?;
+    system_audit(&mut tx, db, row, "checkpoints.verify").await?;
+    tx.commit().await.map_err(DbError::from)?;
+    match hashed {
+        Err(path) => Err(mismatch(&path)),
+        Ok(_) => Ok(result),
+    }
+}
+
+/// MRL-STORE-011 for a checkpoint a re-hash found CORRUPT.
+fn corrupt_error(row: &CheckpointRow) -> JobsError {
+    JobsError::domain(
+        super::codes::FILES_MISMATCH,
+        axum::http::StatusCode::CONFLICT,
+        format!(
+            "This checkpoint is CORRUPT: {}.",
+            row.corrupt_reason
+                .as_deref()
+                .unwrap_or("a stored file changed")
+        ),
+    )
 }
 
 fn mismatch(path: &str) -> JobsError {

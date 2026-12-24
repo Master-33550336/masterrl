@@ -700,8 +700,9 @@ paths:
       summary: |-
         `POST /checkpoints/{ckpt}:promote` (P23's route; `row` is authorized for
         `checkpoints.read` in `scope`): after a full re-hash, the checkpoint's safetensors model
-        files become a new EXPERIMENTAL version of the model named after the run, inspected by an
-        import job (which copies the files, so checkpoint retention can't take them away).
+        files become a new EXPERIMENTAL version of the chosen model (`body`; default: the model
+        named after the run), inspected by an import job (which copies the files, so checkpoint
+        retention can't take them away).
       operationId: promote_checkpoint
       parameters:
       - name: ckpt
@@ -710,15 +711,35 @@ paths:
         required: true
         schema:
           type: string
+      requestBody:
+        description: 'The target model; empty: the model named after the run.'
+        content:
+          application/json:
+            schema:
+              oneOf:
+              - $ref: '#/components/schemas/PromoteCheckpoint'
+              - type: 'null'
       responses:
         '202':
-          description: The new IMPORTING version, in the model named after the run.
+          description: The new IMPORTING version, in the chosen model.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ModelVersionInfo'
+        '404':
+          description: No such model in this project.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '409':
-          description: Not COMMITTED, its bytes changed, or no safetensors weights (MRL-MODEL-265).
+          description: Not COMMITTED, its bytes changed, still being verified (MRL-STATE-988), or no safetensors weights (MRL-MODEL-265).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: Both `model` and `name`, or a bad name.
           content:
             application/json:
               schema:
@@ -729,7 +750,9 @@ paths:
       - checkpoints
       summary: |-
         `POST /checkpoints/{ckpt}:verify` (axum sees `/checkpoints/{ckpt}` with the action in the
-        segment): re-reads every stored byte (`full_rehash`).
+        segment): re-reads every stored byte (`full_rehash`) in the background. 200 when it finished
+        within a few seconds; 202 while it still runs (poll `GET /checkpoints/{ckpt}` until
+        `verified_at` changes or the state is CORRUPT).
       operationId: verify_checkpoint
       parameters:
       - name: ckpt
@@ -741,6 +764,12 @@ paths:
       responses:
         '200':
           description: 'The checkpoint afterwards: COMMITTED at `full_rehash`, or CORRUPT with the reason.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CheckpointInfo'
+        '202':
+          description: 'Still re-reading the files in the background: the checkpoint as it is now.'
           content:
             application/json:
               schema:
@@ -17299,6 +17328,23 @@ components:
         workspace_id:
           type: string
           description: '`ws_…`.'
+    PromoteCheckpoint:
+      type: object
+      description: |-
+        `POST /checkpoints/{ckpt}:promote` body (S08-T06 `{model, name?}`). Give one of the two;
+        an empty body adds the version to the model named after the run.
+      properties:
+        model:
+          type:
+          - string
+          - 'null'
+          description: An existing model of the project (`mdl_…`) to add the new version to.
+        name:
+          type:
+          - string
+          - 'null'
+          description: The model by name, created when missing.
+      additionalProperties: false
     Promotion:
       type: object
       description: A promotion request.

@@ -2925,6 +2925,14 @@ CATALOG: dict[str, Any] = {'schema_version': 1,
                                       'export again.',
                                       'A maintainer can export anyway with an override, which is '
                                       'recorded.']}},
+            {'code': 'MRL-STATE-988',
+             'title': 'This checkpoint is still being checked.',
+             'why': 'Before a checkpoint is used, every one of its files is read again to make '
+                    'sure nothing changed. For a large checkpoint this takes a while, so it runs '
+                    'in the background.',
+             'what_to_do': {'steps': ['Wait a minute, then try again.',
+                                      'The checkpoint shows "full_rehash" as its verification '
+                                      'level once the check is done.']}},
             {'code': 'MRL-STORE-001',
              'title': 'The app refused a storage path.',
              'why': "The path points outside your workspace's storage area, or it has a part the "

@@ -4781,6 +4781,16 @@ class ProjectPage(TypedDict):
     """Pass as `cursor` for the next page; `null` on the last page."""
 
 
+class PromoteCheckpoint(TypedDict):
+    """`POST /checkpoints/{ckpt}:promote` body (S08-T06 `{model, name?}`). Give one of the two;"""
+
+    model: NotRequired[str | None]
+    """An existing model of the project (`mdl_…`) to add the new version to."""
+
+    name: NotRequired[str | None]
+    """The model by name, created when missing."""
+
+
 class Promotion(TypedDict):
     """A promotion request."""
 
@@ -7631,6 +7641,7 @@ __all__ = [
     "Problem",
     "Project",
     "ProjectPage",
+    "PromoteCheckpoint",
     "Promotion",
     "PromotionApproval",
     "PromotionBaselineRule",

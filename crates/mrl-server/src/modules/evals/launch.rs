@@ -1,6 +1,6 @@
 //! Launch contributor: an evaluation's checkpoint subject, fully verified (P23's
-//! `require_full_verification`: every byte re-hashed on the server unless that was already
-//! done and the objects are unchanged), staged as the `subject` folder input. Model version
+//! `require_full_verification`: every byte re-hashed in a background task unless that was
+//! already done and the objects are unchanged; the launch waits for it as a transient), staged as the `subject` folder input. Model version
 //! subjects are staged as `model` by P26's contributor; the suite's datasets as
 //! `dataset_<n>` by P27's. The suite's benchmark versions are staged here, each as the folder
 //! `benchmark_<n>` (its `dataset.json` and shards).
@@ -109,8 +109,17 @@ impl LaunchContributor for EvalInputs {
             .ok_or_else(|| {
                 LaunchError::Transient("checkpoint verification is not available yet".into())
             })?;
-        let row = match service.require_full_verification(ckpt).await {
+        let row = match service
+            .require_verified_within(ckpt, std::time::Duration::ZERO)
+            .await
+        {
             Ok(row) => row,
+            // GB-4: the re-hash goes on in the background; the launch is tried again.
+            Err(e) if e.code() == crate::modules::checkpoints::codes::VERIFYING.to_string() => {
+                return Err(LaunchError::Transient(
+                    "the checkpoint is still being verified".into(),
+                ))
+            }
             Err(JobsError::Domain(p)) => {
                 return Err(LaunchError::Fail(
                     FailureClass::UserConfig,

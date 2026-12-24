@@ -5282,6 +5282,17 @@ pub static CATALOG: Value = Value::Map(&[
             ])),
         ]),
         Value::Map(&[
+            ("code", Value::Str("MRL-STATE-988")),
+            ("title", Value::Str("This checkpoint is still being checked.")),
+            ("why", Value::Str("Before a checkpoint is used, every one of its files is read again to make sure nothing changed. For a large checkpoint this takes a while, so it runs in the background.")),
+            ("what_to_do", Value::Map(&[
+                ("steps", Value::List(&[
+                    Value::Str("Wait a minute, then try again."),
+                    Value::Str("The checkpoint shows \"full_rehash\" as its verification level once the check is done."),
+                ])),
+            ])),
+        ]),
+        Value::Map(&[
             ("code", Value::Str("MRL-STORE-001")),
             ("title", Value::Str("The app refused a storage path.")),
             ("why", Value::Str("The path points outside your workspace's storage area, or it has a part the app doesn't allow, like `..`.")),
