@@ -808,18 +808,15 @@
     {
       "id": "distillation",
       "name": "Learn from a bigger model (distillation)",
-      "method": "distillation",
-      "summary": "A big teacher model answers your prompts. A small student model trains to match those answers.",
-      "peft": "lora",
+      "method": "distill_offline",
+      "summary": "A big teacher model answers your prompts. A small student model trains on those answers, changing all its weights.",
+      "peft": "none",
       "precision": "bf16",
       "defaults": {
         "epochs": 2,
-        "learning_rate": 0.0001,
-        "gradient_accumulation_steps": 4,
-        "max_seq_length": 1024,
-        "temperature": 2,
-        "lora_rank": 16,
-        "lora_alpha": 32
+        "learning_rate": 2e-05,
+        "gradient_accumulation_steps": 8,
+        "max_seq_length": 1024
       },
       "estimated": true,
       "profiles": [
@@ -827,60 +824,60 @@
           "profile": "nvidia-8gb",
           "model_params_b": {
             "min": 0.1,
-            "max": 0.5
+            "max": 0.4
           },
           "per_device_batch_size": 1,
           "minutes_per_1k_samples": {
-            "min": 15,
-            "max": 60
+            "min": 8,
+            "max": 35
           }
         },
         {
           "profile": "nvidia-12gb",
           "model_params_b": {
-            "min": 0.5,
-            "max": 1
+            "min": 0.3,
+            "max": 0.6
           },
           "per_device_batch_size": 2,
           "minutes_per_1k_samples": {
-            "min": 15,
-            "max": 60
+            "min": 8,
+            "max": 35
           }
         },
         {
           "profile": "nvidia-16gb",
           "model_params_b": {
             "min": 0.5,
-            "max": 1.5
+            "max": 0.8
           },
           "per_device_batch_size": 2,
           "minutes_per_1k_samples": {
-            "min": 15,
-            "max": 70
+            "min": 8,
+            "max": 30
           }
         },
         {
           "profile": "nvidia-24gb",
           "model_params_b": {
-            "min": 1,
-            "max": 3
+            "min": 0.5,
+            "max": 1.2
           },
           "per_device_batch_size": 4,
           "minutes_per_1k_samples": {
-            "min": 10,
-            "max": 60
+            "min": 6,
+            "max": 30
           }
         },
         {
           "profile": "nvidia-32-80gb",
           "model_params_b": {
             "min": 1,
-            "max": 8
+            "max": 4
           },
           "per_device_batch_size": 4,
           "minutes_per_1k_samples": {
-            "min": 8,
-            "max": 80
+            "min": 5,
+            "max": 40
           }
         }
       ]
@@ -1792,6 +1789,17 @@
       }
     },
     {
+      "code": "DATA/DATA_DECODE",
+      "title": "A dataset file could not be read.",
+      "why": "A file in the dataset is not valid JSON, or its text uses an encoding the app cannot read.",
+      "what_to_do": {
+        "steps": [
+          "Open the dataset and check the rows named in Details.",
+          "Fix or remove the broken rows, make a new version, then start the run again."
+        ]
+      }
+    },
+    {
       "code": "DEPENDENCY_ENV",
       "title": "Some software this run needs is missing or out of date.",
       "why": "The run needs certain versions of tools, like PyTorch or the GPU driver.",
@@ -1799,6 +1807,28 @@
         "steps": [
           "Run the Environment Doctor to see what to install.",
           "Install or update the listed items, then start the run again."
+        ]
+      }
+    },
+    {
+      "code": "DEPENDENCY_ENV/IMPORT_FAILED",
+      "title": "A library the engine needs could not be loaded.",
+      "why": "The engine's Python environment is missing a library, or a library is the wrong version.",
+      "what_to_do": {
+        "steps": [
+          "Open Machines and repair the engine's environment on this machine.",
+          "Start the run again."
+        ]
+      }
+    },
+    {
+      "code": "DEPENDENCY_ENV/PROBE_FAILED",
+      "title": "The engine's environment failed its startup check.",
+      "why": "Before training, the worker checks that the engine's environment works. That check failed on this machine.",
+      "what_to_do": {
+        "steps": [
+          "Open Details to see which check failed.",
+          "Open Machines and repair the engine's environment, then start the run again."
         ]
       }
     },
@@ -1811,6 +1841,17 @@
           "Copy the diagnostics from Details.",
           "Resume from the last checkpoint.",
           "If it fails again, try another engine or report it with the diagnostics."
+        ]
+      }
+    },
+    {
+      "code": "ENGINE_ERROR/UNCAUGHT_EXCEPTION",
+      "title": "The training engine stopped with an error.",
+      "why": "The engine raised an error the app has no specific advice for. Details shows the error.",
+      "what_to_do": {
+        "steps": [
+          "The run tries again on its own when it has retries left.",
+          "If it happens again, open the run's log and send it to the engine's maintainer."
         ]
       }
     },
@@ -1839,6 +1880,23 @@
         ],
         "linux": [
           "Run `nvidia-smi` to see which programs use the GPU."
+        ]
+      }
+    },
+    {
+      "code": "HARDWARE/GPU_FAULT",
+      "title": "The GPU reported a hardware error.",
+      "why": "The GPU driver reported a fault, like an Xid error or a lost GPU. This is a problem with the GPU or its driver, not with your settings.",
+      "what_to_do": {
+        "steps": [
+          "The run tries again on its own when it has retries left.",
+          "If it happens again, restart the machine and update the GPU driver."
+        ],
+        "linux": [
+          "Run `nvidia-smi` to check that the GPU still shows up."
+        ],
+        "windows": [
+          "Run `nvidia-smi` to check that the GPU still shows up."
         ]
       }
     },
@@ -1876,6 +1934,28 @@
       }
     },
     {
+      "code": "INFRA_TRANSIENT/COMMIT_TIMEOUT",
+      "title": "The final checkpoint was not confirmed in time.",
+      "why": "Training finished, but the app did not confirm that the final checkpoint was saved before time ran out. The network or the storage may be slow.",
+      "what_to_do": {
+        "steps": [
+          "The run tries again on its own when it has retries left.",
+          "Check that the machine can reach the app and that the storage has free space."
+        ]
+      }
+    },
+    {
+      "code": "INFRA_TRANSIENT/CONNECTION",
+      "title": "A connection the run needs failed.",
+      "why": "The worker could not reach a service it needs, like the app, the storage or another machine. The network may have dropped.",
+      "what_to_do": {
+        "steps": [
+          "The run tries again on its own when it has retries left.",
+          "Check that the machine is connected to the network."
+        ]
+      }
+    },
+    {
       "code": "INFRA_TRANSIENT/DISK_FULL",
       "title": "Training paused: the disk is full.",
       "why": "Checkpoints and downloads need free disk space, and none is left.",
@@ -1892,6 +1972,28 @@
         ],
         "linux": [
           "Run `df -h` to see free space on each disk."
+        ]
+      }
+    },
+    {
+      "code": "INFRA_TRANSIENT/OUTPUTS_NOT_UPLOADED",
+      "title": "The job's results could not be saved.",
+      "why": "The job finished its work, but uploading its results failed or did not finish in time. Details gives the reason.",
+      "what_to_do": {
+        "steps": [
+          "The job tries again on its own when it has retries left.",
+          "Check that the machine can reach the app and its storage."
+        ]
+      }
+    },
+    {
+      "code": "INFRA_TRANSIENT/PAUSE_NOT_SAVED",
+      "title": "The run stopped to pause, but its checkpoint was not saved.",
+      "why": "Pausing saves a checkpoint first, and that save did not finish. The run continues from the last checkpoint that was saved.",
+      "what_to_do": {
+        "steps": [
+          "The run tries again on its own when it has retries left.",
+          "Check that the machine has free disk space and can reach the app."
         ]
       }
     },
@@ -5765,6 +5867,18 @@
       }
     },
     {
+      "code": "NUMERIC_DIVERGENCE/NAN_LOSS",
+      "title": "Training stopped: the loss became NaN or infinite.",
+      "why": "The training numbers grew out of range for several steps in a row. A learning rate that is too high often causes this.",
+      "what_to_do": {
+        "steps": [
+          "Lower the learning rate, for example by 10 times.",
+          "Resume from the last checkpoint before the problem started.",
+          "If it happens again, check the data for broken or very long examples."
+        ]
+      }
+    },
+    {
       "code": "OOM",
       "title": "Training paused because memory ran out.",
       "why": "This model with these settings needs more memory than this machine has free.",
@@ -5869,6 +5983,17 @@
       }
     },
     {
+      "code": "STALLED/NO_PROGRESS",
+      "title": "The run stopped making progress.",
+      "why": "The training worker sent no new steps for longer than the time allowed. A stuck data loader or a hung GPU can cause this.",
+      "what_to_do": {
+        "steps": [
+          "The run tries again on its own when it has retries left.",
+          "If it happens again, open the run's log to see the last thing it did."
+        ]
+      }
+    },
+    {
       "code": "USER_CONFIG",
       "title": "The run stopped because a setting needs a change.",
       "why": "Some of the settings for this run don't work together.",
@@ -5880,6 +6005,17 @@
       }
     },
     {
+      "code": "USER_CONFIG/CONFIG_INVALID",
+      "title": "A setting for this run has a value the engine can't use.",
+      "why": "The engine refused a setting while it set up the run. Details names the setting.",
+      "what_to_do": {
+        "steps": [
+          "Change the setting named in Details.",
+          "Start the run again."
+        ]
+      }
+    },
+    {
       "code": "VERIFICATION_FAILED",
       "title": "The trained model did not pass its final checks.",
       "why": "A check after training found a problem, like a broken file or a score below the limit.",
@@ -5887,6 +6023,28 @@
         "steps": [
           "Open the check report to see which check failed.",
           "Retrain with the suggested settings, or use an earlier checkpoint."
+        ]
+      }
+    },
+    {
+      "code": "VERIFICATION_FAILED/CHECKPOINT_CORRUPT",
+      "title": "The final checkpoint is damaged.",
+      "why": "The saved checkpoint files did not match their checksums. A disk problem or an interrupted upload can cause this.",
+      "what_to_do": {
+        "steps": [
+          "Resume from an earlier checkpoint, or start the run again.",
+          "Check the machine's disk for errors and free space."
+        ]
+      }
+    },
+    {
+      "code": "VERIFICATION_FAILED/CHECKPOINT_REJECTED",
+      "title": "The app rejected the final checkpoint.",
+      "why": "The final checkpoint did not pass the app's checks, for example because files are missing.",
+      "what_to_do": {
+        "steps": [
+          "Open Details to see which check failed.",
+          "Resume from an earlier checkpoint, or start the run again."
         ]
       }
     }
