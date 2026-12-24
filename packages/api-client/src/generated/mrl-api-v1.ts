@@ -1885,7 +1885,10 @@ export interface paths {
     delete?: never;
     options?: never;
     head?: never;
-    /** Replace the settings named in the body. Workspaces must belong to the org. */
+    /**
+     * Replace the settings named in the body. Workspaces must belong to the org. With
+     *     `If-Match`, a change made since that `ETag` was read answers 412.
+     */
     patch: operations['set_org_settings'];
     trace?: never;
   };
@@ -7691,6 +7694,13 @@ export interface components {
     };
     /** @description Org settings. */
     OrgSettings: {
+      /** @description The `ETag` of these settings; send it as `If-Match` to change them safely. */
+      etag: string;
+      /** @description Experimental methods are hidden and refused (MRL-CAP-022) outside these workspaces. */
+      experimental_methods: components['schemas']['ExperimentalMethods'];
+    };
+    /** @description The org settings to change. */
+    OrgSettingsPatch: {
       /** @description Experimental methods are hidden and refused (MRL-CAP-022) outside these workspaces. */
       experimental_methods: components['schemas']['ExperimentalMethods'];
     };
@@ -15536,6 +15546,8 @@ export interface operations {
     responses: {
       200: {
         headers: {
+          /** @description Send as `If-Match` to change the settings. */
+          ETag?: string;
           [name: string]: unknown;
         };
         content: {
@@ -15555,7 +15567,10 @@ export interface operations {
   set_org_settings: {
     parameters: {
       query?: never;
-      header?: never;
+      header?: {
+        /** @description The `ETag` from the last read. */
+        'If-Match'?: string | null;
+      };
       path: {
         /** @description `org_…` */
         org: string;
@@ -15564,12 +15579,14 @@ export interface operations {
     };
     requestBody: {
       content: {
-        'application/json': components['schemas']['OrgSettings'];
+        'application/json': components['schemas']['OrgSettingsPatch'];
       };
     };
     responses: {
       200: {
         headers: {
+          /** @description The new `ETag`. */
+          ETag?: string;
           [name: string]: unknown;
         };
         content: {
@@ -15585,6 +15602,15 @@ export interface operations {
         };
       };
       404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Problem'];
+        };
+      };
+      /** @description `If-Match` is stale. */
+      412: {
         headers: {
           [name: string]: unknown;
         };

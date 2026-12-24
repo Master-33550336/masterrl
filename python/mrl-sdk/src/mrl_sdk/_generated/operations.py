@@ -2023,7 +2023,7 @@ OPERATIONS: dict[str, Operation] = {
         "/api/v1/orgs/{org}/settings",
         ("org",),
         (),
-        (),
+        ("If-Match",),
         True,
     ),
     "set_value": Operation(

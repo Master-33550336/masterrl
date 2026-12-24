@@ -722,7 +722,7 @@ mod tests {
         assert_eq!(policy.next_delay(5, false), None);
     }
 
-    /// GA-9: every `CLASS/SUB` the Python harness sends is a known sub-code (so the guidance
+    /// GA-9: every `CLASS/SUB` the Python harness or a first-party adapter sends is a known sub-code (so the guidance
     /// catalog, which `failure_codes_match_guidance_catalog` keeps equal to `SubCode::ALL`,
     /// has plain advice for it).
     #[test]
@@ -730,6 +730,14 @@ mod tests {
         let sources = [
             include_str!("../../../python/mrl-runtime/src/mrl_runtime/harness/classify.py"),
             include_str!("../../../python/mrl-runtime/src/mrl_runtime/harness/worker.py"),
+            // First-party adapters' classify hooks.
+            include_str!("../../../python/adapters/mrl-adapter-trl/src/mrl_adapter_trl/failures/__init__.py"),
+            include_str!("../../../python/adapters/mrl-adapter-trl/src/mrl_adapter_trl/rl/__init__.py"),
+            include_str!("../../../python/adapters/mrl-adapter-mlx/src/mrl_adapter_mlx/failures.py"),
+            include_str!("../../../python/adapters/mrl-adapter-lmeval/src/mrl_adapter_lmeval/engine.py"),
+            include_str!(
+                "../../../python/adapters/mrl-adapter-rl-reference/src/mrl_adapter_rl_reference/engine.py"
+            ),
         ];
         let mut seen = 0;
         for source in sources {

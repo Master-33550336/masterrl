@@ -4481,6 +4481,16 @@ class OrgPage(TypedDict):
 class OrgSettings(TypedDict):
     """Org settings."""
 
+    etag: str
+    """The `ETag` of these settings; send it as `If-Match` to change them safely."""
+
+    experimental_methods: ExperimentalMethods
+    """Experimental methods are hidden and refused (MRL-CAP-022) outside these workspaces."""
+
+
+class OrgSettingsPatch(TypedDict):
+    """The org settings to change."""
+
     experimental_methods: ExperimentalMethods
     """Experimental methods are hidden and refused (MRL-CAP-022) outside these workspaces."""
 
@@ -7618,6 +7628,7 @@ __all__ = [
     "Org",
     "OrgPage",
     "OrgSettings",
+    "OrgSettingsPatch",
     "Os",
     "PartTicket",
     "PhaseComparison",

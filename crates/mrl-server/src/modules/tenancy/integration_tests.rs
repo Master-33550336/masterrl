@@ -68,20 +68,29 @@ async fn the_owner_turns_experimental_methods_on_per_workspace() {
 
     let res = core.call(Method::GET, &path, &maintainer, None).await;
     assert_eq!(res.status, 200, "{}", res.text());
-    assert_eq!(res.json(), json!({"experimental_methods": false}));
+    assert_eq!(res.json()["experimental_methods"], json!(false));
+    let first = res.json()["etag"].as_str().unwrap().to_owned();
+    assert_eq!(res.headers["etag"].to_str().unwrap(), first);
 
-    let on = json!({"experimental_methods": [ws.to_string(), ws.to_string()]});
+    // Lower-case ids are stored in the canonical form the policy compares.
+    let on = json!({"experimental_methods": [ws.to_string().to_lowercase(), ws.to_string()]});
     let res = core
         .call(Method::PATCH, &path, &maintainer, Some(on.clone()))
         .await;
     assert_eq!(res.status, 403, "{}", res.text());
 
-    let res = core.call(Method::PATCH, &path, &owner, Some(on)).await;
+    let if_match = [("if-match", first.as_str())];
+    let res = core
+        .call_with(Method::PATCH, &path, &owner, Some(on.clone()), &if_match)
+        .await;
     assert_eq!(res.status, 200, "{}", res.text());
-    assert_eq!(
-        res.json(),
-        json!({"experimental_methods": [ws.to_string()]})
-    );
+    assert_eq!(res.json()["experimental_methods"], json!([ws.to_string()]));
+    assert_ne!(res.json()["etag"], json!(first));
+    // A second save from the same (now stale) read is refused, not lost.
+    let res = core
+        .call_with(Method::PATCH, &path, &owner, Some(on), &if_match)
+        .await;
+    assert_eq!(res.status, 412, "{}", res.text());
     // The submission policy reads the same value: on here, off in the other workspace.
     let value = stored().await;
     assert!(experimental_allowed(&value, Some(ws.as_uuid())));
@@ -124,5 +133,5 @@ async fn the_owner_turns_experimental_methods_on_per_workspace() {
     assert_eq!(res.status, 200, "{}", res.text());
     assert!(experimental_allowed(&stored().await, Some(other.as_uuid())));
     let res = core.call(Method::GET, &path, &owner, None).await;
-    assert_eq!(res.json(), json!({"experimental_methods": true}));
+    assert_eq!(res.json()["experimental_methods"], json!(true));
 }

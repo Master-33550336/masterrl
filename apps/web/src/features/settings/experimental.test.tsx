@@ -15,7 +15,9 @@ const other = 'ws_01BBBBBBBBBBBBBBBBBBBBBBBB';
 it('turns experimental methods on and off for the current workspace only', async () => {
   const user = userEvent.setup();
   const sent: unknown[] = [];
+  const matched: (string | null)[] = [];
   let stored: unknown = true;
+  let version = 1;
   server.use(
     http.get(`${API_URL}/api/v1/me/scopes`, () =>
       HttpResponse.json({
@@ -32,13 +34,15 @@ it('turns experimental methods on and off for the current workspace only', async
       }),
     ),
     http.get(`${API_URL}/api/v1/orgs/${org}/settings`, () =>
-      HttpResponse.json({ experimental_methods: stored }),
+      HttpResponse.json({ experimental_methods: stored, etag: `"${String(version)}"` }),
     ),
     http.patch(`${API_URL}/api/v1/orgs/${org}/settings`, async ({ request }) => {
       const body = (await request.json()) as { experimental_methods: unknown };
+      matched.push(request.headers.get('if-match'));
       sent.push(body.experimental_methods);
       stored = body.experimental_methods;
-      return HttpResponse.json(body);
+      version += 1;
+      return HttpResponse.json({ ...body, etag: `"${String(version)}"` });
     }),
   );
   const { container } = render(
@@ -58,5 +62,7 @@ it('turns experimental methods on and off for the current workspace only', async
     expect(box).toHaveProperty('checked', true);
   });
   expect(sent).toEqual([[other], [other, lab]]);
+  // Each save names the version it changed.
+  expect(matched).toEqual(['"1"', '"2"']);
   expect(await axeViolations(container)).toEqual([]);
 });

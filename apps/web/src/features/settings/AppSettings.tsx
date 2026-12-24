@@ -90,16 +90,21 @@ export function ExperimentalMethods() {
     enabled: org !== undefined,
   });
   const save = useMutation({
-    mutationFn: (body: Schemas['OrgSettings']) =>
-      mrl().PATCH('/api/v1/orgs/{org}/settings', { path: { org: org?.id ?? '' }, body }),
+    // If-Match: a change another owner made since this read answers 412 instead of being lost.
+    mutationFn: ({ etag, body }: { etag: string; body: Schemas['OrgSettingsPatch'] }) =>
+      mrl().PATCH('/api/v1/orgs/{org}/settings', {
+        path: { org: org?.id ?? '' },
+        headers: { 'If-Match': etag },
+        body,
+      }),
     onSuccess: (data) => queries.setQueryData(key, data),
+    onError: () => queries.invalidateQueries({ queryKey: key }),
   });
   if (!org || !workspace) return <p>Choose a workspace first.</p>;
   if (settings.isError) return <PlainError {...describeError(settings.error)} />;
   if (!settings.data) return null;
-  const value = settings.data.experimental_methods;
+  const { etag, experimental_methods: value } = settings.data;
   const on = value === true || (Array.isArray(value) && value.includes(workspace.id));
-  // ponytail: read-modify-write of the list; two owners saving at once can lose one change.
   const listed = value === true ? org.workspaces.map((w) => w.id) : value === false ? [] : value;
   return (
     <div className="flex flex-col gap-3">
@@ -112,7 +117,7 @@ export function ExperimentalMethods() {
             const next = e.target.checked
               ? [...listed, workspace.id]
               : listed.filter((id) => id !== workspace.id);
-            save.mutate({ experimental_methods: next });
+            save.mutate({ etag, body: { experimental_methods: next } });
           }}
         />
         Offer experimental methods in {workspace.name}
