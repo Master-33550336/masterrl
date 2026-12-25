@@ -88,6 +88,8 @@ demo:
 demo-stop:
     #!/usr/bin/env bash
     pid=$(cat target/demo/demo.pid 2>/dev/null) || { echo "no demo running"; exit 0; }
+    # A stale pid (after a crash or reboot) may now be another program: only stop demo.py.
+    ps -p "$pid" -o command= | grep -q tools/dev/demo.py || { rm -f target/demo/demo.pid; echo "no demo running"; exit 0; }
     kill "$pid" 2>/dev/null || { echo "no demo running"; exit 0; }
     while kill -0 "$pid" 2>/dev/null; do sleep 1; done
     echo "demo stopped"

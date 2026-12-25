@@ -21,6 +21,7 @@ import os
 import secrets
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import time
@@ -43,9 +44,24 @@ def psql(sql: str) -> None:
     subprocess.run(["psql", f"{PG}/postgres", "-qXc", sql], check=True)
 
 
-def wait_http(url: str, seconds: float) -> None:
+def check_web_port() -> None:
+    """Fails unless the web port is free, so the printed link never opens another server."""
+    with socket.socket() as s:
+        try:
+            s.bind(("127.0.0.1", WEB_PORT))
+        except OSError as e:
+            raise SystemExit(
+                f"127.0.0.1:{WEB_PORT} is in use (another dev server?). Stop it, or set "
+                f"MRL_DEMO_WEB_PORT to a free port."
+            ) from e
+
+
+def wait_http(url: str, web: subprocess.Popen, seconds: float) -> None:
+    """Waits until our web server answers; fails as soon as it has exited."""
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
+        if web.poll() is not None:
+            raise RuntimeError(f"the web app exited ({web.returncode}); see target/demo/web.log")
         try:
             with urllib.request.urlopen(url, timeout=5):
                 return
@@ -55,6 +71,7 @@ def wait_http(url: str, seconds: float) -> None:
 
 
 def main() -> None:
+    check_web_port()
     shutil.rmtree(WORK, ignore_errors=True)
     WORK.mkdir(parents=True)
     (WORK / "demo.pid").write_text(str(os.getpid()))
@@ -96,6 +113,7 @@ def main() -> None:
             "MRL_DEV_CORE_PORT": str(stack.api_port),
             "MRL_DEV_LAUNCH_SECRET": stack.secret,
         }
+        check_web_port()  # again: the stack took minutes to start
         with (WORK / "web.log").open("ab") as out:
             web = subprocess.Popen(
                 ["pnpm", "--filter", "web", "dev", "--host", "127.0.0.1", "--port", str(WEB_PORT)],
@@ -105,7 +123,7 @@ def main() -> None:
                 stderr=subprocess.STDOUT,
                 start_new_session=True,
             )
-        wait_http(url, 120)
+        wait_http(url, web, 120)
         org, workspace = next(
             (o["id"], w["id"])
             for o in stack.api("GET", "/me/scopes")["orgs"]
