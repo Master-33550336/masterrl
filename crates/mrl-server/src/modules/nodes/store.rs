@@ -205,7 +205,7 @@ pub async fn get_node(db: &Db, node: Uuid) -> Result<Option<NodeDetail>, NodesEr
     };
     let gpus = sqlx::query(
         "SELECT g.id, g.vendor, g.device_uuid, g.index_on_node, g.model, g.arch, g.vram_total_bytes,
-                g.health, t.util_pct, t.mem_used_bytes, t.temp_c, t.thermal_throttling, t.observed_at
+                g.nvlink_peers, g.health, t.util_pct, t.mem_used_bytes, t.temp_c, t.thermal_throttling, t.observed_at
          FROM gpu_devices g LEFT JOIN node_telemetry_latest t ON t.gpu_device_id = g.id
          WHERE g.node_id = $1 AND g.present ORDER BY g.index_on_node",
     )
@@ -222,6 +222,7 @@ pub async fn get_node(db: &Db, node: Uuid) -> Result<Option<NodeDetail>, NodesEr
             model: g.try_get("model")?,
             arch: g.try_get("arch")?,
             vram_total_bytes: g.try_get("vram_total_bytes")?,
+            nvlink_peers: g.try_get("nvlink_peers")?,
             health: g.try_get("health")?,
             utilization_percent: g.try_get("util_pct")?,
             memory_used_bytes: g.try_get("mem_used_bytes")?,
@@ -969,12 +970,20 @@ pub async fn inventory(tx: &mut Tx, node: Uuid, inv: &pb::Inventory) -> Result<(
         } else {
             g.uuid.clone()
         };
+        // NVLink peers by index on this machine (placement prefers linked sets).
+        let peers: Vec<i32> = inv
+            .gpus
+            .iter()
+            .filter(|o| !o.uuid.is_empty() && g.nvlink_peers.contains(&o.uuid))
+            .map(|o| i32::try_from(o.index).unwrap_or(i32::MAX))
+            .collect();
         sqlx::query(
-            "INSERT INTO gpu_devices (id, node_id, vendor, device_uuid, index_on_node, model, arch, vram_total_bytes)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+            "INSERT INTO gpu_devices (id, node_id, vendor, device_uuid, index_on_node, model, arch, vram_total_bytes, nvlink_peers)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
              ON CONFLICT (node_id, device_uuid) DO UPDATE SET vendor = EXCLUDED.vendor,
                index_on_node = EXCLUDED.index_on_node, model = EXCLUDED.model, arch = EXCLUDED.arch,
-               vram_total_bytes = EXCLUDED.vram_total_bytes, present = true",
+               vram_total_bytes = EXCLUDED.vram_total_bytes, nvlink_peers = EXCLUDED.nvlink_peers,
+               present = true",
         )
         .bind(Uuid::now_v7())
         .bind(node)
@@ -984,6 +993,7 @@ pub async fn inventory(tx: &mut Tx, node: Uuid, inv: &pb::Inventory) -> Result<(
         .bind(&g.model)
         .bind(arch(g))
         .bind(i64::try_from(g.memory_bytes).unwrap_or(i64::MAX))
+        .bind(&peers)
         .execute(&mut **tx)
         .await?;
         seen.push(device_uuid);

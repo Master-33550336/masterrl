@@ -6329,6 +6329,8 @@ export interface components {
       memory_used_bytes?: number | null;
       /** @description Model name. */
       model: string;
+      /** @description Indexes of the GPUs on this machine it reaches over NVLink (empty: none or unknown). */
+      nvlink_peers: number[];
       /**
        * Format: date-time
        * @description When the reading was taken.

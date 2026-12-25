@@ -756,10 +756,10 @@ fn inline_rollout_requires_the_exact_provider_and_keeps_only_the_pinned_trainer(
     }
 }
 
-/// GC-8 (ADR-048): single-machine multi-GPU training is not in 1.0, so every first-party
-/// engine that runs on a GPU takes at most one per machine, and the matcher refuses more.
+/// GB-10 (supersedes ADR-048 for one machine): every first-party GPU engine takes one GPU
+/// per machine, except TRL full SFT, which runs one process per GPU on up to 8 GPUs.
 #[test]
-fn first_party_gpu_engines_refuse_two_gpus_on_one_machine() {
+fn only_trl_sft_uses_several_gpus_on_one_machine() {
     for name in ["trl", "mlx", "lmeval"] {
         let m = bundle(name).engine.unwrap();
         assert_eq!(
@@ -767,6 +767,19 @@ fn first_party_gpu_engines_refuse_two_gpus_on_one_machine() {
             Some(1),
             "{name}"
         );
+        let raised: Vec<_> = m
+            .spec
+            .algorithms
+            .iter()
+            .filter(|a| a.max_gpus.is_some())
+            .map(|a| (a.id.as_str(), a.max_gpus))
+            .collect();
+        let want: &[(&str, Option<u32>)] = if name == "trl" {
+            &[("sft", Some(8))]
+        } else {
+            &[]
+        };
+        assert_eq!(raised, want, "{name}");
     }
     let b = bundle("trl");
     let enabled = [HardwareClass::Nvidia].into();
@@ -776,13 +789,42 @@ fn first_party_gpu_engines_refuse_two_gpus_on_one_machine() {
         nodes: None,
         schemas: &b.schemas,
     };
-    let too_many = |gpus| {
+    let codes = |algorithm: &str, gpus, nodes, common: Value| {
         let mut req = accepted_sft();
+        req.algorithm = algorithm.into();
         req.hardware.gpus = gpus;
-        check(engine, &req).into_iter().any(|p| {
-            p.code == Cap::NoEngineForHardware.code() && p.message.contains("at most 1 GPU")
-        })
+        req.hardware.nodes = nodes;
+        req.config.as_mut().unwrap()["common"] = common;
+        check(engine, &req)
+            .into_iter()
+            .map(|p| p.code.to_string())
+            .collect::<Vec<_>>()
     };
-    assert!(too_many(2));
-    assert!(!too_many(1));
+    let full_ddp = json!({"precision": "bf16", "update_strategy": "full", "parallelism": "ddp"});
+    assert_eq!(
+        codes(
+            "sft",
+            1,
+            1,
+            json!({"precision": "bf16", "update_strategy": "lora"})
+        ),
+        Vec::<String>::new()
+    );
+    assert_eq!(codes("sft", 4, 1, full_ddp.clone()), Vec::<String>::new());
+    assert_eq!(codes("sft", 8, 1, full_ddp.clone()), Vec::<String>::new());
+    assert_eq!(codes("sft", 9, 1, full_ddp.clone()), ["MRL-CAP-966"]);
+    // Other methods keep the engine's one GPU.
+    assert!(codes("dpo", 2, 1, full_ddp.clone()).contains(&"MRL-CAP-966".to_owned()));
+    // Several machines: one GPU each.
+    assert!(codes("sft", 2, 2, full_ddp).contains(&"MRL-CAP-967".to_owned()));
+    // Several GPUs split the work: `single` is refused.
+    let single = json!({"precision": "bf16", "update_strategy": "full"});
+    assert_eq!(codes("sft", 2, 1, single), ["MRL-CAP-968"]);
+    // Only full SFT runs one process per GPU.
+    for lora in [
+        json!({"precision": "bf16", "update_strategy": "lora", "parallelism": "ddp"}),
+        json!({"precision": "bf16", "update": {"strategy": "lora"}, "parallelism": "ddp"}),
+    ] {
+        assert_eq!(codes("sft", 2, 1, lora), ["MRL-CAP-969"]);
+    }
 }

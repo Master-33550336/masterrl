@@ -13,7 +13,7 @@
         "MasterRL core"
       ],
       "name": "trl",
-      "version": "0.2.6"
+      "version": "0.2.7"
     },
     "spec": {
       "adapter": {
@@ -2704,6 +2704,7 @@
           "fidelity": "full",
           "id": "sft",
           "maturity": "beta",
+          "maxGpus": 8,
           "metrics": [
             {
               "kind": "live",
@@ -3239,6 +3240,75 @@
                 "hardware"
               ]
             }
+          }
+        },
+        {
+          "appliesTo": [
+            "sft"
+          ],
+          "error": {
+            "code": "MRL-CAP-969",
+            "hint": "Choose the full update, or ask for 1 GPU.",
+            "message": "Several GPUs on one machine train with full SFT only."
+          },
+          "id": "trl-multi-gpu-full-sft",
+          "schema": {
+            "if": {
+              "properties": {
+                "common": {
+                  "anyOf": [
+                    {
+                      "properties": {
+                        "update": {
+                          "properties": {
+                            "strategy": {
+                              "enum": [
+                                "lora",
+                                "qlora"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "strategy"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "update"
+                      ]
+                    },
+                    {
+                      "properties": {
+                        "update_strategy": {
+                          "enum": [
+                            "lora",
+                            "qlora"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "update_strategy"
+                      ]
+                    }
+                  ]
+                },
+                "hardware": {
+                  "properties": {
+                    "gpus": {
+                      "minimum": 2
+                    }
+                  },
+                  "required": [
+                    "gpus"
+                  ]
+                }
+              },
+              "required": [
+                "hardware",
+                "common"
+              ]
+            },
+            "then": false
           }
         }
       ],

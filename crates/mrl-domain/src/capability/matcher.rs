@@ -45,6 +45,12 @@ pub mod codes {
     pub const DATASET_UNKNOWN: ErrorCode = ErrorCode::known(ErrorFamily::Data, 240);
     /// A config value is not accepted (reused from the base catalog).
     pub const FIELD_VALUE: ErrorCode = ErrorCode::known(ErrorFamily::Val, 3);
+    /// The method uses fewer GPUs on one machine than the run asks for.
+    pub const TOO_MANY_GPUS: ErrorCode = ErrorCode::known(ErrorFamily::Cap, 966);
+    /// Training on several machines uses one GPU on each.
+    pub const ONE_GPU_PER_MACHINE: ErrorCode = ErrorCode::known(ErrorFamily::Cap, 967);
+    /// Several GPUs on one machine need DDP or FSDP parallelism.
+    pub const MULTI_GPU_PARALLELISM: ErrorCode = ErrorCode::known(ErrorFamily::Cap, 968);
 }
 
 /// What the model registry knows about a model version (Doc 05 §12.4, reduced `ModelInfo`).
@@ -765,6 +771,27 @@ pub fn check_with_placement(engine: Engine<'_>, req: &Request) -> Result<Placeme
             ));
         }
     }
+    // Several GPUs on one machine (supersedes ADR-048): one process per GPU, so the run
+    // must split its work with DDP or FSDP. Machine groups stay at one GPU per machine.
+    if req.hardware.gpus > 1 && req.hardware.nodes > 1 {
+        out.push(Problem::new(
+            codes::ONE_GPU_PER_MACHINE,
+            Some("/resources"),
+            format!(
+                "Training on several machines uses one GPU on each; this run asks for {} GPUs on each of {} machines. Ask for 1 GPU per machine, or for several GPUs on one machine.",
+                req.hardware.gpus, req.hardware.nodes
+            ),
+        ));
+    } else if req.hardware.gpus > 1 && req.config.is_some() && settings.parallelism == "single" {
+        out.push(Problem::new(
+            codes::MULTI_GPU_PARALLELISM,
+            Some("/config/common/parallelism"),
+            format!(
+                "{} GPUs on one machine split the work with `ddp` or `fsdp`; this run uses `single`. Set parallelism to ddp or fsdp, or ask for 1 GPU.",
+                req.hardware.gpus
+            ),
+        ));
+    }
     if req.hardware.nodes > 1 {
         let parallel = algo
             .supports
@@ -1090,12 +1117,20 @@ fn hardware_matches(
                     ),
                 ));
             }
-            if let Some(max) = h.max_gpus.filter(|max| hw.gpus > *max) {
+            // A method's own maxGpus overrides the engine's (only methods that run one
+            // process per GPU raise it).
+            let algo = m.algorithm(&req.algorithm);
+            let max = algo.and_then(|a| a.max_gpus).or(h.max_gpus);
+            if let Some(max) = max.filter(|max| hw.gpus > *max) {
+                let what = algo.map_or_else(
+                    || name.clone(),
+                    |a| format!("{} with {name}", a.display_name),
+                );
                 out.push(Problem::new(
-                    Cap::NoEngineForHardware.code(),
+                    codes::TOO_MANY_GPUS,
                     path,
                     format!(
-                        "{name} uses at most {max} GPU(s) per machine; this run asks for {}.",
+                        "{what} uses at most {max} GPU(s) on one machine; this run asks for {}. Ask for {max} GPU(s), or pick a method that uses more.",
                         hw.gpus
                     ),
                 ));

@@ -39,37 +39,56 @@ fn nvlinked(set: &[&GpuSlot]) -> bool {
     })
 }
 
-/// `k` GPUs of `pool`: an NVLink-connected set when one exists, else the lowest indices.
-fn pick<'a>(pool: &[&'a GpuSlot], k: usize) -> Option<Vec<&'a GpuSlot>> {
-    if pool.len() < k {
+/// The first NVLink-connected set of `k` GPUs of `pool`, if any.
+fn linked<'a>(pool: &[&'a GpuSlot], k: usize) -> Option<Vec<&'a GpuSlot>> {
+    if k < 2 || pool.len() < k || choose(pool.len(), k) > MAX_SETS {
         return None;
     }
-    if k > 1 && choose(pool.len(), k) <= MAX_SETS {
-        // ponytail: brute-force combinations; machines have ≤ 16 GPUs, capped at MAX_SETS.
-        let mut idx: Vec<usize> = (0..k).collect();
+    // ponytail: brute-force combinations; machines have ≤ 16 GPUs, capped at MAX_SETS.
+    let mut idx: Vec<usize> = (0..k).collect();
+    loop {
+        let set: Vec<&GpuSlot> = idx.iter().map(|&i| pool[i]).collect();
+        if nvlinked(&set) {
+            return Some(set);
+        }
+        // Next combination in lexicographic order.
+        let mut i = k;
         loop {
-            let set: Vec<&GpuSlot> = idx.iter().map(|&i| pool[i]).collect();
-            if nvlinked(&set) {
-                return Some(set);
+            if i == 0 {
+                return None;
             }
-            // Next combination in lexicographic order.
-            let mut i = k;
-            loop {
-                if i == 0 {
-                    return Some(pool[..k].to_vec());
-                }
-                i -= 1;
-                if idx[i] < pool.len() - k + i {
-                    break;
-                }
-            }
-            idx[i] += 1;
-            for j in i + 1..k {
-                idx[j] = idx[j - 1] + 1;
+            i -= 1;
+            if idx[i] < pool.len() - k + i {
+                break;
             }
         }
+        idx[i] += 1;
+        for j in i + 1..k {
+            idx[j] = idx[j - 1] + 1;
+        }
     }
-    Some(pool[..k].to_vec())
+}
+
+/// Same model and memory: one training process per GPU keeps in step only on equal GPUs.
+fn alike(a: &GpuSlot, b: &GpuSlot) -> bool {
+    a.model == b.model && a.vram_bytes == b.vram_bytes
+}
+
+/// `k` GPUs of `pool`, all alike: an NVLink-connected set when one exists, else the lowest
+/// indices of the first model with enough.
+fn pick<'a>(pool: &[&'a GpuSlot], k: usize) -> Option<Vec<&'a GpuSlot>> {
+    let mut groups: Vec<Vec<&GpuSlot>> = Vec::new();
+    for &g in pool {
+        match groups.iter_mut().find(|x| alike(x[0], g)) {
+            Some(x) => x.push(g),
+            None => groups.push(vec![g]),
+        }
+    }
+    groups.retain(|x| x.len() >= k.max(1));
+    groups
+        .iter()
+        .find_map(|x| linked(x, k))
+        .or_else(|| groups.first().map(|x| x[..k].to_vec()))
 }
 
 /// Assigns GPUs to every role on `node`, from free GPUs only when `now`. `Err`: why not.
@@ -135,8 +154,9 @@ fn preferred_gpus(
             .collect();
         let set = pick(&pool, k).ok_or_else(|| {
             format!(
-                "{k} GPU(s){} for the `{}` role ({} {})",
+                "{k} GPU(s){}{} for the `{}` role ({} {})",
                 constraints(role),
+                if k > 1 { " of one model" } else { "" },
                 role.role,
                 pool.len(),
                 if now { "free" } else { "match" }
@@ -191,13 +211,17 @@ fn match_gpus(demand: &Demand, node: &NodeCapacity, now: bool) -> Option<Vec<Vec
             }
         }
     }
-    let mut chosen = vec![Vec::new(); demand.roles.len()];
+    let mut chosen: Vec<Vec<GpuSlot>> = vec![Vec::new(); demand.roles.len()];
     for (gpu, role) in node.gpus.iter().zip(owner) {
         if let Some(role) = role {
             chosen[role].push(gpu.clone());
         }
     }
-    Some(chosen)
+    // ponytail: a mixed set is refused, not re-matched; only multi-role jobs reach here.
+    chosen
+        .iter()
+        .all(|set| set.iter().all(|g| alike(g, &set[0])))
+        .then_some(chosen)
 }
 
 fn constraints(r: &RoleDemand) -> String {
@@ -605,6 +629,44 @@ mod tests {
         assert_eq!(p.gpu_indices(), vec![0, 1]);
     }
 
+    /// GB-10: several GPUs for one job come from one machine and are all one model and size;
+    /// a machine with enough GPUs in all but not enough alike ones never fits.
+    #[test]
+    fn several_gpus_are_alike_and_linked_when_possible() {
+        let mut small = gpu(1, 0, 40, true, &[]);
+        small.model = "NVIDIA A100 40GB".into();
+        let n = node(
+            1,
+            vec![
+                small,
+                gpu(1, 1, 80, true, &[]),
+                gpu(1, 2, 80, true, &[]),
+                gpu(1, 3, 80, true, &[]),
+            ],
+        );
+        let h = PlacementHints::default();
+        let p = placed(SingleNodePacking.place(&want(2), std::slice::from_ref(&n), &h));
+        assert_eq!(p.gpu_indices(), vec![1, 2], "the 40 GB GPU is not mixed in");
+        let p = placed(SingleNodePacking.place(&want(3), std::slice::from_ref(&n), &h));
+        assert_eq!(p.gpu_indices(), vec![1, 2, 3]);
+        // Linked alike GPUs beat the lowest indices.
+        let mut linked = n.clone();
+        linked.gpus[1].nvlink_peers = vec![3];
+        linked.gpus[3].nvlink_peers = vec![1];
+        let p = placed(SingleNodePacking.place(&want(2), &[linked], &h));
+        assert_eq!(p.gpu_indices(), vec![1, 3]);
+        // 4 in all, but only 3 alike: never fits, and the reason says so.
+        let why = never_fits(&want(4), std::slice::from_ref(&n)).expect("never fits");
+        assert!(why.contains("4 GPU(s) of one model"), "{why}");
+        // Busy alike GPUs: it waits instead of taking the odd one.
+        let mut busy = n;
+        busy.gpus[3].free = false;
+        assert!(matches!(
+            SingleNodePacking.place(&want(3), &[busy], &h),
+            Fit::Busy(_)
+        ));
+    }
+
     #[test]
     fn several_roles_share_one_machine_without_sharing_gpus() {
         let d = Demand {
@@ -708,17 +770,24 @@ mod tests {
                         let g = node.gpus.iter().find(|g| g.id == *id).unwrap();
                         assert!(g.free && d.roles[0].accepts(g));
                     }
+                    let set: Vec<_> = node.gpus.iter().filter(|g| ids.contains(&g.id)).collect();
+                    assert!(set.iter().all(|g| alike(g, set[0])), "one model and size");
                     let mut u = ids.clone();
                     u.sort();
                     u.dedup();
                     assert_eq!(u.len(), ids.len());
                 }
-                Fit::Never(_) => assert!(nodes.iter().all(|x| x
-                    .gpus
-                    .iter()
-                    .filter(|g| d.roles[0].accepts(g))
-                    .count()
-                    < d.gpus() as usize)),
+                // Never: no machine has enough matching GPUs of one model and size in all.
+                Fit::Never(_) => assert!(
+                    d.gpus() > 0
+                        && nodes.iter().all(|x| {
+                            let ok: Vec<_> =
+                                x.gpus.iter().filter(|g| d.roles[0].accepts(g)).collect();
+                            ok.iter().all(|a| {
+                                ok.iter().filter(|g| alike(g, a)).count() < d.gpus() as usize
+                            })
+                        })
+                ),
                 Fit::Busy(_) => {}
             }
         }

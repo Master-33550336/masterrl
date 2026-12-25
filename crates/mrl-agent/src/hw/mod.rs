@@ -508,6 +508,23 @@ pub fn collect_telemetry(
 }
 
 impl Inventory {
+    /// UUIDs of the other GPUs here that `g` reaches over NVLink: a direct link, or the same
+    /// NVSwitch (a peer entry that is not a GPU here is a switch's PCI bus id).
+    fn nvlink_peers(&self, g: &GpuDevice) -> Vec<String> {
+        let gpu = |id: &String| self.gpus.iter().any(|o| &o.uuid == id);
+        self.gpus
+            .iter()
+            .filter(|o| o.uuid != g.uuid)
+            .filter(|o| {
+                g.nvlink_peers.contains(&o.uuid)
+                    || g.nvlink_peers
+                        .iter()
+                        .any(|p| !gpu(p) && o.nvlink_peers.contains(p))
+            })
+            .map(|o| o.uuid.clone())
+            .collect()
+    }
+
     /// The `mrl.agent.v1.Inventory` message. `state_dir` picks the disk whose free space is
     /// reported.
     pub fn to_proto(&self, state_dir: &Path) -> mrl_proto::agent::v1::Inventory {
@@ -540,6 +557,7 @@ impl Inventory {
                     memory_bytes: g.memory_total_bytes,
                     compute_capability: g.compute_capability.clone().unwrap_or_default(),
                     driver_version: g.driver_version.clone().unwrap_or_default(),
+                    nvlink_peers: self.nvlink_peers(g),
                 })
                 .collect(),
             apple_silicon: self.apple.is_some(),
@@ -639,6 +657,22 @@ mod tests {
         assert_eq!(pb.gpus.len(), 3);
         assert_eq!(pb.gpus[0].vendor, "nvidia");
         assert_eq!(pb.ram_bytes, inv.memory.total_bytes);
+        assert!(pb.gpus.iter().all(|g| g.nvlink_peers.is_empty()));
+
+        // GB-10: direct links and a shared NVSwitch both count; the switch id is not sent.
+        let mut linked = inv.clone();
+        let (u0, u1, u2) = (
+            inv.gpus[0].uuid.clone(),
+            inv.gpus[1].uuid.clone(),
+            inv.gpus[2].uuid.clone(),
+        );
+        linked.gpus[0].nvlink_peers = vec![u1.clone()];
+        linked.gpus[1].nvlink_peers = vec![u0.clone(), "00000000:C1:00.0".into()];
+        linked.gpus[2].nvlink_peers = vec!["00000000:C1:00.0".into()];
+        let pb = linked.to_proto(Path::new("."));
+        assert_eq!(pb.gpus[0].nvlink_peers, std::slice::from_ref(&u1));
+        assert_eq!(pb.gpus[1].nvlink_peers, [u0, u2]);
+        assert_eq!(pb.gpus[2].nvlink_peers, [u1]);
 
         // Device 1 of backend a is lost: telemetry keeps inventory indexes.
         a.inject(Fault::DeviceLost { index: 1 });
