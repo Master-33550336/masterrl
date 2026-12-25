@@ -50,7 +50,14 @@ async fn a_run_completes_in_the_pinned_worker_image() {
     };
     let ctx = Arc::new(AgentContext::with_hw(config, Vec::new()).unwrap());
     let (tx, mut rx) = mrl_agent::attempts::attempt_events(1024);
-    tokio::spawn(async move { while rx.recv().await.is_some() {} });
+    let events = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = Arc::clone(&events);
+    tokio::spawn(async move {
+        while let Some(e) = rx.recv().await {
+            let line: String = format!("{:?}", e.saved()).chars().take(400).collect();
+            seen.lock().unwrap().push(line);
+        }
+    });
     let attempts = Attempts::new(Arc::clone(&ctx), tx, None).unwrap();
 
     let rt = format!("oci:{image}");
@@ -73,23 +80,34 @@ async fn a_run_completes_in_the_pinned_worker_image() {
     attempts.launch(spec).unwrap();
     let decision = tokio::time::timeout(Duration::from_secs(600), attempts.wait("att_container"))
         .await
-        .expect("the run finishes")
-        .expect("an exit decision");
-    if decision.exit_kind != ExitKind::Completed as i32 || decision.failure.is_some() {
-        // The folder goes away with the test: show the docker and worker logs first.
+        .ok()
+        .flatten();
+    let completed = decision
+        .as_ref()
+        .is_some_and(|d| d.exit_kind == ExitKind::Completed as i32 && d.failure.is_none());
+    if !completed {
+        // The folder goes away with the test: show what happened first.
+        for e in events.lock().unwrap().iter() {
+            eprintln!("event: {e}");
+        }
         let job = ctx.state.job_dir("att_container");
-        let mut stack = vec![job.join("logs"), job.join("staging").join("logs")];
+        let mut stack = vec![job.clone()];
         while let Some(d) = stack.pop() {
             for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
                 let p = e.path();
                 if p.is_dir() {
                     stack.push(p);
-                } else {
+                } else if p.extension().is_some_and(|x| x == "log" || x == "txt") {
                     let text = std::fs::read_to_string(&p).unwrap_or_default();
                     eprintln!("==> {}\n{text}", p.display());
                 }
             }
         }
+        let ps = std::process::Command::new(&docker)
+            .args(["ps", "-a", "--no-trunc"])
+            .output()
+            .unwrap();
+        eprintln!("{}", String::from_utf8_lossy(&ps.stdout));
         panic!("the run did not complete: {decision:?}");
     }
 

@@ -435,9 +435,6 @@ jobs:
         variant: [cpu, gpu]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: room for the CUDA wheels
-        if: matrix.variant == 'gpu'
-        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
       - name: build and check
         run: |
           images/worker-trl/build.sh ${{ matrix.variant }} worker-trl:${{ matrix.variant }} \
@@ -537,21 +534,3 @@ jobs:
             echo "$id: \`$ref\` tagged $GITHUB_REF_NAME-$id" >> "$GITHUB_STEP_SUMMARY"
           done
           docker logout ghcr.io
-
-  # TEMPORARY (part 8 proof, removed before review): the CUDA image builds on a hosted runner.
-  worker-image-gpu-proof:
-    name: worker-trl image (gpu, proof)
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: room for the CUDA wheels
-        run: |
-          df -h /
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-          df -h /
-      - run: images/worker-trl/build.sh gpu worker-trl:gpu
-      - run: |
-          df -h /
-          docker image ls worker-trl
