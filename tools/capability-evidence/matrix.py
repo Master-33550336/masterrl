@@ -7,8 +7,11 @@ it that way; the committed file has no records.
 
 Two keys can attest a cell (ADR draft ADR-D-CI-1, option 3):
 - the CI key (MRL_TC7_PUBLIC_KEY): a TC7 record of a GitHub Actions run of this repo;
-- the owner key (MRL_OWNER_EVIDENCE_PUBLIC_KEY, else the committed `owner-public-key.pem`):
-  a `gpu-session` record with `"signed_by": "owner"` and a session id instead of a run URL.
+- the owner key (repository variable MRL_OWNER_EVIDENCE_PUBLIC_KEY): a `gpu-session` record
+  with `"signed_by": "owner"` and a session id instead of a run URL.
+The owner key is never read from the checkout: a PR could swap a committed key together with
+records signed by it. `--owner-public-key` is for local previews and refused with
+`--from-actions`.
 """
 
 import argparse
@@ -30,7 +33,6 @@ RUN = re.compile(r"https://github\.com/Master-33550336/masterrl/actions/runs/[1-
 SESSION = re.compile(r"[\w.-]{1,100}")
 HERE = Path(__file__).resolve().parent
 OWNER_RECORDS = HERE / "owner-records"
-OWNER_KEY = HERE / "owner-public-key.pem"
 # The site links an owner cell to its committed record.
 OWNER_URL = f"https://github.com/{REPO}/blob/main/tools/capability-evidence/owner-records/"
 # One artifact per CI job that runs TC7 on a real cell, and the workflow that may upload it.
@@ -216,17 +218,19 @@ if __name__ == "__main__":
     parser.add_argument("--from-actions", action="store_true", help="use CI artifacts")
     parser.add_argument("--output", type=Path, default=OUTPUT)
     args = parser.parse_args()
+    if args.from_actions and args.owner_public_key:
+        parser.error("--from-actions trusts only MRL_OWNER_EVIDENCE_PUBLIC_KEY")
     with tempfile.TemporaryDirectory() as tmp:
         key = args.public_key
         if key is None and (pem := os.environ.get("MRL_TC7_PUBLIC_KEY")):
             key = Path(tmp) / "tc7.pem"
             key.write_text(pem, encoding="ascii")
         owner = args.owner_public_key
-        if owner is None and (pem := os.environ.get("MRL_OWNER_EVIDENCE_PUBLIC_KEY")):
+        if owner is None and (pem := os.environ.get("MRL_OWNER_EVIDENCE_PUBLIC_KEY", "").strip()):
             owner = Path(tmp) / "owner.pem"
-            owner.write_text(pem, encoding="ascii")
-        if owner is None and OWNER_KEY.exists():
-            owner = OWNER_KEY
+            owner.write_text(pem + "\n", encoding="ascii")
+        if args.from_actions and owner is None:
+            print("::notice::owner records ignored: MRL_OWNER_EVIDENCE_PUBLIC_KEY not set")
         runs = None
         evidence = []
         if args.from_actions:

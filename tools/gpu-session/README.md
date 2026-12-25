@@ -19,9 +19,9 @@ Signed capability records: each finished suite writes one record per support-mat
 ```sh
 mkdir -p ~/.masterrl-keys && openssl genrsa -out ~/.masterrl-keys/evidence.pem 3072
 chmod 600 ~/.masterrl-keys/evidence.pem && export MRL_OWNER_EVIDENCE_KEY=~/.masterrl-keys/evidence.pem
-openssl rsa -in ~/.masterrl-keys/evidence.pem -pubout -out tools/capability-evidence/owner-public-key.pem
+openssl rsa -in ~/.masterrl-keys/evidence.pem -pubout
 ```
 
-Commit only the public key. To publish results, copy the `.json` and `.sig` files unchanged into `tools/capability-evidence/owner-records/` and open a PR. The site marks those cells Verified for 14 days from the run.
+Paste the printed public key into the repository variable `MRL_OWNER_EVIDENCE_PUBLIC_KEY` (Settings > Secrets and variables > Actions > Variables). Never commit a key: the site trusts only that variable. To publish results, copy the `.json` and `.sig` files unchanged into `tools/capability-evidence/owner-records/` and open a PR. The site marks those cells Verified for 14 days from the run.
 
 For laptop upgrades, set the same two Solo variables. Run `node tools/upgrade/live.mjs before receipt.json`, update using the installer, and refresh the port. Wait for each run to create and commit a checkpoint after the new core is ready. Then run `node tools/upgrade/live.mjs after receipt.json`. Use a fresh receipt path each time.

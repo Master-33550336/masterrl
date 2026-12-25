@@ -314,3 +314,44 @@ def test_fetch_takes_trusted_main_runs_only_and_pages(tmp_path):
     rows = verified_records(out, public, found)
     assert [r["run"] for r in rows] == [RUN_URL.format(10)]  # 2: bad signature; 7: wrong run
     assert matrix(BUNDLES, rows, NOW)[0]["label"] == "Verified"
+
+
+def test_from_actions_trusts_only_the_owner_key_variable(tmp_path, monkeypatch):
+    """A PR can commit a public key with records signed by it; CI must not trust that file."""
+    private, public = keys(tmp_path)
+    repo = tmp_path / "repo"
+    tool = repo / "tools/capability-evidence"
+    tool.mkdir(parents=True)
+    (repo / "crates").symlink_to(record.ROOT / "crates")
+    script = tool / "matrix.py"
+    script.write_bytes(Path(__file__).with_name("matrix.py").read_bytes())
+    monkeypatch.setenv("MRL_OWNER_EVIDENCE_KEY", str(private))
+    cli = ["--engine", "trl", "--algorithm", "dpo", "--hardware", "nvidia", "--passed", "true"]
+    record.main([*cli, "--out", str(tool / "owner-records"), "--owner-run", "s-3"])
+    (tool / "owner-public-key.pem").write_bytes(public.read_bytes())  # a committed key
+    gh = fake_gh(
+        tmp_path,
+        {
+            "repos/Master-33550336/masterrl": json.dumps({"id": REPO_ID}).encode(),
+            listing("capability-evidence-trl-cpu", 1): b'{"artifacts": []}',
+            listing("capability-evidence-mlx-apple", 1): b'{"artifacts": []}',
+        },
+    )
+    output = tmp_path / "matrix.yaml"
+    cmd = [sys.executable, str(script), "--from-actions", "--output", str(output)]
+    env = {**os.environ, "PATH": f"{Path(gh).parent}{os.pathsep}{os.environ['PATH']}"}
+    env.pop("MRL_TC7_PUBLIC_KEY", None)
+
+    def labels(owner_key: str | None) -> set[str]:
+        env.pop("MRL_OWNER_EVIDENCE_PUBLIC_KEY", None)
+        if owner_key is not None:
+            env["MRL_OWNER_EVIDENCE_PUBLIC_KEY"] = owner_key
+        done = subprocess.run(cmd, check=True, env=env, capture_output=True, text=True)
+        assert ("owner records ignored" in done.stdout) == (not owner_key)
+        return {c["label"] for c in json.loads(output.read_text())}
+
+    assert labels(None) == {"Estimated"}
+    assert labels("") == {"Estimated"}
+    assert labels(public.read_text()) == {"Estimated", "Verified"}
+    refused = subprocess.run([*cmd, "--owner-public-key", str(public)], env=env, check=False)
+    assert refused.returncode != 0
