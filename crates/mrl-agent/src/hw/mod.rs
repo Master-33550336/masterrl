@@ -570,6 +570,8 @@ impl Inventory {
             boot_time_unix_s: sysinfo::System::boot_time().unwrap_or(0),
             trainer_networks: crate::distributed::network::provisioned(),
             rollout_network_helper: crate::roles::network::helper_installed(),
+            // From agent.toml, not the hardware: set by the session (`worker_mode`).
+            container_mode: false,
         }
     }
 }

@@ -1,4 +1,4 @@
-//! Optional restricted Docker execution for one distributed trainer.
+//! Optional restricted Docker execution for one distributed trainer (every assigned GPU).
 use crate::attempts::{
     runner::docker_run_args,
     spec::{RoleSpec, RuntimeKind, RuntimeSpec},
@@ -16,7 +16,7 @@ pub enum Error {
     #[error("Use private agent paths, a non-root account and a dedicated training network.")]
     Isolation,
     /// Unbounded jobs cannot run in this mode.
-    #[error("Set CPU and memory limits for this worker and assign at most one GPU.")]
+    #[error("Set CPU and memory limits for this worker.")]
     Limits,
 }
 
@@ -84,7 +84,6 @@ impl Worker<'_> {
         let mut limits = *self.limits;
         if self.role.kind != "trainer"
             || self.role.count != 1
-            || self.role.gpus.len() > 1
             || limits.memory_bytes.unwrap_or_default() < 6 << 20
             || limits.cpu_millis.unwrap_or_default() == 0
             || limits.pids == Some(0)
@@ -117,8 +116,8 @@ impl Worker<'_> {
             worker_args,
             self.network_id,
         );
-        let mut extra = vec![
-            "--pull=never",
+        // `docker_run_args` already drops capabilities, never pulls and passes every GPU.
+        let extra = [
             "--read-only",
             "--ipc=private",
             "--tmpfs",
@@ -126,12 +125,28 @@ impl Worker<'_> {
             "--env",
             "HOME=/tmp",
         ];
-        if self.network_id.is_none() {
-            extra.extend(["--cap-drop", "ALL", "--security-opt", "no-new-privileges"]);
-        }
         args.splice(1..1, extra.into_iter().map(str::to_owned));
         Ok(args)
     }
+}
+
+/// `worker_mode = "container"`: engine workers run only digest-pinned images, even when a core
+/// sends a uv runtime (one that ignores `Inventory.container_mode`). Built-in tasks keep the
+/// built-in uv environment (ADR draft "container").
+pub(crate) fn mode_allows(
+    config: &crate::config::AgentConfig,
+    engine: &str,
+    rt: &RuntimeSpec,
+) -> Result<(), crate::attempts::AttemptError> {
+    let process = matches!(rt.kind(), Ok(RuntimeKind::Process { .. }));
+    if config.worker_mode == crate::config::WorkerMode::Container && engine != "builtin" && process
+    {
+        return Err(crate::attempts::AttemptError::EnvInstall {
+            runtime_ref: rt.runtime_ref.clone(),
+            reason: "This machine runs workers in containers (worker_mode = \"container\" in agent.toml) and never in process mode. Pick an engine version with published worker images, or set worker_mode = \"process\".".into(),
+        });
+    }
+    Ok(())
 }
 
 #[cfg(unix)]
@@ -147,6 +162,29 @@ fn non_root() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn container_mode_refuses_process_runtimes_for_engines_only() {
+        let rt = |r: &str| RuntimeSpec {
+            runtime_ref: r.into(),
+            project: None,
+            package: None,
+        };
+        let uv = rt(&format!("uv:sha256:{}", "a".repeat(64)));
+        let oci = rt(&format!("oci:r/x@sha256:{}", "a".repeat(64)));
+        let mut config = crate::config::AgentConfig::default();
+        assert!(mode_allows(&config, "trl", &uv).is_ok(), "process mode");
+        config.worker_mode = crate::config::WorkerMode::Container;
+        assert!(matches!(
+            mode_allows(&config, "trl", &uv),
+            Err(crate::attempts::AttemptError::EnvInstall { .. })
+        ));
+        assert!(mode_allows(&config, "trl", &oci).is_ok());
+        assert!(
+            mode_allows(&config, "builtin", &uv).is_ok(),
+            "built-in tasks"
+        );
+    }
     #[test]
     fn rejects_host_network_unpinned_image_and_mount_injection() {
         let role = RoleSpec {
@@ -154,7 +192,7 @@ mod tests {
             kind: "trainer".into(),
             count: 1,
             primary: true,
-            gpus: vec![2],
+            gpus: vec![2, 3],
             runtime_ref: format!("oci:trainer@sha256:{}", "a".repeat(64)),
         };
         let limits = Limits {
@@ -184,6 +222,7 @@ mod tests {
                 "--pids-limit 512",
                 "--memory-swap",
                 "--user",
+                "--gpus \"device=2,3\"",
             ] {
                 assert!(args.contains(flag));
             }

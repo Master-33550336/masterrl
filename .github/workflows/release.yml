@@ -3,10 +3,14 @@ name: Desktop candidates
 # them, and the desktop app checks that use the same binaries (`desktop` and `e2e`, moved here
 # from ci-desktop and ci-desktop-app with the same check names). Pull requests build Linux only;
 # macOS and Windows run on main, a1/w10-integration and nightly.
+# Container mode (ADR draft "container"): every run builds and checks the worker-trl image and
+# runs the agent's container path with it; pushes to main publish the images to GHCR and print
+# their pins; v* tags check the committed pins and tag them with the release.
 on:
   pull_request:
   push:
     branches: [main, a1/w10-integration]
+    tags: ['v*']
   schedule:
     - cron: "11 2 * * *"
   workflow_dispatch:
@@ -27,6 +31,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       any: ${{ steps.c.outputs.any }}
+      rust: ${{ steps.c.outputs.rust }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -96,8 +101,35 @@ jobs:
           path: bundles/
           retention-days: 1
           if-no-files-found: error
+  # The app bakes support-matrix.yaml in (apps/web Matrix.tsx): rebuild it from the signed CI
+  # evidence and owner records, as the site does, before the installers are built.
+  support-matrix:
+    needs: changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read # the signed capability-evidence artifacts of main runs
+    env:
+      RUN: ${{ needs.changes.outputs.any != 'false' }}
+    steps:
+      - if: env.RUN == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - if: env.RUN == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MRL_TC7_PUBLIC_KEY: ${{ vars.MRL_TC7_PUBLIC_KEY }}
+          MRL_OWNER_EVIDENCE_PUBLIC_KEY: ${{ vars.MRL_OWNER_EVIDENCE_PUBLIC_KEY }}
+        run: python3 tools/capability-evidence/matrix.py --from-actions
+      - if: env.RUN == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: support-matrix
+          path: support-matrix.yaml
+          retention-days: 1
+          if-no-files-found: error
   installer:
-    needs: [changes, native]
+    needs: [changes, native, support-matrix]
     strategy:
       fail-fast: false
       matrix:
@@ -137,6 +169,11 @@ jobs:
           pattern: native-*
           merge-multiple: true
           path: bundles
+      - if: env.RUN == 'true'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: support-matrix
+          path: .
       - if: env.RUN == 'true'
         shell: bash
         run: |
@@ -347,3 +384,155 @@ jobs:
               cat "$f"
             fi
           done
+
+  # The CPU worker image on every run but main and tags (those build it in worker-trl publish):
+  # built and checked, pushed to a registry on this runner, then pulled by digest and run by the
+  # agent's container path (tests/attempts/container.rs).
+  worker-image:
+    name: worker-trl image (cpu)
+    needs: changes
+    if: >-
+      ${{ !cancelled() && needs.changes.outputs.rust != 'false' &&
+      !(github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: build and check
+        run: images/worker-trl/build.sh cpu worker-trl:cpu
+      - name: push to a registry on this runner
+        id: image
+        run: |
+          set -euo pipefail
+          docker run -d --name registry -p 127.0.0.1:5000:5000 \
+            registry:3.0.0@sha256:6c5666b861f3505b116bb9aa9b25175e71210414bd010d92035ff64018f9457e
+          for _ in $(seq 30); do curl -sf http://127.0.0.1:5000/v2/ >/dev/null && break; sleep 1; done
+          docker tag worker-trl:cpu localhost:5000/worker-trl:cpu
+          docker push localhost:5000/worker-trl:cpu
+          ref=$(docker inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' localhost:5000/worker-trl:cpu \
+            | grep '^localhost:5000/worker-trl@sha256:')
+          # Only the registry has it now, no layer included: the agent must pull all of it by
+          # digest, as a new machine does.
+          docker image rm -f "$(docker image inspect --format '{{.Id}}' worker-trl:cpu)"
+          docker builder prune -af
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/rust
+      - name: the agent runs an attempt in the image
+        env:
+          MRL_TEST_WORKER_IMAGE: ${{ steps.image.outputs.ref }}
+        run: cargo test -p mrl-agent --locked --test attempts -- --ignored --exact --nocapture container::a_run_completes_in_the_pinned_worker_image
+
+  # Pushes to main publish both images (GHCR, tag <variant>-<commit>) and record their digests.
+  worker-image-publish:
+    name: worker-trl publish (${{ matrix.variant }})
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'Master-33550336/masterrl'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [cpu, gpu]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: build and check
+        run: |
+          images/worker-trl/build.sh ${{ matrix.variant }} worker-trl:${{ matrix.variant }} \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA"
+      - name: push and record the digest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VARIANT: ${{ matrix.variant }}
+        run: |
+          set -euo pipefail
+          repo="ghcr.io/${GITHUB_REPOSITORY,,}/worker-trl"
+          docker tag "worker-trl:$VARIANT" "$repo:$VARIANT-$GITHUB_SHA"
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$repo:$VARIANT-$GITHUB_SHA"
+          docker logout ghcr.io
+          mkdir digest
+          docker inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$repo:$VARIANT-$GITHUB_SHA" \
+            | grep "^$repo@sha256:" > "digest/$VARIANT"
+          echo "$VARIANT: \`$(cat "digest/$VARIANT")\`" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: worker-trl-digest-${{ matrix.variant }}
+          path: digest/
+          retention-days: 90
+          if-no-files-found: error
+
+  # The pins for those images: mrl-engine.d/images.yaml for the TRL manifest. Commit it with a TRL
+  # version bump to give container-mode machines these images.
+  worker-image-pins:
+    name: worker-trl pins
+    needs: worker-image-publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/uv
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: worker-trl-digest-*
+          merge-multiple: true
+          path: digest
+      - name: write and check the pins
+        run: |
+          set -euo pipefail
+          images/worker-trl/pin.py --cpu "$(cat digest/cpu)" --gpu "$(cat digest/gpu)"
+          tools/gen/engines.py
+          mkdir pins
+          cp python/adapters/mrl-adapter-trl/src/mrl_adapter_trl/mrl-engine.d/images.yaml pins/
+          {
+            echo "### Worker image pins for $GITHUB_SHA"
+            echo "Commit as python/adapters/mrl-adapter-trl/src/mrl_adapter_trl/mrl-engine.d/images.yaml"
+            echo "with a TRL version bump, then run \`just gen\`."
+            echo '```yaml'
+            cat pins/images.yaml
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: worker-trl-images
+          path: pins/images.yaml
+          retention-days: 90
+          if-no-files-found: error
+
+  # A release ships the committed pins: each must be one of this repository's published images.
+  # They get the release's tag (<tag>-<environment>); nothing is rebuilt.
+  worker-image-release:
+    name: worker-trl release tag
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && github.repository == 'Master-33550336/masterrl'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: check and tag the pinned images
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          f=python/adapters/mrl-adapter-trl/src/mrl_adapter_trl/mrl-engine.d/images.yaml
+          if [ ! -f "$f" ]; then
+            echo "::error::A release needs pinned worker images: commit $f from a main run's worker-trl pins."
+            exit 1
+          fi
+          repo="ghcr.io/${GITHUB_REPOSITORY,,}/worker-trl"
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          python3 -c 'import json,sys; t="".join(l for l in open(sys.argv[1]) if not l.startswith("#")); [print(e["id"], e["image"]) for e in json.loads(t)["spec"]["runtime"]["environments"]]' "$f" |
+          while read -r id ref; do
+            case "$ref" in
+              "$repo@sha256:"*) ;;
+              *) echo "::error::$id is not an image of $repo: $ref"; exit 1 ;;
+            esac
+            docker buildx imagetools inspect "$ref" > /dev/null
+            docker buildx imagetools create --tag "$repo:$GITHUB_REF_NAME-$id" "$ref"
+            echo "$id: \`$ref\` tagged $GITHUB_REF_NAME-$id" >> "$GITHUB_STEP_SUMMARY"
+          done
+          docker logout ghcr.io

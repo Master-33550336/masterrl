@@ -186,6 +186,7 @@ async fn prepare(
     let mut envs = HashMap::new();
     for rt in &spec.runtimes {
         if spec.roles.iter().any(|r| r.runtime_ref == rt.runtime_ref) {
+            crate::container::mode_allows(&sh.ctx.config, &spec.engine, rt)?;
             let m = sh
                 .envs
                 .materialize_for(rt, &id, &say, spec.distributed_trainer())
@@ -2927,24 +2928,22 @@ pub fn docker_run_args<'a>(
 ) -> Vec<String> {
     let staging = staging_dir(job_dir).display().to_string();
     let inputs = inputs_dir(job_dir).display().to_string();
+    // The agent pulled and checked the digest already: Docker never resolves or pulls here.
     let mut a: Vec<String> = [
         "run",
         "--name",
         name,
+        "--pull=never",
         "--network",
         network.unwrap_or("none"),
         "--init",
+        "--cap-drop",
+        "ALL",
+        "--security-opt",
+        "no-new-privileges",
     ]
     .map(String::from)
     .into();
-    if network.is_some() {
-        a.extend([
-            "--cap-drop".into(),
-            "ALL".into(),
-            "--security-opt".into(),
-            "no-new-privileges".into(),
-        ]);
-    }
     #[cfg(unix)]
     {
         let (uid, gid) = (nix::unistd::getuid(), nix::unistd::getgid());
@@ -2968,10 +2967,15 @@ pub fn docker_run_args<'a>(
     for n in env_names.chain(["MRL_STAGING_DIR", "TMPDIR"]) {
         a.extend(["-e".into(), n.to_owned()]);
     }
+    // Every assigned GPU, like process mode; inside they are numbered from 0.
     if !role.gpus.is_empty() {
         let ids: Vec<String> = role.gpus.iter().map(u32::to_string).collect();
         a.extend(["--gpus".into(), format!("\"device={}\"", ids.join(","))]);
     }
+    // Docker's 64 MiB /dev/shm breaks NCCL and data loaders: Doc 07 §4.3 default 8 GiB,
+    // capped by the memory limit (shared memory counts against it).
+    let shm = limits.memory_bytes.map_or(8 << 30, |m| m.min(8 << 30));
+    a.extend(["--shm-size".into(), shm.to_string()]);
     docker_limits(&mut a, limits);
     a.push(image.to_owned());
     a.push("mrl-worker".to_owned());
@@ -3413,7 +3417,18 @@ mod tests {
             s.contains(&format!("-v {sock}:{sock}:ro")),
             "the socket folder is read-only"
         );
-        assert!(s.contains("--gpus \"device=0,1\""));
+        assert!(s.contains("--gpus \"device=0,1\""), "every assigned GPU");
+        assert!(
+            s.contains("--shm-size 1073741824"),
+            "shared memory within the limit"
+        );
+        for flag in [
+            "--pull=never",
+            "--cap-drop ALL",
+            "--security-opt no-new-privileges",
+        ] {
+            assert!(s.contains(flag), "{flag} without a network too");
+        }
         assert!(s.contains("--cpus 1.500"));
         assert!(s.ends_with("x@sha256:aa mrl-worker --engine fake"));
         assert!(!s.contains("secret"), "only names are passed");

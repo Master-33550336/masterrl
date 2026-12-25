@@ -15,7 +15,8 @@ the server compiles in). An adapter with no manifest yet is skipped, and the run
 It also keeps each first-party manifest's `lockSha256` pins equal to the sha256 of the lock
 they name, so a lane that changes Python dependencies only reruns `just gen`, and refuses a
 manifest whose `spec.upstream` versions differ from that lock (Doc 05 §15: the agent checks
-the lock hash at Hello, so the pinned upstream versions are what runs).
+the lock hash at Hello, so the pinned upstream versions are what runs). Pinned images
+(mrl-engine.d/images.yaml) must still match the lock they were built from (stale_images).
 
 Usage: engines.py [--check]                 fail if any output would change
        engines.py --validate <dir>          check one manifest folder (tests use it), write nothing
@@ -297,6 +298,27 @@ def version_reuse(ref: str) -> list[str]:
     return problems
 
 
+def stale_images(doc: dict[str, Any], project: Path) -> list[str]:
+    """Pinned images (`oci` environments) whose lock no longer has the hash they were built from.
+
+    The release workflow pins images with images/<worker>/pin.py; a later dependency change
+    makes the pin wrong (the image holds the old packages), so it must be pinned again.
+    """
+    problems = []
+    for env in doc["spec"]["runtime"]["environments"]:
+        if env["kind"] != "oci":
+            continue
+        lock = project / env["lockfile"]
+        have = hashlib.sha256(lock.read_bytes()).hexdigest() if lock.is_file() else "missing"
+        if have != env["lockSha256"]:
+            problems.append(
+                f"{project.relative_to(ROOT)}: the {env['id']} image was built from another "
+                f"{env['lockfile']}; pin images from a release run of this lock "
+                f"(images/*/pin.py) or delete {FRAGMENT_DIR}/images.yaml"
+            )
+    return problems
+
+
 def outputs() -> dict[Path, str]:
     bundles: list[tuple[str, dict[str, Any]]] = []
     for adapter in sorted(p for p in ADAPTERS.iterdir() if p.is_dir()):
@@ -305,6 +327,8 @@ def outputs() -> dict[Path, str]:
             print(f"engines: skipped {adapter.relative_to(ROOT)} (no {MANIFEST_FILE} yet)")
             continue
         bundles.append(load_engine(root, dev_only=False))
+        if stale := stale_images(bundles[-1][1]["manifest"], adapter):
+            raise ManifestError("; ".join(stale))
     bundles.append(load_engine(FAKE, dev_only=True))
     bundles.append(load_builtin())
     names = [n for n, _ in bundles]

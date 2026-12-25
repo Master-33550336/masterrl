@@ -44,28 +44,57 @@ async fn engine_of(db: &Db, job: &JobRow) -> Result<Option<(String, String, Valu
     .transpose()
 }
 
-/// The OS part of an environment platform (`linux/amd64` → `linux`) the machine runs.
-async fn node_os(db: &Db, node: Uuid) -> Result<Option<&'static str>, sqlx::Error> {
+/// What a machine runs workers on (from its inventory).
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct NodeRuntime {
+    /// The OS part of an environment platform (`linux/amd64` → `linux`).
+    pub os: Option<&'static str>,
+    /// The machine's image platform (`linux/amd64`) when its operator set
+    /// `worker_mode = "container"`: it then runs only digest-pinned images built for it.
+    pub container: Option<String>,
+}
+
+impl NodeRuntime {
+    /// From a stored inventory (`compute_nodes.inventory`).
+    pub fn from_inventory(inv: &Value) -> Self {
+        let os = match inv["platform"].as_str() {
+            Some("PLATFORM_LINUX" | "PLATFORM_WSL2") => Some("linux"),
+            Some("PLATFORM_MACOS") => Some("darwin"),
+            Some("PLATFORM_WINDOWS") => Some("windows"),
+            _ => None,
+        };
+        let arch = match inv["arch"].as_str().unwrap_or_default() {
+            "x86_64" => "amd64",
+            "aarch64" => "arm64",
+            other => other,
+        };
+        let container =
+            (inv["container_mode"] == true).then(|| format!("{}/{arch}", os.unwrap_or("unknown")));
+        Self { os, container }
+    }
+}
+
+/// The machine's OS and worker mode.
+pub async fn node_runtime(db: &Db, node: Uuid) -> Result<NodeRuntime, sqlx::Error> {
     let inventory: Option<Value> =
         sqlx::query_scalar("SELECT inventory FROM compute_nodes WHERE id = $1")
             .bind(node)
             .fetch_optional(db.pool())
             .await?
             .flatten();
-    Ok(inventory.and_then(|i| match i["platform"].as_str()? {
-        "PLATFORM_LINUX" | "PLATFORM_WSL2" => Some("linux"),
-        "PLATFORM_MACOS" => Some("darwin"),
-        "PLATFORM_WINDOWS" => Some("windows"),
-        _ => None,
-    }))
+    Ok(inventory
+        .map(|i| NodeRuntime::from_inventory(&i))
+        .unwrap_or_default())
 }
 
-/// The environment of `spec` for `role` on hardware `class` (`cpu`, `nvidia`, …) and `os`.
+/// The environment of `spec` for `role` on hardware `class` (`cpu`, `nvidia`, …) on `node`.
+/// A container-mode machine gets only an image for its platform (never process mode); other
+/// machines prefer a uv environment and take an image only when the engine has nothing else.
 pub fn environment<'a>(
     spec: &'a Value,
     role: &str,
     class: &str,
-    os: Option<&str>,
+    node: &NodeRuntime,
 ) -> Option<&'a Value> {
     let envs = spec["runtime"]["environments"].as_array()?;
     let listed: Vec<&str> = spec["runtimes"]
@@ -75,18 +104,26 @@ pub fn environment<'a>(
         .filter(|r| r["role"] == role)
         .filter_map(|r| r["runtime_ref"].as_str())
         .collect();
-    let candidates = envs.iter().filter(|e| {
-        (listed.is_empty() || e["id"].as_str().is_some_and(|id| listed.contains(&id)))
-            && e["accelerator"]["vendor"].as_str().unwrap_or("cpu") == class
-    });
+    let mut candidates: Vec<&Value> = envs
+        .iter()
+        .filter(|e| {
+            (listed.is_empty() || e["id"].as_str().is_some_and(|id| listed.contains(&id)))
+                && e["accelerator"]["vendor"].as_str().unwrap_or("cpu") == class
+        })
+        .collect();
+    if let Some(platform) = &node.container {
+        return candidates
+            .into_iter()
+            .find(|e| e["kind"] == "oci" && e["platform"] == platform.as_str());
+    }
+    candidates.sort_by_key(|e| e["kind"] == "oci");
     let same_os = |e: &&Value| {
-        os.is_some_and(|os| {
+        node.os.is_some_and(|os| {
             e["platform"]
                 .as_str()
                 .is_some_and(|p| p.split('/').next() == Some(os))
         })
     };
-    let mut candidates: Vec<&Value> = candidates.collect();
     if let Some(e) = candidates.iter().find(|e| same_os(e)) {
         return Some(e);
     }
@@ -104,6 +141,10 @@ pub fn runtime_ref(env: &Value) -> Option<String> {
         _ => env["image"].as_str().map(|i| format!("oci:{i}")),
     }
 }
+
+/// The only TRL lock with vLLM in it: an image counts as a vLLM runtime only when built from it
+/// (worker-trl images from `uv.lock` have no vLLM).
+const VLLM_LOCK: &str = "runtimes/rollout.lock";
 
 pub(super) fn approved_vllm(
     spec: &Value,
@@ -128,6 +169,7 @@ pub(super) fn approved_vllm(
                     .as_str()
                     .and_then(|image| image.rsplit_once("@sha256:"));
                 env["kind"] == "oci"
+                    && env["lockfile"] == VLLM_LOCK
                     && env["accelerator"]["vendor"] == "nvidia"
                     && pinned.is_some_and(|(image, digest)| {
                         !image.is_empty()
@@ -194,7 +236,7 @@ impl LaunchContributor for EngineRuntime {
         else {
             return Ok(());
         };
-        let os = node_os(&self.db, placement.node_id)
+        let node = node_runtime(&self.db, placement.node_id)
             .await
             .map_err(transient)?;
         let spec = &manifest["spec"];
@@ -208,13 +250,19 @@ impl LaunchContributor for EngineRuntime {
                 .find(|(r, _)| *r == role.kind)
                 .and_then(|(_, gpus)| gpus.first())
                 .map_or("cpu", |g| g.vendor.as_str());
-            let env = environment(spec, &role.kind, class, os).ok_or_else(|| {
+            let env = environment(spec, &role.kind, class, &node).ok_or_else(|| {
                 LaunchError::Fail(
                     FailureClass::DependencyEnv,
-                    format!(
-                        "The engine {name} {version} has no {} runtime for the {} role on this machine.",
-                        class, role.kind
-                    ),
+                    match &node.container {
+                        Some(platform) => format!(
+                            "This machine runs workers in containers, and the engine {name} {version} has no published {class} image for {platform} ({} role). Pick an engine version with worker images, or set worker_mode = \"process\" in the machine's agent.toml.",
+                            role.kind
+                        ),
+                        None => format!(
+                            "The engine {name} {version} has no {} runtime for the {} role on this machine.",
+                            class, role.kind
+                        ),
+                    },
                 )
             })?;
             role.runtime_ref = runtime_ref(env).ok_or_else(|| {
@@ -307,7 +355,7 @@ mod tests {
         let mut spec = json!({
             "capabilities": {"rollout": {"providers": ["vllm-colocate", "vllm-server"]}},
             "runtime": {"environments": [
-                {"id":"gpu", "kind":"oci", "image":image,
+                {"id":"gpu", "kind":"oci", "image":image, "lockfile": VLLM_LOCK,
                  "accelerator":{"vendor":"nvidia"}}
             ]},
             "runtimes": [{"role":"trainer", "runtime_ref":"gpu"}],
@@ -351,6 +399,33 @@ mod tests {
         assert!(approved_vllm(&spec, "server", &[role, rollout]));
     }
 
+    /// GB-9 review: the published worker image (pin.py's cuda13-oci, built from uv.lock)
+    /// is pinned, NVIDIA and a trainer runtime, yet ships no vLLM: colocate stays refused.
+    #[test]
+    fn a_pinned_worker_image_without_vllm_is_no_vllm_runtime() {
+        let image = format!("ghcr.io/o/r/worker-trl@sha256:{}", "b".repeat(64));
+        let spec = json!({
+            "capabilities": {"rollout": {"providers": ["hf-generate", "vllm-colocate"]}},
+            "runtime": {"environments": [
+                {"id": "cuda13-uv", "kind": "uv", "lockfile": "uv.lock", "lockSha256": "aa",
+                 "platform": "linux/amd64", "accelerator": {"vendor": "nvidia"}},
+                {"id": "cuda13-oci", "kind": "oci", "image": image, "lockfile": "uv.lock",
+                 "lockSha256": "aa", "platform": "linux/amd64",
+                 "accelerator": {"vendor": "nvidia"}}
+            ]},
+            "runtimes": [{"role": "trainer", "runtime_ref": "cuda13-uv"},
+                         {"role": "trainer", "runtime_ref": "cuda13-oci"}],
+            "topology": {"roles": [{"kind": "trainer"}]}
+        });
+        assert!(!approved_vllm(&spec, "colocate", &[]));
+        let role = mrl_proto::agent::v1::RoleLaunch {
+            kind: "trainer".into(),
+            runtime_ref: format!("oci:{image}"),
+            ..Default::default()
+        };
+        assert!(!approved_vllm(&spec, "colocate", &[role]));
+    }
+
     fn spec() -> Value {
         json!({
             "runtime": {"environments": [
@@ -373,7 +448,13 @@ mod tests {
     #[test]
     fn each_role_gets_the_runtime_of_its_hardware() {
         let s = spec();
-        let pick = |class, os| environment(&s, "trainer", class, os).and_then(runtime_ref);
+        let pick = |class, os| {
+            let node = NodeRuntime {
+                os,
+                container: None,
+            };
+            environment(&s, "trainer", class, &node).and_then(runtime_ref)
+        };
         assert_eq!(
             pick("nvidia", Some("linux")).as_deref(),
             Some("uv:sha256:aa")
@@ -398,9 +479,59 @@ mod tests {
             Some("oci:r/x@sha256:dd")
         );
         assert_eq!(
-            environment(&s, "reference", "cpu", None).map(|e| e["id"].clone()),
+            environment(&s, "reference", "cpu", &NodeRuntime::default()).map(|e| e["id"].clone()),
             Some(json!("cpu-uv")),
             "unlisted role: any environment"
+        );
+    }
+
+    /// GB-9: a container-mode machine runs only the image built for its platform; process
+    /// mode keeps preferring uv even when an image is listed first.
+    #[test]
+    fn container_mode_machines_get_only_pinned_images_for_their_platform() {
+        let image = |id: &str, vendor: &str, platform: &str| {
+            json!({"id": id, "kind": "oci", "image": format!("r/{id}@sha256:{}", "e".repeat(64)),
+                   "platform": platform, "accelerator": {"vendor": vendor}})
+        };
+        let mut s = spec();
+        let envs = s["runtime"]["environments"].as_array_mut().unwrap();
+        envs.insert(0, image("cpu-oci", "cpu", "linux/amd64"));
+        envs.insert(0, image("cuda-oci", "nvidia", "linux/amd64"));
+        s["runtimes"] = json!([]);
+        let inv = |arch: &str, container: bool| {
+            NodeRuntime::from_inventory(&json!({
+                "platform": "PLATFORM_LINUX", "arch": arch, "container_mode": container
+            }))
+        };
+        let pick = |class, node: &NodeRuntime| {
+            environment(&s, "trainer", class, node).and_then(|e| e["id"].as_str())
+        };
+        let amd64 = inv("x86_64", true);
+        assert_eq!(amd64.container.as_deref(), Some("linux/amd64"));
+        assert_eq!(pick("cpu", &amd64), Some("cpu-oci"));
+        assert_eq!(pick("nvidia", &amd64), Some("cuda-oci"));
+        assert_eq!(pick("apple", &amd64), None, "never process mode");
+        assert_eq!(
+            pick("cpu", &inv("aarch64", true)),
+            None,
+            "an amd64 image on arm64"
+        );
+        let mac = NodeRuntime::from_inventory(
+            &json!({"platform": "PLATFORM_MACOS", "arch": "aarch64", "container_mode": true}),
+        );
+        assert_eq!(pick("cpu", &mac), None, "no image for darwin/arm64");
+        let process = inv("x86_64", false);
+        assert_eq!(process.container, None);
+        assert_eq!(
+            pick("cpu", &process),
+            Some("cpu-uv"),
+            "uv first in process mode"
+        );
+        assert_eq!(pick("nvidia", &process), Some("cuda-uv"));
+        assert_eq!(
+            pick("amd", &process),
+            Some("img"),
+            "an image-only engine still runs"
         );
     }
 }

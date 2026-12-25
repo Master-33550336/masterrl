@@ -77,6 +77,23 @@ jobs:
           grep -q "upstream trl 0.0.0" /tmp/out
           git checkout -- "$m"
 
+      # Container mode: images/worker-trl/pin.py pins published images; a pin whose lock changed
+      # since the image was built is refused (tools/gen/engines.py stale_images).
+      - name: worker image pins bundle and must match their lock
+        run: |
+          set -uo pipefail
+          d=$(printf 'a%.0s' $(seq 64))
+          images/worker-trl/pin.py --cpu "ghcr.io/o/r/worker-trl@sha256:$d" --gpu "ghcr.io/o/r/worker-trl@sha256:$d"
+          tools/gen/engines.py > /dev/null || { echo "::error::the pinned images did not bundle"; exit 1; }
+          grep -q '"cpu-oci"' crates/mrl-server/engines/first_party/trl.json
+          echo '# changed' >> python/adapters/mrl-adapter-trl/runtimes/trainer.lock
+          if tools/gen/engines.py --check 2> /tmp/out; then
+            echo "::error::a pin built from another lock was accepted"; exit 1
+          fi
+          grep -q "cpu-oci image was built from another runtimes/trainer.lock" /tmp/out
+          git checkout -- python crates
+          rm python/adapters/mrl-adapter-trl/src/mrl_adapter_trl/mrl-engine.d/images.yaml
+
       - name: a manifest using the reserved resource/ prefix is refused
         run: |
           set -uo pipefail

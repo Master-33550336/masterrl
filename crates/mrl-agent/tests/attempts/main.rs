@@ -4,4 +4,6 @@
 mod codes;
 mod commands;
 #[cfg(unix)]
+mod container;
+#[cfg(unix)]
 mod lifecycle;

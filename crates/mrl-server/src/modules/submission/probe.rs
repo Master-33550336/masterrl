@@ -17,7 +17,7 @@
 
 use super::policy;
 use crate::db::Db;
-use crate::modules::engines::launch::{environment, runtime_ref};
+use crate::modules::engines::launch::{environment, node_runtime, runtime_ref};
 use crate::modules::jobs::{
     AttemptRow, CompletionVerifier, JobChange, JobRow, JobTransitions, JobsError, NewJob,
     Verification,
@@ -486,11 +486,11 @@ impl LaunchContributor for ProbeLaunch {
         }
         plan.launch.job_spec_json = Value::Object(job_spec).to_string();
         plan.launch.dry_run = true;
-        let os = os_of(&self.db, placement.node_id)
+        let node = node_runtime(&self.db, placement.node_id)
             .await
             .map_err(transient)?;
         for role in &mut plan.launch.roles {
-            let env = environment(&manifest["spec"], &role.kind, "cpu", os).ok_or_else(|| {
+            let env = environment(&manifest["spec"], &role.kind, "cpu", &node).ok_or_else(|| {
                 LaunchError::Fail(
                     FailureClass::DependencyEnv,
                     format!("The engine {name} {version} has no processor-only runtime to check the settings with."),
@@ -569,21 +569,6 @@ impl ProbeLaunch {
 }
 
 /// The OS part of the machine's platform (`linux`, `darwin`, `windows`).
-async fn os_of(db: &Db, node: Uuid) -> Result<Option<&'static str>, sqlx::Error> {
-    let inventory: Option<Value> =
-        sqlx::query_scalar("SELECT inventory FROM compute_nodes WHERE id = $1")
-            .bind(node)
-            .fetch_optional(db.pool())
-            .await?
-            .flatten();
-    Ok(inventory.and_then(|i| match i["platform"].as_str()? {
-        "PLATFORM_LINUX" | "PLATFORM_WSL2" => Some("linux"),
-        "PLATFORM_MACOS" => Some("darwin"),
-        "PLATFORM_WINDOWS" => Some("windows"),
-        _ => None,
-    }))
-}
-
 /// Completes probe jobs; abstains for every other job.
 pub struct ProbeVerifier;
 
