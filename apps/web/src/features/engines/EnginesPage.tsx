@@ -11,7 +11,9 @@ import {
 } from '@mrl/ui';
 import { visibleFor } from '../../app/pages';
 import { usePrefs } from '../../app/prefs';
+import { useCurrentScope } from '../../app/scopes';
 import { mrl, type Schemas } from '../../app/session';
+import { useWorkspaceExperimental } from '../settings/experimental';
 import { enginesSlots } from './engines-slots.registry';
 
 const hardwareWords: Record<string, string> = {
@@ -67,6 +69,9 @@ function Methods({ items, hardware }: { items: Schemas['CapabilityItem'][]; hard
 /** The engines installed, their versions and checks, and which methods can run on your machines. */
 export default function EnginesPage() {
   const { mode } = usePrefs();
+  const { org, workspace } = useCurrentScope().current;
+  // Experimental offers are hidden unless the current workspace turns them on (Doc 05 §18).
+  const experimental = useWorkspaceExperimental(org?.id, workspace?.id);
   const engines = useQuery({ queryKey: ['engines'], queryFn: () => mrl().GET('/api/v1/engines') });
   const capabilities = useQuery({
     queryKey: ['capabilities'],
@@ -109,7 +114,11 @@ export default function EnginesPage() {
               </p>
               <Methods
                 hardware={c.hardware}
-                items={mode === 'advanced' ? c.items : c.items.filter((i) => i.runnable)}
+                items={c.items.filter(
+                  (i) =>
+                    (mode === 'advanced' || i.runnable) &&
+                    (experimental || i.maturity !== 'experimental'),
+                )}
               />
             </>
           )}

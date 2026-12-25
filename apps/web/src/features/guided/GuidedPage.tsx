@@ -1,9 +1,10 @@
 import { lazy, Suspense, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Button, Dialog, PageHeader } from '@mrl/ui';
+import { Button, Dialog, MaturityBadge, PageHeader } from '@mrl/ui';
 import { catalog, getGoal, getTerm } from '../../../../../guidance/build/index.js';
 import { mrl, type Schemas } from '../../app/session';
 import { Failure, Project, panel } from '../../app/shared';
+import { isExperimentalPlan } from '../settings/experimental';
 import { applyGuidedPlan, object, text } from '../training/draft';
 import { RunCheck, StartRun, TrainingDraft, useTrainingDraft } from '../training/TrainingDraft';
 import { ModelStep } from '../training/steps';
@@ -27,7 +28,9 @@ function processor(plan: Schemas['GuidedPlan']) {
 }
 
 function Guide() {
-  const { project, draft, onChange, checked } = useTrainingDraft();
+  const { project, draft, onChange, checked, capabilities, experimental } = useTrainingDraft();
+  const experimentalPlan = (plan: Schemas['GuidedPlan']) =>
+    isExperimentalPlan(capabilities.data?.items, plan);
   const [step, setStep] = useState(1);
   const [reward, setReward] = useState('');
   const [machinePlans, setMachinePlans] = useState<Schemas['GuidedPlan'][]>([]);
@@ -63,7 +66,10 @@ function Guide() {
         },
       }),
   });
-  const options = waitingForVersion ? [] : (query.data?.plans ?? []);
+  // Plans on an experimental method offer stay hidden unless the workspace turns them on.
+  const options = waitingForVersion
+    ? []
+    : (query.data?.plans ?? []).filter((plan) => experimental || !experimentalPlan(plan));
   function choose(plan: Schemas['GuidedPlan'], keepSettings: boolean) {
     const candidate = plan.submission;
     if (waitingForVersion || !candidate) return;
@@ -158,7 +164,9 @@ function Guide() {
             {waitingForVersion && <p>Choose a ready model version to see plans.</p>}
             {(changing ? options : options.slice(0, 1)).map((plan, index) => (
               <article className="grid gap-2 rounded border border-border p-4" key={index}>
-                <h3 className="font-semibold">{plan.title}</h3>
+                <h3 className="font-semibold">
+                  {plan.title} {experimentalPlan(plan) && <MaturityBadge level="experimental" />}
+                </h3>
                 <p>{plan.explanation}</p>
                 <p>
                   <strong>{plan.machine}</strong> · {verdictWords[plan.verdict]}

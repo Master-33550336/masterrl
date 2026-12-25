@@ -9,6 +9,17 @@ const post = vi.fn();
 vi.mock('../../app/session', () => ({ mrl: () => ({ GET: get, POST: post }) }));
 vi.mock('../../app/scopes', () => ({
   useCurrentScope: () => ({ current: { project: { id: 'test' } } }),
+  useScopeTree: () => ({
+    data: {
+      orgs: [
+        {
+          id: 'org_a',
+          name: 'Org',
+          workspaces: [{ id: 'ws_a', name: 'Lab', projects: [{ id: 'test', name: 'Test' }] }],
+        },
+      ],
+    },
+  }),
 }));
 vi.mock('../models/UploadPanel', () => ({
   uploadFile: () => Promise.resolve('up_template'),
@@ -180,3 +191,39 @@ it('hides automatic fallback retries while waiting for a version', async () => {
   expect(screen.queryByText('Recommendation failed')).toBeNull();
   expect(post).toHaveBeenCalledTimes(1);
 });
+
+it.each([false, true])(
+  'shows plans on an experimental method only when the workspace allows it (on=%s)',
+  async (on) => {
+    get.mockImplementation((path: string) => {
+      if (path.endsWith('/settings'))
+        return { etag: 'e', experimental_methods: on ? ['ws_a'] : false };
+      if (path.endsWith('/capabilities'))
+        return {
+          hardware: ['cpu'],
+          items: [
+            { engine: 'trl', version: '1', algorithm: 'sft', maturity: 'beta' },
+            { engine: 'ref', version: '1', algorithm: 'grpo', maturity: 'experimental' },
+            { engine: 'trl', version: '1', algorithm: 'grpo', maturity: 'beta' },
+          ],
+        };
+      return { items: [] };
+    });
+    post.mockReset().mockResolvedValue({
+      plans: [
+        { title: 'Plan A', machine: 'Mac', verdict: 'fits', method: 'sft', engine: 'trl@1' },
+        { title: 'Plan B', machine: 'Mac', verdict: 'fits', method: 'grpo', engine: 'ref@1' },
+        { title: 'Plan C', machine: 'Mac', verdict: 'fits', method: 'grpo', engine: 'trl@1' },
+      ],
+    });
+    open('existing');
+    fireEvent.click(findPlan());
+    await screen.findByText('Plan A');
+    fireEvent.click(screen.getByRole('button', { name: 'Change plan' }));
+    await screen.findByText('Plan C');
+    const plan = screen.queryByRole('heading', { name: /Plan B/ });
+    expect(!!plan).toBe(on);
+    expect(plan?.textContent).toBe(on ? 'Plan B Experimental' : undefined);
+    expect(screen.getByRole('heading', { name: 'Plan C' }).textContent).toBe('Plan C ');
+  },
+);
