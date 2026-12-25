@@ -22,6 +22,14 @@ pub const FILE_VAULT_NOTICE: &str = "secrets are kept in an encrypted file whose
 pub const KEYCHAIN_FAILED: &str = "MRL-ENV-161";
 /// Code for a keychain prompt that was cancelled.
 pub const KEYCHAIN_CANCELLED: &str = "MRL-ENV-162";
+/// Code for a keychain that did not answer in time (locked, or a permission window nobody saw).
+pub const KEYCHAIN_TIMEOUT: &str = "MRL-ENV-970";
+/// How long one keychain call may wait, a permission window included. The core reads the
+/// database password before it listens, and the desktop app gives a start 120 s; a start can
+/// meet two windows (the first-use check, then the password).
+const KEYCHAIN_WAIT: std::time::Duration = std::time::Duration::from_secs(45);
+/// When a waiting keychain call is reported, so someone watching knows to look for a window.
+const KEYCHAIN_NOTICE: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// Where secrets are kept.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
@@ -228,20 +236,58 @@ fn keychain_error(what: &str, e: &keyring::Error) -> SeamError {
 async fn blocking<T: Send + 'static>(
     f: impl FnOnce() -> Result<T, SeamError> + Send + 'static,
 ) -> Result<T, SeamError> {
-    tokio::task::spawn_blocking(f)
-        .await
-        .map_err(|e| SeamError::new("secrets", format!("keychain call stopped: {e}")))?
+    answered(f, KEYCHAIN_NOTICE, KEYCHAIN_WAIT).await?
+}
+
+/// Runs the keychain call `f` on a blocking thread and waits at most `limit` for it. A macOS
+/// keychain asks the person (a locked keychain, or a build whose signature changed, like
+/// every development rebuild) and blocks until they answer; nobody may ever see that window.
+/// After `notice` the wait is logged; after `limit` it fails with [`KEYCHAIN_TIMEOUT`]. The
+/// blocked thread is left behind: the OS call can't be cancelled, and it ends with its window.
+async fn answered<T: Send + 'static>(
+    f: impl FnOnce() -> T + Send + 'static,
+    notice: std::time::Duration,
+    limit: std::time::Duration,
+) -> Result<T, SeamError> {
+    let mut task = tokio::task::spawn_blocking(f);
+    let done = match tokio::time::timeout(notice, &mut task).await {
+        Ok(done) => done,
+        Err(_) => {
+            tracing::warn!(
+                code = KEYCHAIN_TIMEOUT,
+                "waiting for the keychain; it may be locked or asking for permission in a window"
+            );
+            tokio::time::timeout(limit.saturating_sub(notice), task)
+                .await
+                .map_err(|_| {
+                    SeamError::new(
+                        "secrets",
+                        format!(
+                            "{KEYCHAIN_TIMEOUT}: the keychain did not answer within {} s. It may \
+                             be locked, or waiting in a window that asks to allow access; answer \
+                             it (choose Always Allow) and start again. Builds compiled locally ask \
+                             again after each rebuild; backend = \"file\" under [keychain] in the \
+                             settings file avoids that",
+                            limit.as_secs()
+                        ),
+                    )
+                })?
+        }
+    };
+    done.map_err(|e| SeamError::new("secrets", format!("keychain call stopped: {e}")))
 }
 
 /// Reads a probe entry from the OS keychain (a missing entry counts as an answer).
 async fn probe(service: &str) -> Result<(), keyring::Error> {
     let service = service.to_owned();
-    let read = tokio::task::spawn_blocking(move || {
-        match keyring::Entry::new(&service, "keychain-probe")?.get_password() {
+    let read = answered(
+        move || match keyring::Entry::new(&service, "keychain-probe")?.get_password() {
             Ok(_) | Err(keyring::Error::NoEntry) => Ok(()),
             Err(e) => Err(e),
-        }
-    })
+        },
+        KEYCHAIN_NOTICE,
+        KEYCHAIN_WAIT,
+    )
     .await;
     read.unwrap_or_else(|e| Err(keyring::Error::NoStorageAccess(Box::new(e))))
 }
@@ -534,6 +580,27 @@ impl FileVault {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A keychain that never answers (a permission window nobody sees) must not hold the
+    /// core's start forever: the call fails with MRL-ENV-970 at the deadline.
+    #[tokio::test]
+    async fn a_keychain_that_never_answers_fails_at_the_deadline() {
+        use std::time::{Duration, Instant};
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        let start = Instant::now();
+        let r = answered(
+            move || rx.recv_timeout(Duration::from_secs(30)),
+            Duration::from_millis(20),
+            Duration::from_millis(200),
+        )
+        .await;
+        let e = r.expect_err("no answer");
+        assert!(e.detail.starts_with(KEYCHAIN_TIMEOUT), "{e}");
+        assert!(start.elapsed() < Duration::from_secs(5));
+        drop(tx); // lets the blocked thread end
+        let ok = answered(|| 7, Duration::from_millis(20), Duration::from_secs(5)).await;
+        assert_eq!(ok, Ok(7));
+    }
 
     /// A store switch on an existing install: the bundled database still opens and keeps its
     /// data. The "before" store stands in for the OS keychain.

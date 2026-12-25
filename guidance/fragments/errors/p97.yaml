@@ -1,0 +1,31 @@
+# Gap part 13: the keychain at start, and the Doctor in container mode.
+errors:
+  - code: MRL-ENV-970
+    title: The keychain didn't answer in time.
+    why: The app waits for the keychain to give it its saved passwords. The keychain may be locked, or asking for your permission in a window that is easy to miss.
+    what_to_do:
+      steps:
+        - Look for a keychain window, answer it, then start the app again.
+      macos:
+        - In the window that asks to use the keychain, enter your Mac password and choose Always Allow.
+        - Builds you compiled yourself ask again after each rebuild. To stop that while developing, set backend = "file" under [keychain] in the settings file.
+      linux:
+        - Unlock your keyring, for example by signing in to the desktop again.
+
+  - code: MRL-ENV-971
+    title: Training runs in containers here, but Docker isn't running.
+    why: This machine is set to run training only in Docker containers (worker_mode = "container" in agent.toml). Without Docker, every run here fails.
+    what_to_do:
+      steps:
+        - Install or start Docker, then run the Doctor again.
+        - Or set worker_mode = "process" in agent.toml to train without containers.
+    docs_link: https://docs.docker.com/get-started/get-docker/
+
+  - code: MRL-ENV-972
+    title: Docker can't use this machine's NVIDIA GPUs.
+    why: Training here runs in Docker containers, and Docker needs the NVIDIA Container Toolkit to give them the GPUs.
+    what_to_do:
+      steps:
+        - Install the NVIDIA Container Toolkit, restart Docker, then run the Doctor again.
+        - Or set worker_mode = "process" in agent.toml to train without containers.
+    docs_link: https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html
