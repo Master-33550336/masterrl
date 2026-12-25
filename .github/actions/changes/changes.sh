@@ -25,9 +25,21 @@ while IFS= read -r f; do
   case "$f" in
     # Shared by every suite.
     crates/mrl-domain/* | tools/fixtures/* | tools/gen/*) everything ;;
+    # Read by Python tests: evals/test_evals.py (spec.rs), tests/gpu (engines/), and the agent's
+    # embedded scripts (serving/inference.py, probe/verify.py).
+    crates/mrl-server/src/modules/evals/* | crates/mrl-server/engines/* | crates/*.py)
+      rust=true
+      python=true
+      ;;
     crates/* | tools/invariants/* | deny.toml) rust=true ;;
+    # Also read by the web app: Matrix.tsx imports support-matrix.yaml, guided pages use examples/.
+    support-matrix.yaml | examples/*)
+      rust=true
+      python=true
+      web=true
+      ;;
     # The agent embeds python/ (crates/mrl-agent/build.rs) and the stack runs Python tasks.
-    python/* | tools/* | examples/* | images/* | ruff.toml | pyrightconfig.json | support-matrix.yaml)
+    python/* | tools/* | images/* | ruff.toml | pyrightconfig.json)
       python=true
       rust=true
       ;;
