@@ -9,7 +9,7 @@ name: ci-mac
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, a1/w10-integration]
   # Evidence records expire after 14 days: refresh them weekly even without a push.
   schedule:
     - cron: "41 3 * * 1"
@@ -27,18 +27,30 @@ env:
   UV_PYTHON: "3.12"
 
 jobs:
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      python: ${{ steps.c.outputs.python }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          sparse-checkout: .github
+      - id: c
+        uses: ./.github/actions/changes
+
   linux:
     name: mlx engine (linux, MLX skipped)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.python != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
       MRL_TEST_MLX_FIXTURES_REQUIRED: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
-        with:
-          version: ${{ env.UV_VERSION }}
-          enable-cache: true
+      - uses: ./.github/actions/uv
       - name: tiny-llama fixture
         run: uv sync --locked && uv run --locked python tools/fixtures/make_fixtures.py
       - name: lock is current
@@ -66,10 +78,7 @@ jobs:
       MRL_TEST_MLX_FIXTURES_REQUIRED: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
-        with:
-          version: ${{ env.UV_VERSION }}
-          enable-cache: true
+      - uses: ./.github/actions/uv
       - name: tiny-llama fixture
         run: uv sync --locked && uv run --locked python tools/fixtures/make_fixtures.py
       - name: adapter tests and conformance
@@ -88,7 +97,7 @@ jobs:
           else tc7=skipped; fi
           echo "tc7=$tc7" >> "$GITHUB_OUTPUT"
           exit "$code"
-      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+      - uses: ./.github/actions/rust
       - name: agent MLX probes
         run: cargo test --locked -p mrl-agent --lib hw::apple
 

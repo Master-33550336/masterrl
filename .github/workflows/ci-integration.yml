@@ -3,15 +3,43 @@ name: ci-integration
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, a1/w10-integration]
   workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  integration:
+  changes:
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      any: ${{ steps.c.outputs.any }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          sparse-checkout: .github
+      - id: c
+        uses: ./.github/actions/changes
+
+  # `just test-integration` in four parts on four runners (it took 32 minutes on one, 22 of them
+  # in the mrl-testkit lib). Part 1: every other Rust target, then the JS and Python integration
+  # tests. Parts 2-4: the mrl-testkit lib's ignored tests, dealt out one by one.
+  shard:
+    name: integration part ${{ matrix.shard }}
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.any != 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     services:
       postgres:
         image: postgres:16.16-alpine3.24
@@ -26,27 +54,57 @@ jobs:
           --health-interval 2s --health-timeout 3s --health-retries 30
     env:
       DATABASE_URL: postgres://mrl:mrl-dev-only@127.0.0.1:5432/masterrl
+      MRL_TEST_PG_OLD_BIN: /usr/lib/postgresql/16/bin
+      MRL_TEST_PG_NEW_BIN: /usr/lib/postgresql/17/bin
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
-        with:
-          just-version: 1.59.0
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
-        with:
-          version: 0.11.28
+      - uses: ./.github/actions/rust
+      - uses: ./.github/actions/uv
       - name: Set up Node
-        if: hashFiles('package.json') != ''
+        if: matrix.shard == 1
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 26.13.0
       - name: Install JS dependencies
-        if: hashFiles('package.json') != ''
+        if: matrix.shard == 1
         run: |
           npm install --global pnpm@11.22.0
           pnpm install --frozen-lockfile
       - name: Install PostgreSQL 16 and 17 binaries (pg_upgrade test)
         run: .github/scripts/install-postgresql-packages.sh postgresql-16 postgresql-17
-      - run: just test-integration
+      - name: Rust integration tests (all but the mrl-testkit lib)
+        if: matrix.shard == 1
+        run: |
+          cargo test --workspace --exclude mrl-testkit --locked -- --ignored
+          cargo test -p mrl-testkit --locked --test '*' -- --ignored
+          cargo test -p mrl-testkit --locked --doc -- --ignored
+      - name: JS and Python integration tests
+        if: matrix.shard == 1
+        run: |
+          pnpm -r --if-present run test:integration
+          uv run pytest -m integration || [ $? -eq 5 ]
+      - name: mrl-testkit lib, part ${{ matrix.shard }}
+        if: matrix.shard != 1
         env:
-          MRL_TEST_PG_OLD_BIN: /usr/lib/postgresql/16/bin
-          MRL_TEST_PG_NEW_BIN: /usr/lib/postgresql/17/bin
+          SHARD: ${{ matrix.shard }}
+        run: |
+          set -euo pipefail
+          cargo test -p mrl-testkit --lib --locked -- --ignored --list --format terse \
+            | sed -n 's/: test$//p' >"$RUNNER_TEMP/all"
+          awk -v i="$SHARD" 'NR % 3 == i - 2' "$RUNNER_TEMP/all" >"$RUNNER_TEMP/mine"
+          echo "part $SHARD: $(wc -l <"$RUNNER_TEMP/mine") of $(wc -l <"$RUNNER_TEMP/all") ignored tests"
+          test -s "$RUNNER_TEMP/mine"
+          xargs -a "$RUNNER_TEMP/mine" cargo test -p mrl-testkit --lib --locked -- --ignored --exact
+
+  # The required check: green when every part passed or nothing needed to run.
+  integration:
+    needs: shard
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - env:
+          RESULT: ${{ needs.shard.result }}
+        run: |
+          echo "integration parts: $RESULT"
+          [ "$RESULT" = success ] || [ "$RESULT" = skipped ]

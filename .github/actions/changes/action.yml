@@ -1,0 +1,26 @@
+name: changes
+description: >-
+  Which suites a pull request needs, from the files it changes (the merge commit against its
+  base). Outside pull requests, or when the diff cannot be read, every output is true. Run after
+  actions/checkout with fetch-depth 2. Map in changes.sh.
+outputs:
+  rust:
+    description: Rust, Python or shared files changed (the Rust and stack suites).
+    value: ${{ steps.c.outputs.rust }}
+  python:
+    description: Python or shared files changed (the Python-only suites).
+    value: ${{ steps.c.outputs.python }}
+  web:
+    description: Web or shared files changed (the browser-only suites).
+    value: ${{ steps.c.outputs.web }}
+  any:
+    description: Anything but docs changed (suites that run the core and the app together).
+    value: ${{ steps.c.outputs.any }}
+runs:
+  using: composite
+  steps:
+    - id: c
+      shell: bash
+      env:
+        EVENT: ${{ github.event_name }}
+      run: '"$GITHUB_ACTION_PATH/changes.sh" | tee -a "$GITHUB_OUTPUT"'

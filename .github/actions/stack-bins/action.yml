@@ -1,0 +1,16 @@
+name: stack-bins
+description: >-
+  The debug mrl-server, mrl-agent, mrl and mrl-invariants that ci-stack's build job made in this
+  run, into target/debug. Sets MRL_PREBUILT_BINS so `just e2e` and `just invariants` use them.
+runs:
+  using: composite
+  steps:
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      with:
+        name: stack-bins
+        path: ${{ runner.temp }}/stack-bins
+    - shell: bash
+      run: |
+        mkdir -p target/debug
+        tar -xf "$RUNNER_TEMP/stack-bins/stack-bins.tar" -C target/debug
+        echo "MRL_PREBUILT_BINS=1" >> "$GITHUB_ENV"

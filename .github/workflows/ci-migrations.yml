@@ -9,6 +9,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   rules:
     runs-on: ubuntu-24.04
@@ -20,6 +24,8 @@ jobs:
       - name: Checker tests
         working-directory: .github/scripts
         run: python3 -m unittest test_check_migrations
+      - name: Changed-files map tests (.github/actions/changes)
+        run: bash .github/actions/changes/test_changes.sh
       - name: Check this branch's migrations
         env:
           BASE: ${{ github.base_ref || github.event.repository.default_branch }}
