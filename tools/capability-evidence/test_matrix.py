@@ -92,7 +92,7 @@ def keys(tmp_path: Path) -> tuple[Path, Path]:
     return private, public
 
 
-def test_ci_records_are_signed_and_owner_runs_never_count(tmp_path, monkeypatch):
+def test_ci_records_are_signed_and_need_the_ci_key(tmp_path, monkeypatch):
     private, public = keys(tmp_path)
     out = tmp_path / "out"
     cli = ["--engine", "trl", "--algorithm", "sft", "--hardware", "cpu", "--out", str(out)]
@@ -107,24 +107,106 @@ def test_ci_records_are_signed_and_owner_runs_never_count(tmp_path, monkeypatch)
         record.main([*cli, "--passed", "true"])  # not a run of this repository
     monkeypatch.setenv("GITHUB_REPOSITORY", "Master-33550336/masterrl")
     record.main([*cli, "--passed", "true"])
+    assert "signed_by" not in json.loads((out / "trl-sft-cpu.json").read_text())
     rows = verified_records(out, public)
     now = datetime.now(UTC)
     cells = {(c["engine"], c["algorithm"], c["hardware"]): c for c in matrix(BUNDLES, rows, now)}
     assert cells["trl", "sft", "cpu"]["label"] == "Verified"
+    assert cells["trl", "sft", "cpu"]["signed_by"] == "ci"
     assert cells["trl", "sft", "cpu"]["run"].endswith("/actions/runs/77")
     assert cells["trl", "dpo", "cpu"]["label"] == "Estimated"
-
-    # The same cell from an owner's machine: unsigned, marked, and ignored by the matrix.
-    owner = tmp_path / "owner"
-    for passed in ("true", "false"):
-        record.main([*cli[:-1], str(owner), "--passed", passed, "--owner-run", "session-1"])
-    row = json.loads((owner / "trl-sft-cpu.json").read_text())
-    assert row["attestation"] == "owner-run"
-    assert row["run"] == "owner-run:session-1"
-    assert not (owner / "trl-sft-cpu.sig").exists()
-    assert verified_records(owner, None) == []
+    # The owner key never stands in for the CI key.
+    assert verified_records(out, None, None, public) == []
     with pytest.raises(SystemExit):
         record.main([*cli[:2], "no-such-engine", *cli[2:], "--passed", "true"])
+
+
+def test_owner_signed_records_verify_with_the_owner_key_only(tmp_path, monkeypatch):
+    (tmp_path / "ci").mkdir()
+    _, ci_public = keys(tmp_path / "ci")
+    private, public = keys(tmp_path)
+    out = tmp_path / "owner"
+    cli = ["--engine", "trl", "--algorithm", "dpo", "--hardware", "nvidia", "--out", str(out)]
+    owner = [*cli, "--owner-run", "session-1"]
+    monkeypatch.delenv("MRL_OWNER_EVIDENCE_KEY", raising=False)
+    with pytest.raises(SystemExit, match="MRL_OWNER_EVIDENCE_KEY"):
+        record.main([*owner, "--passed", "true"])
+    inside = record.ROOT / "tools/capability-evidence/test_matrix.py"
+    monkeypatch.setenv("MRL_OWNER_EVIDENCE_KEY", str(inside))
+    with pytest.raises(SystemExit, match="outside the checkout"):
+        record.main([*owner, "--passed", "true"])
+    assert not out.exists()
+    monkeypatch.setenv("MRL_OWNER_EVIDENCE_KEY", str(private))
+    with pytest.raises(SystemExit):
+        record.main([*cli, "--owner-run", "../x", "--passed", "true"])
+    path = record.main([*owner, "--passed", "true"])
+    row = json.loads(path.read_text())
+    assert (row["suite"], row["signed_by"], row["session"]) == ("gpu-session", "owner", "session-1")
+    assert "run" not in row
+
+    def dpo(cells):
+        return next(c for c in cells if (c["algorithm"], c["hardware"]) == ("dpo", "nvidia"))
+
+    def cell(rows, now=None):
+        return dpo(matrix(BUNDLES, rows, now or datetime.now(UTC)))
+
+    rows = verified_records(out, ci_public, None, public)
+    verified = cell(rows)
+    assert (verified["label"], verified["signed_by"]) == ("Verified", "owner")
+    assert verified["run"].endswith("/owner-records/trl-dpo-nvidia.json")
+    # Same 14-day validity as CI records.
+    assert cell(rows, datetime.now(UTC) + timedelta(days=14, seconds=1))["label"] == "Estimated"
+    # No owner key, or another key (the CI key, an unknown key): skipped.
+    assert verified_records(out, ci_public) == []
+    assert verified_records(out, None, None, ci_public) == []
+    # Tampered bytes break the signature.
+    data = path.read_bytes()
+    path.write_bytes(data.replace(b'"passed": true', b'"passed": false'))
+    assert verified_records(out, None, None, public) == []
+    path.write_bytes(data)
+
+
+def test_owner_records_must_be_sessions_and_expire_like_ci_records(tmp_path, monkeypatch):
+    private, public = keys(tmp_path)
+    monkeypatch.setenv("MRL_OWNER_EVIDENCE_KEY", str(private))
+    cli = ["--engine", "trl", "--algorithm", "dpo", "--hardware", "nvidia", "--passed", "true"]
+    path = record.main([*cli, "--out", str(tmp_path / "owner"), "--owner-run", "s-2"])
+    row = json.loads(path.read_text())
+
+    def dpo(cells):
+        return next(c for c in cells if (c["algorithm"], c["hardware"]) == ("dpo", "nvidia"))
+
+    # A record the owner key signs must still be an owner session record.
+    for edit in (
+        {"run": "https://github.com/Master-33550336/masterrl/actions/runs/5"},
+        {"suite": "TC7"},
+        {"session": "../x"},
+    ):
+        bad = tmp_path / "bad"
+        bad.mkdir(exist_ok=True)
+        (bad / "r.json").write_text(json.dumps(dict(row, **edit)))
+        subprocess.run(
+            ["openssl", "dgst", "-sha256", "-sign", private, "-out", bad / "r.sig", bad / "r.json"],
+            check=True,
+        )
+        assert verified_records(bad, None, None, public) == []
+    # CLI: the owner public key comes from the environment.
+    output = tmp_path / "matrix.yaml"
+    script = str(Path(__file__).with_name("matrix.py"))
+    cmd = [sys.executable, script, "--records", str(path.parent), "--output", str(output)]
+    env = {**os.environ, "MRL_OWNER_EVIDENCE_PUBLIC_KEY": public.read_text()}
+    env.pop("MRL_TC7_PUBLIC_KEY", None)
+    subprocess.run(cmd, check=True, env=env)
+    assert dpo(json.loads(output.read_text()))["label"] == "Verified"
+    # An expired owner record leaves the cell Estimated.
+    old = (datetime.now(UTC) - timedelta(days=15)).isoformat()
+    path.write_text(json.dumps(dict(row, at=old), indent=2) + "\n")
+    subprocess.run(
+        ["openssl", "dgst", "-sha256", "-sign", private, "-out", path.with_suffix(".sig"), path],
+        check=True,
+    )
+    subprocess.run(cmd, check=True, env=env)
+    assert dpo(json.loads(output.read_text()))["label"] == "Estimated"
 
 
 REPO_ID = 7
@@ -232,3 +314,44 @@ def test_fetch_takes_trusted_main_runs_only_and_pages(tmp_path):
     rows = verified_records(out, public, found)
     assert [r["run"] for r in rows] == [RUN_URL.format(10)]  # 2: bad signature; 7: wrong run
     assert matrix(BUNDLES, rows, NOW)[0]["label"] == "Verified"
+
+
+def test_from_actions_trusts_only_the_owner_key_variable(tmp_path, monkeypatch):
+    """A PR can commit a public key with records signed by it; CI must not trust that file."""
+    private, public = keys(tmp_path)
+    repo = tmp_path / "repo"
+    tool = repo / "tools/capability-evidence"
+    tool.mkdir(parents=True)
+    (repo / "crates").symlink_to(record.ROOT / "crates")
+    script = tool / "matrix.py"
+    script.write_bytes(Path(__file__).with_name("matrix.py").read_bytes())
+    monkeypatch.setenv("MRL_OWNER_EVIDENCE_KEY", str(private))
+    cli = ["--engine", "trl", "--algorithm", "dpo", "--hardware", "nvidia", "--passed", "true"]
+    record.main([*cli, "--out", str(tool / "owner-records"), "--owner-run", "s-3"])
+    (tool / "owner-public-key.pem").write_bytes(public.read_bytes())  # a committed key
+    gh = fake_gh(
+        tmp_path,
+        {
+            "repos/Master-33550336/masterrl": json.dumps({"id": REPO_ID}).encode(),
+            listing("capability-evidence-trl-cpu", 1): b'{"artifacts": []}',
+            listing("capability-evidence-mlx-apple", 1): b'{"artifacts": []}',
+        },
+    )
+    output = tmp_path / "matrix.yaml"
+    cmd = [sys.executable, str(script), "--from-actions", "--output", str(output)]
+    env = {**os.environ, "PATH": f"{Path(gh).parent}{os.pathsep}{os.environ['PATH']}"}
+    env.pop("MRL_TC7_PUBLIC_KEY", None)
+
+    def labels(owner_key: str | None) -> set[str]:
+        env.pop("MRL_OWNER_EVIDENCE_PUBLIC_KEY", None)
+        if owner_key is not None:
+            env["MRL_OWNER_EVIDENCE_PUBLIC_KEY"] = owner_key
+        done = subprocess.run(cmd, check=True, env=env, capture_output=True, text=True)
+        assert ("owner records ignored" in done.stdout) == (not owner_key)
+        return {c["label"] for c in json.loads(output.read_text())}
+
+    assert labels(None) == {"Estimated"}
+    assert labels("") == {"Estimated"}
+    assert labels(public.read_text()) == {"Estimated", "Verified"}
+    refused = subprocess.run([*cmd, "--owner-public-key", str(public)], env=env, check=False)
+    assert refused.returncode != 0

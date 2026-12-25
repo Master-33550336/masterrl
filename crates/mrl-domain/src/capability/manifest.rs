@@ -414,6 +414,9 @@ pub struct Algorithm {
     pub resume: bool,
     /// Can pause.
     pub pause: bool,
+    /// Most GPUs on one machine for this method; overrides `spec.hardware.maxGpus`.
+    #[serde(default)]
+    pub max_gpus: Option<u32>,
 }
 
 /// `requires`.

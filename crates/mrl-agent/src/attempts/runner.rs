@@ -321,6 +321,38 @@ pub(super) mod reward_service;
 pub fn inputs_dir(job_dir: &Path) -> PathBuf {
     job_dir.join("inputs")
 }
+/// Harness-log offset of the failure detail: far past anything a worker writes, so a replayed
+/// exit stores it once (the core keeps one chunk per offset).
+const DETAIL_OFFSET: u64 = 1 << 62;
+/// Largest failure-detail chunk, header included: the core's `MAX_CHUNK_BYTES`, so it is
+/// stored as one row and never split inside a character.
+const DETAIL_MAX: usize = 64 << 10;
+
+/// The failure detail file (`detail_ref`, like `failure/traceback.txt`) as a harness log chunk.
+fn failure_detail(staging: &Path, rel: &str) -> Option<WorkerMessage> {
+    use mrl_proto::worker::v1::{LogChunk, LogStream};
+    let mut data = format!("[mrl-agent] failure detail ({rel}):\n").into_bytes();
+    let room = DETAIL_MAX.checked_sub(data.len() + 1)?;
+    let text = files::read_tail(staging, rel, room as u64)?;
+    // The tail may start inside a UTF-8 character: drop its continuation bytes.
+    let start = text
+        .iter()
+        .take(3)
+        .take_while(|b| *b & 0xC0 == 0x80)
+        .count();
+    data.extend(&text[start..]);
+    data.push(b'\n');
+    Some(WorkerMessage {
+        body: Some(WorkerBody::Log(LogChunk {
+            stream: LogStream::Harness as i32,
+            data,
+            rank: 0,
+            offset: DETAIL_OFFSET,
+        })),
+        ..WorkerMessage::default()
+    })
+}
+
 /// The writable staging folder.
 pub fn staging_dir(job_dir: &Path) -> PathBuf {
     job_dir.join("staging")
@@ -2001,6 +2033,16 @@ impl Runner {
                     self.rec.last_step = r.final_step;
                 }
                 self.rec.exit_report = Some(r.encode_to_vec());
+                // GC-4: the traceback lives in staging, which the janitor removes. It goes to
+                // the core with the attempt's logs, so the failure keeps its cause.
+                if let Some(log) = r
+                    .failure
+                    .as_ref()
+                    .filter(|f| !f.detail_ref.is_empty())
+                    .and_then(|f| failure_detail(&self.staging(), &f.detail_ref))
+                {
+                    let _ = self.relay(role_id, log).await;
+                }
                 self.rec.requests.retain(|raw| {
                     !mrl_proto::worker::v1::AgentMessage::decode(raw.as_slice())
                         .ok()
@@ -3186,6 +3228,44 @@ fn spawn_watch(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// GC-4: the traceback in staging becomes one harness log chunk (its end, at most 64 KiB)
+    /// at a fixed offset; a missing file, a path out of staging or a link sends nothing.
+    #[test]
+    fn the_failure_detail_goes_out_as_one_log_chunk() {
+        let dir = tempfile::tempdir().unwrap();
+        let staging = dir.path();
+        assert!(failure_detail(staging, "failure/traceback.txt").is_none());
+        std::fs::create_dir(staging.join("failure")).unwrap();
+        // A multi-byte character cut by the tail, then the error line.
+        let mut text = "é".repeat(DETAIL_MAX);
+        text.push_str("ValueError: boom");
+        std::fs::write(staging.join("failure/traceback.txt"), &text).unwrap();
+        let Some(WorkerMessage {
+            body: Some(WorkerBody::Log(c)),
+            ..
+        }) = failure_detail(staging, "failure/traceback.txt")
+        else {
+            panic!("a log chunk");
+        };
+        assert_eq!(c.offset, DETAIL_OFFSET);
+        assert!(
+            c.data.len() <= DETAIL_MAX,
+            "one stored chunk: {}",
+            c.data.len()
+        );
+        let data = String::from_utf8(c.data).expect("starts on a character boundary");
+        assert!(data.starts_with("[mrl-agent] failure detail (failure/traceback.txt):\n"));
+        assert!(data.ends_with("ValueError: boom\n"), "the end is kept");
+        assert!(failure_detail(staging, "../outside.txt").is_none());
+        #[cfg(unix)]
+        {
+            std::fs::write(dir.path().join("secret"), "s").unwrap();
+            std::os::unix::fs::symlink(dir.path().join("secret"), staging.join("failure/link"))
+                .unwrap();
+            assert!(failure_detail(staging, "failure/link").is_none());
+        }
+    }
 
     /// A started program that never ends on its own (stands in for `docker run`).
     #[cfg(unix)]

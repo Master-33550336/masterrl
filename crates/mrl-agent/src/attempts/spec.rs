@@ -571,8 +571,11 @@ impl AttemptSpec {
             && (self.placement.world_size > 1 || self.barrier || self.placement.node_rank != 0)
     }
 
+    /// A trainer in a machine group. TRL's group launcher on several GPUs of one machine
+    /// (one rank per GPU, no barrier, no peers) runs like any single-machine job.
     pub(crate) fn distributed_trainer(&self) -> bool {
-        self.engine == "trl-distributed" || self.ray_group()
+        (self.engine == "trl-distributed" && (self.barrier || self.placement.world_size > 1))
+            || self.ray_group()
     }
 
     /// Only the leader of a distributed trainer publishes metrics and checkpoints.
@@ -804,6 +807,23 @@ mod tests {
             Some("\"e1\"")
         );
         assert_eq!(spec.workers()[0].0, "trainer");
+    }
+
+    /// GB-10: TRL's group launcher on several GPUs of one machine is a plain launch (no
+    /// barrier, no peers, the only writer); a machine group still needs one GPU per machine.
+    #[test]
+    fn one_machine_trl_group_runs_without_a_barrier() {
+        let mut spec = AttemptSpec::from_launch(&launch(), &[], Path::new("/s")).unwrap();
+        spec.engine = "trl-distributed".into();
+        spec.roles[0].gpus = vec![0, 1];
+        spec.validate().unwrap();
+        assert!(!spec.distributed_trainer() && spec.writer() && spec.trains());
+        spec.barrier = true;
+        assert!(spec.distributed_trainer());
+        assert!(
+            spec.validate().is_err(),
+            "a machine group gets one GPU per machine"
+        );
     }
 
     #[test]

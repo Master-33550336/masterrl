@@ -433,7 +433,8 @@
         },
         "resume": { "type": "boolean" },
         "pause": { "description": "pause implies resume.", "type": "boolean" },
-        "estimator": { "type": "string" }
+        "estimator": { "type": "string" },
+        "maxGpus": { "description": "Most GPUs on one machine for this method (one process per GPU); overrides spec.hardware.maxGpus.", "type": "integer", "minimum": 1 }
       },
       "additionalProperties": false,
       "allOf": [

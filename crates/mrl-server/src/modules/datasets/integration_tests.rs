@@ -1691,6 +1691,71 @@ async fn hub_pinned_revision_reaches_prep_and_registered_output_sets_invalid() {
 
 #[tokio::test]
 #[ignore = "needs PostgreSQL (just dev)"]
+async fn a_finished_import_does_not_revive_a_version_that_left_ingesting() {
+    let env = Env::start().await;
+    let ds = env.dataset("int6 revive", json!({})).await;
+    let (status, created) = env
+        .call(
+            &env.owner,
+            Method::POST,
+            &format!("/datasets/{ds}/versions"),
+            Some(json!({"source":"remote","schema_id":"sft.messages.v1","url":"https://example.org/data"})),
+        )
+        .await;
+    assert_eq!(status, 202, "{created}");
+    let fetch = uuid_job(&created);
+    let version = created["id"].as_str().unwrap();
+    let id = version.parse::<DatasetVersionId>().unwrap().as_uuid();
+    // The version failed while the import was still running (INGESTING → INVALID).
+    sqlx::query("UPDATE dataset_versions SET state='INVALID' WHERE id=$1")
+        .bind(id)
+        .execute(env.core.db.pool())
+        .await
+        .unwrap();
+    let files: &[(&str, &[u8])] = &[
+        ("import.json", br#"{"source":"remote"}"#),
+        ("files/train.jsonl", b"{}\n"),
+    ];
+    env.worker_outputs(fetch, env.blob_manifest(files).await)
+        .await;
+    let failure = tokio::time::timeout(std::time::Duration::from_secs(25), async {
+        loop {
+            let failure: Option<String> =
+                sqlx::query_scalar("SELECT failure FROM dataset_work WHERE job_id=$1")
+                    .bind(fetch)
+                    .fetch_one(env.core.db.pool())
+                    .await
+                    .unwrap();
+            if let Some(failure) = failure {
+                return failure;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("the import's outputs were never decided");
+    assert!(failure.contains("no longer importing"), "{failure}");
+    let (state, job): (String, Uuid) =
+        sqlx::query_as("SELECT state, job_id FROM dataset_versions WHERE id=$1")
+            .bind(id)
+            .fetch_one(env.core.db.pool())
+            .await
+            .unwrap();
+    assert_eq!(
+        (state.as_str(), job),
+        ("INVALID", fetch),
+        "no INVALID → VALIDATING step"
+    );
+    let work: i64 = sqlx::query_scalar("SELECT count(*) FROM dataset_work WHERE version_id=$1")
+        .bind(id)
+        .fetch_one(env.core.db.pool())
+        .await
+        .unwrap();
+    assert_eq!(work, 1, "no prepare job was queued");
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL (just dev)"]
 async fn solo_dataset_lineage_uses_the_local_storage_namespace() {
     use mrl_server::modules::artifacts::{NodeLookup, LOCAL_ORG};
 
