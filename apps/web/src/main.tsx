@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { applyTheme } from '@mrl/ui';
 import { App } from './App';
 import { navRegistry, type NavEntry } from './app/nav.registry';
-import { getPrefs } from './app/prefs';
+import { getPrefs, setPrefs } from './app/prefs';
 import { createAppRouter } from './app/router';
 import { followDeepLinks, startSession } from './app/session';
 import { createQueryClient, mocksEnabled } from './lib/api';
@@ -13,6 +13,16 @@ const root = document.getElementById('root');
 if (!root) throw new Error('The page is missing its #root element.');
 
 applyTheme(getPrefs().theme);
+
+// `?org=…&workspace=…&project=…` (the link `just demo` prints) opens that project.
+const linked = new URLSearchParams(location.search);
+if (linked.has('project')) {
+  const [org, workspace, project] = ['org', 'workspace', 'project'].map(
+    (k) => linked.get(k) ?? undefined,
+  );
+  setPrefs({ scope: { org, workspace, project } });
+  history.replaceState(null, '', location.pathname + location.hash);
+}
 
 let nav: readonly NavEntry[] = navRegistry;
 // `import.meta.env.DEV` is replaced at build time, so production bundles drop the mocks entirely.

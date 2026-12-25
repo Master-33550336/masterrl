@@ -66,6 +66,34 @@ e2e:
     uv run --locked python tools/fixtures/make_fixtures.py
     uv run --script tests/e2e/m1/e2e1.py
 
+# Start a real solo core, a local CPU agent and the web app with a seeded demo project; prints the URL.
+# No Docker: PostgreSQL from MRL_DEMO_PG (default you@127.0.0.1:5432), files in target/demo/.
+# Starts from a clean `mrl_demo` database each time. MRL_PREBUILT_BINS=1 skips the build.
+demo:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    just demo-stop >/dev/null
+    [ -n "${MRL_PREBUILT_BINS:-}" ] || cargo build --locked -p mrl-server -p mrl-agent -p mrl-cli --bins
+    uv run --locked python tools/fixtures/make_fixtures.py >/dev/null
+    mkdir -p target
+    nohup uv run --script tools/dev/demo.py > target/demo.log 2>&1 &
+    echo "starting; progress in target/demo.log"
+    until grep -q '^ready ' target/demo.log; do
+        if ! kill -0 $! 2>/dev/null; then tail -40 target/demo.log; exit 1; fi
+        sleep 2
+    done
+    echo "MasterRL demo: $(grep '^ready ' target/demo.log | cut -d' ' -f2)  (stop: just demo-stop)"
+
+# Stop what `just demo` started
+demo-stop:
+    #!/usr/bin/env bash
+    pid=$(cat target/demo/demo.pid 2>/dev/null) || { echo "no demo running"; exit 0; }
+    # A stale pid (after a crash or reboot) may now be another program: only stop demo.py.
+    ps -p "$pid" -o command= | grep -q tools/dev/demo.py || { rm -f target/demo/demo.pid; echo "no demo running"; exit 0; }
+    kill "$pid" 2>/dev/null || { echo "no demo running"; exit 0; }
+    while kill -0 "$pid" 2>/dev/null; do sleep 1; done
+    echo "demo stopped"
+
 # Fail on unfinished-work markers in tracked files
 audit-placeholders:
     uv run --script tools/audit/placeholders.py

@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
-BIN = ROOT / "target" / "debug"
+BIN = ROOT / os.environ.get("CARGO_TARGET_DIR", "target") / "debug"
 PG = os.environ.get("MRL_M1_PG", "postgres://mrl:mrl-dev-only@127.0.0.1:55432")
 # The TRL adapter project the agent runs in process mode (its runtime is `uv:sha256:<lock>`).
 TRL = ROOT / "python" / "adapters" / "mrl-adapter-trl"

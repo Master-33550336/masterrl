@@ -227,6 +227,8 @@ export function MethodStep({ draft, onChange }: WizardStepProps) {
 }
 
 export function MachineStep({ draft, onChange }: WizardStepProps) {
+  // The method's own limit (else its engine's) from `GET /capabilities`; null: no limit.
+  const maxGpus = useTrainingDraft().method?.max_gpus ?? undefined;
   const machines = useQuery({
     queryKey: ['training machines'],
     queryFn: () => mrl().GET('/api/v1/machines'),
@@ -287,14 +289,19 @@ export function MachineStep({ draft, onChange }: WizardStepProps) {
         <input
           type="number"
           min={0}
-          max={1}
+          max={maxGpus}
           value={Number(trainer.gpu_count ?? 0)}
           onChange={(e) => {
             set({ ...trainer, gpu_count: e.target.valueAsNumber || 0 });
           }}
         />
       </label>
-      <p>One GPU per machine in 1.0. Use zero for training on the main processor.</p>
+      <p>
+        {maxGpus === undefined
+          ? 'All the graphics processors you ask for are on one machine.'
+          : `This method uses up to ${String(maxGpus)} on one machine.`}{' '}
+        Use zero for training on the main processor.
+      </p>
       {machines.data?.items.length === 0 && (
         <a href="#/machines" className="text-accent underline">
           Connect a machine

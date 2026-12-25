@@ -2,9 +2,15 @@ import { Button, PageHeader, StateChip } from '@mrl/ui';
 import { mrl } from '../../app/session';
 import { Failure, linkClass, Project, recordHref, usePages } from '../../app/shared';
 
+/** Only training runs: an evaluation is a run too (`kind` EVAL), shown in the Evaluation Lab. */
+export const TRAINING_RUNS = 'kind = "TRAIN"';
+
 export function useRuns(project: string) {
   return usePages(['project training runs', project], (cursor) =>
-    mrl().GET('/api/v1/projects/{prj}/runs', { path: { prj: project }, query: { cursor } }),
+    mrl().GET('/api/v1/projects/{prj}/runs', {
+      path: { prj: project },
+      query: { cursor, filter: TRAINING_RUNS },
+    }),
   );
 }
 

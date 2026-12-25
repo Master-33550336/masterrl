@@ -156,6 +156,9 @@ pub struct CapabilityItem {
     pub family: String,
     /// What the method needs, from the manifest's `requires`.
     pub requires: CapabilityRequires,
+    /// Most GPUs on one machine for this method (its own `maxGpus`, else the engine's);
+    /// null when the manifest sets no limit.
+    pub max_gpus: Option<u32>,
 }
 
 /// What a method needs (manifest `requires`).
@@ -629,6 +632,13 @@ async fn get_capabilities(
             items.push(CapabilityItem {
                 family: requires.family().to_owned(),
                 requires,
+                max_gpus: algo.max_gpus.or_else(|| {
+                    cand.manifest
+                        .spec
+                        .hardware
+                        .as_ref()
+                        .and_then(|h| h.max_gpus)
+                }),
                 engine: cand.name.clone(),
                 version: cand.version.clone(),
                 algorithm: algo.id.clone(),

@@ -101,6 +101,7 @@ describe('core status banner', () => {
     });
     const banner = await screen.findByText(/Reconnecting to MasterRL core…/);
     expect(banner.closest('[role="status"]')?.textContent).toMatch(/Next try in \d s/);
+    expect(banner.closest('[role="status"]')?.textContent).toContain('The core stopped answering.');
     expect(await axeViolations(container)).toEqual([]);
 
     act(() => {

@@ -409,3 +409,47 @@ jobs:
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: uv run tools/fixtures/make_fixtures.py
       - run: uv run tests/e2e/ui/data/run_live.py
+
+  # `just demo` (a real solo core, a CPU agent and the web app) and the main flow clicked
+  # through in a browser: sign-in, machines, models, datasets, a TRL CPU run, evals, settings.
+  web-demo:
+    name: web app on the real stack (CPU)
+    needs: [changes, build]
+    if: ${{ !cancelled() && needs.changes.outputs.any != 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      MRL_DEMO_PG: postgres://mrl:mrl-dev-only@127.0.0.1:55432
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/stack-bins
+      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter desktop exec playwright install --with-deps chromium
+      - uses: ./.github/actions/uv
+      - name: Install the CPU worker sandbox and database client
+        run: |
+          .github/scripts/install-ubuntu-packages.sh --no-install-recommends bubblewrap postgresql-client-16
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: docker compose -f deploy/local/compose.yaml up -d --wait postgres
+      - run: just demo
+      - name: Click through the main flow
+        run: pnpm --filter desktop exec playwright test --config ../../tests/e2e/ui/demo/playwright.config.mjs
+      - if: always()
+        run: just demo-stop
+      - if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: web-demo-logs
+          path: |
+            target/demo.log
+            target/demo/*.log
+            target/demo/playwright/
+            target/demo/agent-state/jobs/*/logs/**
+          if-no-files-found: ignore

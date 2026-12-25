@@ -31,8 +31,18 @@ const FORWARD = [
   'traceparent',
   'x-csrf-token',
 ];
-/** Response headers never passed back. */
-const DROP = ['set-cookie', 'connection', 'keep-alive', 'transfer-encoding'];
+/**
+ * Response headers never passed back. `fetch` has already decompressed the body, so its
+ * encoding and length no longer describe what is sent on.
+ */
+const DROP = [
+  'set-cookie',
+  'connection',
+  'keep-alive',
+  'transfer-encoding',
+  'content-encoding',
+  'content-length',
+];
 
 function problem(status: number, code: string, title: string, detail: string): Response {
   return new Response(JSON.stringify({ type: 'about:blank', title, status, code, detail }), {

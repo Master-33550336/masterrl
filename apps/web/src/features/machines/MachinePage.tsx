@@ -184,7 +184,15 @@ export default function MachinePage() {
                   value:
                     n.gpus.length === 0
                       ? 'None'
-                      : n.gpus.map((g) => `${g.model} (${gb(g.vram_total_bytes)})`).join(', '),
+                      : n.gpus
+                          .map(
+                            (g) =>
+                              `GPU ${g.index}: ${g.model} (${gb(g.vram_total_bytes)})` +
+                              (g.nvlink_peers.length > 0
+                                ? `, NVLink to GPU ${g.nvlink_peers.join(', ')}`
+                                : ''),
+                          )
+                          .join('; '),
                 },
                 {
                   key: 'Connected by',
