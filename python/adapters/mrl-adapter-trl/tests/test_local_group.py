@@ -6,13 +6,17 @@ multi-process run needs a machine with several NVIDIA GPUs."""
 import logging
 import pickle
 import signal
+import time
 from pathlib import Path
 
 import pytest
 
 from mrl_adapter_trl import launch
-from mrl_adapter_trl.launch import GROUP_STATE, DistributedSft, local_environment
+from mrl_adapter_trl.launch import GROUP_STATE, DistributedSft, local_environment, rank_context
+from mrl_adapter_trl.sft import dataset_roles
 from mrl_runtime.adapter import Allocation, JobContext, ResolvedConfig
+from mrl_runtime.data.adapter import ShardWriter, write_manifest
+from mrl_runtime.data.readers import read_records
 
 
 def _ctx(tmp_path: Path, gpus: tuple[int, ...], parallelism: str = "ddp") -> JobContext:
@@ -94,3 +98,44 @@ def test_a_follower_gets_rank_zeros_state_and_ignores_the_cancel_signal(
     assert (env["RANK"], env["WORLD_SIZE"]) == ("1", "2")
     assert (seen["group"], seen["attempt"]) == ("att/local", "att")
     assert signal.SIGTERM in ignored
+
+
+def test_each_rank_prepares_its_own_dataset_files(tmp_path: Path, train_file: Path) -> None:
+    """Every rank's prepare rewrites the dataset files of a staged `dataset_0` folder in its
+    scratch folder; ranks sharing one would read each other's half-written files."""
+    folder = tmp_path / "dataset_0"
+    writer = ShardWriter(folder)
+    records = [r.value for r in read_records(train_file)]
+    for record in records:
+        writer.add(record, "train")
+    write_manifest(folder, "sft.messages.v1", writer.close())
+    ctx = _ctx(tmp_path / "scratch", (0, 1, 2))
+    ctx.scratch_dir.mkdir()
+    ranks = [ctx, rank_context(ctx, 1), rank_context(ctx, 2)]
+    paths = [dataset_roles({"dataset_0": folder}, c.scratch_dir)["train"] for c in ranks]
+    assert len(set(paths)) == 3
+    for path in paths:
+        assert len(list(read_records(path))) == len(records)
+
+
+def test_the_other_ranks_share_one_grace_period() -> None:
+    """Stuck ranks are killed after one grace period in all, not one each."""
+
+    class Stuck:
+        killed = False
+
+        def join(self, timeout: float) -> None:
+            if not self.killed:
+                time.sleep(timeout)
+
+        def is_alive(self) -> bool:
+            return not self.killed
+
+        def kill(self) -> None:
+            self.killed = True
+
+    ranks = [Stuck() for _ in range(7)]
+    start = time.monotonic()
+    launch._end(ranks, grace=0.2)
+    assert all(r.killed for r in ranks)
+    assert time.monotonic() - start < 0.6

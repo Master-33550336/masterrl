@@ -8,6 +8,7 @@ import os
 import shutil
 import signal
 import socket
+import time
 from collections.abc import Iterator
 from dataclasses import replace
 from datetime import timedelta
@@ -174,12 +175,24 @@ def _check(followers: list[Any]) -> None:
 
 
 def _end(followers: list[Any], grace: float = 30.0) -> None:
-    """Wait for the other ranks to finish; stop any still running (rank 0 failed or ended)."""
+    """Wait up to `grace` in all for the other ranks; stop any still running (rank 0 failed
+    or ended). They ignore SIGTERM (see _follow), so they are killed."""
+    end = time.monotonic() + grace
     for p in followers:
-        p.join(grace)
+        p.join(max(0.0, end - time.monotonic()))
+    for p in followers:
         if p.is_alive():
-            p.kill()  # it ignores SIGTERM (see _follow)
-            p.join(5)
+            p.kill()
+    for p in followers:
+        p.join(5)
+
+
+def rank_context(ctx: JobContext, rank: int) -> JobContext:
+    """A spawned rank's context: its own scratch folder, since each rank's prepare rewrites
+    the dataset files there (`dataset_roles`)."""
+    scratch = ctx.scratch_dir / f"rank-{rank}"
+    scratch.mkdir(exist_ok=True)
+    return replace(ctx, scratch_dir=scratch)
 
 
 class DistributedSft(TrlSftEngine):
@@ -255,7 +268,11 @@ class DistributedSft(TrlSftEngine):
                 for peer in range(1, world):
                     env = self.env | {"RANK": str(peer), "LOCAL_RANK": str(peer)}
                     state = {k: getattr(self, k) for k in GROUP_STATE} | {"env": env}
-                    p = start.Process(target=_follow, args=(state, ctx), name=f"mrl-rank-{peer}")
+                    p = start.Process(
+                        target=_follow,
+                        args=(state, rank_context(ctx, peer)),
+                        name=f"mrl-rank-{peer}",
+                    )
                     p.start()
                     followers.append(p)
             # A late peer may reach a new listener after the old reservation ends.

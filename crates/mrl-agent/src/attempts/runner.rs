@@ -324,15 +324,23 @@ pub fn inputs_dir(job_dir: &Path) -> PathBuf {
 /// Harness-log offset of the failure detail: far past anything a worker writes, so a replayed
 /// exit stores it once (the core keeps one chunk per offset).
 const DETAIL_OFFSET: u64 = 1 << 62;
-/// Most of the failure detail sent: its end, where the error is.
-const DETAIL_MAX: u64 = 64 << 10;
+/// Largest failure-detail chunk, header included: the core's `MAX_CHUNK_BYTES`, so it is
+/// stored as one row and never split inside a character.
+const DETAIL_MAX: usize = 64 << 10;
 
 /// The failure detail file (`detail_ref`, like `failure/traceback.txt`) as a harness log chunk.
 fn failure_detail(staging: &Path, rel: &str) -> Option<WorkerMessage> {
     use mrl_proto::worker::v1::{LogChunk, LogStream};
-    let text = files::read_tail(staging, rel, DETAIL_MAX)?;
     let mut data = format!("[mrl-agent] failure detail ({rel}):\n").into_bytes();
-    data.extend(text);
+    let room = DETAIL_MAX.checked_sub(data.len() + 1)?;
+    let text = files::read_tail(staging, rel, room as u64)?;
+    // The tail may start inside a UTF-8 character: drop its continuation bytes.
+    let start = text
+        .iter()
+        .take(3)
+        .take_while(|b| *b & 0xC0 == 0x80)
+        .count();
+    data.extend(&text[start..]);
     data.push(b'\n');
     Some(WorkerMessage {
         body: Some(WorkerBody::Log(LogChunk {
@@ -3229,7 +3237,8 @@ mod tests {
         let staging = dir.path();
         assert!(failure_detail(staging, "failure/traceback.txt").is_none());
         std::fs::create_dir(staging.join("failure")).unwrap();
-        let mut text = "x".repeat(DETAIL_MAX as usize);
+        // A multi-byte character cut by the tail, then the error line.
+        let mut text = "é".repeat(DETAIL_MAX);
         text.push_str("ValueError: boom");
         std::fs::write(staging.join("failure/traceback.txt"), &text).unwrap();
         let Some(WorkerMessage {
@@ -3240,10 +3249,14 @@ mod tests {
             panic!("a log chunk");
         };
         assert_eq!(c.offset, DETAIL_OFFSET);
-        let data = String::from_utf8(c.data).unwrap();
+        assert!(
+            c.data.len() <= DETAIL_MAX,
+            "one stored chunk: {}",
+            c.data.len()
+        );
+        let data = String::from_utf8(c.data).expect("starts on a character boundary");
         assert!(data.starts_with("[mrl-agent] failure detail (failure/traceback.txt):\n"));
         assert!(data.ends_with("ValueError: boom\n"), "the end is kept");
-        assert!(data.len() < DETAIL_MAX as usize + 100);
         assert!(failure_detail(staging, "../outside.txt").is_none());
         #[cfg(unix)]
         {
