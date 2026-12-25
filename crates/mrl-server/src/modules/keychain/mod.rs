@@ -186,7 +186,13 @@ pub async fn carry_secret(
                 return Ok(Some((*label).to_owned()));
             }
             Ok(None) => {}
-            Err(e) if e.detail.starts_with(KEYCHAIN_CANCELLED) => return Err(e),
+            // The secret is still there; skipping it would look like it was lost.
+            Err(e)
+                if e.detail.starts_with(KEYCHAIN_CANCELLED)
+                    || e.detail.starts_with(KEYCHAIN_TIMEOUT) =>
+            {
+                return Err(e)
+            }
             Err(e) => {
                 tracing::warn!(source = label, error = %e, "could not look for a secret there")
             }
@@ -682,14 +688,11 @@ mod tests {
             None,
             "kept, not overwritten"
         );
-        struct Cancelled;
+        struct Fails(SeamError);
         #[async_trait]
-        impl SecretStore for Cancelled {
+        impl SecretStore for Fails {
             async fn get(&self, _: &str) -> Result<Option<Secret>, SeamError> {
-                Err(keychain_error(
-                    "read the keychain",
-                    &keyring::Error::PlatformFailure("User canceled the operation.".into()),
-                ))
+                Err(self.0.clone())
             }
             async fn set(&self, _: &str, _: Secret) -> Result<(), SeamError> {
                 Ok(())
@@ -699,9 +702,21 @@ mod tests {
             }
         }
         let empty = KeychainStore::file("mrl-empty", dir.path());
-        let cancelled: [(&str, &dyn SecretStore); 1] = [("os", &Cancelled)];
-        let e = carry_secret("pw", &empty, &cancelled).await.unwrap_err();
+        let cancelled = Fails(keychain_error(
+            "read the keychain",
+            &keyring::Error::PlatformFailure("User canceled the operation.".into()),
+        ));
+        let sources: [(&str, &dyn SecretStore); 1] = [("os", &cancelled)];
+        let e = carry_secret("pw", &empty, &sources).await.unwrap_err();
         assert!(e.detail.starts_with(KEYCHAIN_CANCELLED), "{e}");
+        // A keychain that never answered still holds the secret: stop, don't skip it.
+        let silent = Fails(SeamError::new(
+            "secrets",
+            format!("{KEYCHAIN_TIMEOUT}: the keychain did not answer"),
+        ));
+        let sources: [(&str, &dyn SecretStore); 1] = [("os", &silent)];
+        let e = carry_secret("pw", &empty, &sources).await.unwrap_err();
+        assert!(e.detail.starts_with(KEYCHAIN_TIMEOUT), "{e}");
     }
 
     #[test]

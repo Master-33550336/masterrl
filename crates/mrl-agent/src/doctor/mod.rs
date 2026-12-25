@@ -550,16 +550,28 @@ pub struct TaskLine {
 const SYSTEM_COMPONENTS: [&str; 4] = ["nvidia-driver", "cuda", "wsl2", "python-env"];
 
 /// Why `task`'s components can't work here, from the check results (`None`: nothing blocks).
-fn blocker(f: &Facts, checks: &[CheckResult], components: &[PlanComponent]) -> Option<String> {
+fn blocker(
+    f: &Facts,
+    task: &str,
+    checks: &[CheckResult],
+    components: &[PlanComponent],
+) -> Option<String> {
     let failed = |name: &str| {
         checks
             .iter()
             .find(|c| c.check == name && c.outcome == Outcome::Fail)
             .map(|c| c.summary.clone())
     };
-    // These block every task. Docker fails only in container mode, where every task needs it.
-    for name in ["os", "cpu_ram_disk", "python_uv", "docker"] {
+    // These block every task.
+    for name in ["os", "cpu_ram_disk", "python_uv"] {
         if let Some(why) = failed(name) {
+            return Some(why);
+        }
+    }
+    // Docker fails only in container mode, where training needs it. Playground serving
+    // workers run as host processes in every mode (serving/worker.rs).
+    if task != "playground" {
+        if let Some(why) = failed("docker") {
             return Some(why);
         }
     }
@@ -833,7 +845,7 @@ pub fn run(f: &Facts) -> DoctorReport {
             }
         }
         // Supported here only counts when the checks and the system components agree.
-        line.blocked_by = blocker(f, &checks, &components);
+        line.blocked_by = blocker(f, task, &checks, &components);
         if line.blocked_by.is_some() {
             caps.cannot.push(line);
         } else {
@@ -1185,7 +1197,16 @@ mod tests {
         f.container_mode = true;
         let r = run(&f);
         assert_eq!(outcome(&r, "docker"), (Outcome::Fail, Some("MRL-ENV-971")));
-        assert!(r.capabilities.can.is_empty(), "every task is blocked");
+        assert!(
+            r.capabilities.can.iter().all(|t| t.task == "playground"),
+            "every training task is blocked: {:?}",
+            r.capabilities.can
+        );
+        assert!(r
+            .capabilities
+            .cannot
+            .iter()
+            .any(|t| t.task == "sft-lora" && t.blocked_by.is_some()));
         f.tools.docker = Some("29.1.0".into());
         f.tools.docker_gpus = Some(false);
         assert_eq!(

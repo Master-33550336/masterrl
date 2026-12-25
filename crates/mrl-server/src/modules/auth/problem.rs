@@ -91,11 +91,11 @@ impl From<SeamError> for Fail {
     }
 }
 
-/// A keychain failure (`MRL-ENV-161: …`, `MRL-ENV-162: …`) as its own code, so clients
-/// show the right guidance (a cancelled prompt is not a locked keychain).
+/// A keychain failure (`MRL-ENV-161: …`, `MRL-ENV-162: …`, `MRL-ENV-970: …`) as its own
+/// code, so clients show the right guidance (a cancelled prompt is not a locked keychain).
 fn keychain_coded(detail: &str) -> Option<Coded> {
-    use crate::modules::keychain::{KEYCHAIN_CANCELLED, KEYCHAIN_FAILED};
-    [KEYCHAIN_CANCELLED, KEYCHAIN_FAILED]
+    use crate::modules::keychain::{KEYCHAIN_CANCELLED, KEYCHAIN_FAILED, KEYCHAIN_TIMEOUT};
+    [KEYCHAIN_CANCELLED, KEYCHAIN_FAILED, KEYCHAIN_TIMEOUT]
         .into_iter()
         .find_map(|code| {
             let rest = detail.strip_prefix(code)?.strip_prefix(": ")?;
@@ -312,6 +312,18 @@ mod tests {
             "MRL-ENV-161: could not read: locked".into(),
         ));
         assert_eq!(problem_for(locked).await["code"], "MRL-ENV-161");
+        let silent = format!(
+            "{}: the keychain did not answer within 45 s",
+            crate::modules::keychain::KEYCHAIN_TIMEOUT
+        );
+        for fail in [
+            Fail::from(SignInError::Store(silent.clone())),
+            Fail::from(SeamError::new("secrets", silent.clone())),
+        ] {
+            let p = problem_for(fail).await;
+            assert_eq!(p["code"], "MRL-ENV-970", "{p}");
+            assert_eq!(p["title"], "The keychain didn't answer in time.");
+        }
         let other = Fail::from(SignInError::Store("the vault is damaged".into()));
         assert_eq!(problem_for(other).await["code"], "MRL-ENV-161");
     }
@@ -331,6 +343,7 @@ mod tests {
             "MRL-ENV-160",
             "MRL-ENV-161",
             "MRL-ENV-162",
+            "MRL-ENV-970",
             "MRL-CONFLICT-160",
         ] {
             let c = Coded::new(code, StatusCode::CONFLICT, "x");
