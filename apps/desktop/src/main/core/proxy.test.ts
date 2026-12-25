@@ -1,5 +1,6 @@
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { gzipSync } from 'node:zlib';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { proxyToCore, type ProxyOptions } from './proxy';
 
@@ -13,6 +14,12 @@ beforeAll(async () => {
     req.on('data', (c: Buffer) => (body += c.toString()));
     req.on('end', () => {
       seen.push({ headers: req.headers, body, url: req.url ?? '' });
+      if (req.url?.endsWith('/gzip')) {
+        res
+          .writeHead(200, { 'content-type': 'application/json', 'content-encoding': 'gzip' })
+          .end(gzipSync('{"ok":true}'));
+        return;
+      }
       res
         .writeHead(201, { 'content-type': 'application/json', 'set-cookie': 'mrl_session=x' })
         .end('{"ok":true}');
@@ -59,6 +66,15 @@ describe('core proxy', () => {
     expect(last?.headers['x-mrl-launch-secret']).toBe('launch-secret');
     expect(last?.headers['idempotency-key']).toBe('k1');
     for (const h of ['authorization', 'cookie', 'origin']) expect(last?.headers[h]).toBeUndefined();
+  });
+
+  it('passes a compressed answer on decoded, without its encoding headers', async () => {
+    const r = await proxyToCore(
+      call({ url: 'app://app/api/v1/gzip', headers: { authorization: 'Bearer renderer-token' } }),
+      opts(),
+    );
+    expect(r.headers.get('content-encoding')).toBeNull();
+    expect(await r.json()).toEqual({ ok: true });
   });
 
   it.each([undefined, 'Bearer wrong-token!', 'Bearer renderer-tokenX', 'renderer-token'])(

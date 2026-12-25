@@ -8965,6 +8965,15 @@ components:
         maturity:
           type: string
           description: stable, beta or experimental.
+        max_gpus:
+          type:
+          - integer
+          - 'null'
+          format: int32
+          description: |-
+            Most GPUs on one machine for this method (its own `maxGpus`, else the engine's);
+            null when the manifest sets no limit.
+          minimum: 0
         precision:
           type: array
           items:

@@ -3,6 +3,7 @@ import { StateChip } from '@mrl/ui';
 import { useCurrentScope } from '../../app/scopes';
 import { mrl } from '../../app/session';
 import { Failure, linkClass, recordHref } from '../../app/shared';
+import { TRAINING_RUNS } from './RunsPage';
 
 const ended = new Set(['COMPLETED', 'FAILED', 'CANCELLED', 'REJECTED']);
 
@@ -13,7 +14,10 @@ export default function RunsHomeCard() {
     queryKey: ['home runs', project],
     enabled: !!project,
     queryFn: () =>
-      mrl().GET('/api/v1/projects/{prj}/runs', { path: { prj: project ?? '' }, query: {} }),
+      mrl().GET('/api/v1/projects/{prj}/runs', {
+        path: { prj: project ?? '' },
+        query: { filter: TRAINING_RUNS },
+      }),
   });
   const items = runs.data?.items ?? [];
   const active = items.filter((r) => !ended.has(r.state)).length;

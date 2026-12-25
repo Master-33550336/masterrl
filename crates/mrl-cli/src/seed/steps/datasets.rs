@@ -1,4 +1,4 @@
-//! Seeds the text and chat fixtures through the resumable uploads and dataset APIs.
+//! Seeds the text, chat and evaluation fixtures through the resumable uploads and dataset APIs.
 
 use super::super::{SeedState, SeedStep};
 use crate::api::{all_items, Api, Failure};
@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 use std::time::{Duration, Instant};
 
 type Fixture = (&'static str, &'static [u8], &'static str);
-const FIXTURES: [Fixture; 2] = [
+const FIXTURES: [Fixture; 3] = [
     (
         "sft.messages.v1",
         include_bytes!("../../../../../tests/fixtures/datasets/sft.messages.v1.jsonl"),
@@ -17,6 +17,11 @@ const FIXTURES: [Fixture; 2] = [
         "pretrain.text.v1",
         include_bytes!("../../../../../tests/fixtures/datasets/pretrain.text.v1.jsonl"),
         "35cd8270a82876fcd6f6d831e593c016b68a053331c3e77c25d5116a7bb0130e",
+    ),
+    (
+        "eval.v1",
+        include_bytes!("../../../../../tests/fixtures/datasets/eval.v1.jsonl"),
+        "c51408de060ec954902cd1cfc5885acbb0a7b60e5d9f1fe357b877cceca1a24c",
     ),
 ];
 

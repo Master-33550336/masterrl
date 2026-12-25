@@ -263,10 +263,18 @@ it.each([
   expect(saved).toHaveProperty('resources.roles.0.gpu', {});
 });
 
-it('offers one GPU per machine, as 1.0 trains on one GPU per machine (ADR-048)', () => {
+it("caps graphics processors at the method's own limit from /capabilities", async () => {
+  get.mockImplementation((path: string) => {
+    if (path.endsWith('/schema')) return schema;
+    if (path.endsWith('/capabilities'))
+      return { hardware: [], items: [{ ...item('sft', 'supervised', 'none'), max_gpus: 4 }] };
+    return { items: [] };
+  });
   show(<Fields />, initial);
-  expect(screen.getByLabelText('Number of graphics processors').getAttribute('max')).toBe('1');
-  expect(screen.getByText(/One GPU per machine in 1.0/)).toBeTruthy();
+  await waitFor(() => {
+    expect(screen.getByLabelText('Number of graphics processors').getAttribute('max')).toBe('4');
+  });
+  expect(screen.getByText(/uses up to 4 on one machine/)).toBeTruthy();
 });
 
 it('does not revive a pending check after editing and reverting settings', async () => {

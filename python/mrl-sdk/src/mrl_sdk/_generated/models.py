@@ -515,6 +515,9 @@ class CapabilityItem(TypedDict):
     maturity: str
     """stable, beta or experimental."""
 
+    max_gpus: NotRequired[int | None]
+    """Most GPUs on one machine for this method (its own `maxGpus`, else the engine's);"""
+
     precision: list[str]
     """Precisions it offers."""
 

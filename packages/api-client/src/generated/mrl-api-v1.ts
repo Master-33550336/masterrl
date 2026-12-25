@@ -4199,6 +4199,12 @@ export interface components {
       family: string;
       /** @description stable, beta or experimental. */
       maturity: string;
+      /**
+       * Format: int32
+       * @description Most GPUs on one machine for this method (its own `maxGpus`, else the engine's);
+       *     null when the manifest sets no limit.
+       */
+      max_gpus?: number | null;
       /** @description Precisions it offers. */
       precision: string[];
       /** @description Why it can't run. */

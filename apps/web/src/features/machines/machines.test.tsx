@@ -343,6 +343,7 @@ describe('machines', () => {
               arch: 'sm_86',
               device_uuid: 'GPU-1',
               health: 'OK',
+              nvlink_peers: [1],
             },
           ],
         }),
@@ -475,6 +476,7 @@ describe('machines', () => {
       ),
     ).toBeDefined();
     expect(await screen.findByRole('region', { name: 'GPU 0: RTX 3050 usage' })).toBeDefined();
+    expect(screen.getByText('GPU 0: RTX 3050 (4.0 GB), NVLink to GPU 1')).toBeDefined();
     expect(screen.getByText('Memory: 6.0 GB of 16 GB')).toBeDefined();
     expect(await screen.findByText('And 1 you can’t see.'.replace('’', "'"))).toBeDefined();
     await userEvent.setup().click(screen.getByRole('button', { name: 'Run the Doctor again' }));

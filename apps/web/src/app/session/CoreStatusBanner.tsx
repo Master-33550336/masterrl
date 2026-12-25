@@ -61,6 +61,7 @@ export function CoreStatusBanner() {
       <p role="status" className={statusLine}>
         <Icon name="clock" />
         Starting MasterRL core…
+        {status.reason && <span className="text-fg-muted">{status.reason}</span>}
       </p>
     );
   }
@@ -69,6 +70,8 @@ export function CoreStatusBanner() {
       <p role="status" className={statusLine}>
         <Icon name="clock" />
         Reconnecting to MasterRL core…
+        {/* Why it is waiting, with its code (MRL-ENV-970: a keychain window is open). */}
+        {status.reason && <span>{status.reason}</span>}
         <span className="text-fg-muted">
           {seconds !== undefined && seconds > 0
             ? `Next try in ${String(seconds)} s. `
