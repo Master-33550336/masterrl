@@ -113,6 +113,7 @@ describe('core status banner', () => {
     const alert = await screen.findByRole('alert');
     expect(alert.textContent).toContain('The app is reconnecting to its core.');
     expect(alert.textContent).toContain('It stopped 7 times');
+    expect(within(alert).queryByRole('link', { name: /Settings/ })).toBeNull();
     await user.click(within(alert).getByRole('button', { name: 'Try again' }));
     expect(fake.bridge.core.restart).toHaveBeenCalledTimes(1);
 
@@ -126,6 +127,23 @@ describe('core status banner', () => {
         before + 1,
       );
     });
+  });
+
+  it('links a missing data folder (MRL-ENV-996) to Settings > Data', async () => {
+    const user = userEvent.setup();
+    const { fake } = await renderDesktop('/', { core: fakeCore({ step: 'done' }) });
+    await screen.findByRole('heading', { level: 1, name: 'Welcome to MasterRL' });
+    act(() => {
+      fake.setCore({
+        phase: 'failed',
+        reason: 'MRL-ENV-996: the data folder /Volumes/Drive/MasterRL is missing.',
+      });
+    });
+    const alert = await screen.findByRole('alert');
+    const link = within(alert).getByRole('link', { name: /Open Settings, then Data/ });
+    expect(link.getAttribute('href')).toBe('/settings#data');
+    await user.click(link);
+    expect(await screen.findByRole('heading', { level: 2, name: 'Data and backups' })).toBeTruthy();
   });
 
   it('is not shown in a plain browser', async () => {

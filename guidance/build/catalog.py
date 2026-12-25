@@ -2026,8 +2026,9 @@ CATALOG: dict[str, Any] = {'schema_version': 1,
                     'the next events.',
              'what_to_do': {'steps': ['Open the `events.parked` alert. It names the failing step, '
                                       'the event and the last error.',
-                                      'Fix the cause (often a machine, a disk or a setting), then '
-                                      'replay the alert with `POST /api/v1/alerts/<id>:replay`.',
+                                      'Fix the cause, often a machine, a disk or a setting. Then '
+                                      'press Replay events on the alert (or call `POST '
+                                      '/api/v1/alerts/<id>:replay`).',
                                       'If the events are no longer needed, resolve the alert '
                                       'instead. They are then not delivered again.']}},
             {'code': 'MRL-INTERNAL-130',

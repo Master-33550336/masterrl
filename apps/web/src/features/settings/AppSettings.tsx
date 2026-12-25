@@ -5,6 +5,7 @@ import { useCurrentScope } from '../../app/scopes';
 import { getSession, mrl, type Schemas } from '../../app/session';
 import { DesktopOnly } from './DesktopOnly';
 import { useDesktopSettings } from './desktop-settings';
+import { experimentalOn, orgSettingsKey, useOrgSettings } from './experimental';
 
 const SLEEP_KEY = ['desktop', 'sleep'] as const;
 
@@ -83,12 +84,8 @@ export function ExperimentalMethods() {
   const { current } = useCurrentScope();
   const { org, workspace } = current;
   const queries = useQueryClient();
-  const key = ['org-settings', org?.id];
-  const settings = useQuery({
-    queryKey: key,
-    queryFn: () => mrl().GET('/api/v1/orgs/{org}/settings', { path: { org: org?.id ?? '' } }),
-    enabled: org !== undefined,
-  });
+  const key = orgSettingsKey(org?.id);
+  const settings = useOrgSettings(org?.id);
   const save = useMutation({
     // If-Match: a change another owner made since this read answers 412 instead of being lost.
     mutationFn: ({ etag, body }: { etag: string; body: Schemas['OrgSettingsPatch'] }) =>
@@ -104,7 +101,7 @@ export function ExperimentalMethods() {
   if (settings.isError) return <PlainError {...describeError(settings.error)} />;
   if (!settings.data) return null;
   const { etag, experimental_methods: value } = settings.data;
-  const on = value === true || (Array.isArray(value) && value.includes(workspace.id));
+  const on = experimentalOn(value, workspace.id);
   const listed = value === true ? org.workspaces.map((w) => w.id) : value === false ? [] : value;
   return (
     <div className="flex flex-col gap-3">

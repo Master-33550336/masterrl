@@ -79,12 +79,14 @@ const hardwareOnly = (item: Schemas['CapabilityItem']) =>
   item.problems.every((p) => hardwareCodes.has(p.code));
 
 export function MethodStep({ draft, onChange }: WizardStepProps) {
-  const { strategy, schema, capabilities } = useTrainingDraft();
+  const { strategy, schema, capabilities, experimental } = useTrainingDraft();
   const config = object(draft.config);
   const common = object(config.common);
   const engine = text(common.engine);
   const algorithm = text(draft.algorithm_id);
-  const items = capabilities.data?.items ?? [];
+  const items = (capabilities.data?.items ?? []).filter(
+    (i) => experimental || i.maturity !== 'experimental',
+  );
   function pick(item: Schemas['CapabilityItem']) {
     const ref = item.engine + '@' + item.version;
     const next: JsonObject = { ...config, common: { ...common, engine: ref } };
@@ -173,6 +175,7 @@ export function MethodStep({ draft, onChange }: WizardStepProps) {
                               disabled={!i.runnable}
                             >
                               {i.engine} {i.version}
+                              {i.maturity === 'experimental' && ' (experimental)'}
                             </option>
                           ))}
                         </select>
