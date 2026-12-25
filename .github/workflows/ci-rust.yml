@@ -7,7 +7,7 @@ name: ci-rust
 on:
   pull_request:
   push:
-    branches: [main, a1/w10-integration]
+    branches: [main, a1/w10-integration, a1/gap-ci-speed-base]
   schedule:
     - cron: "11 2 * * *"
   workflow_dispatch:

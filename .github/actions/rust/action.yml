@@ -20,4 +20,4 @@ runs:
         cache-shared-key: ${{ inputs.cache }}
         cache-save-if: >-
           ${{ inputs.save == 'true' && github.event_name != 'pull_request' &&
-          (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/a1/w10-integration') }}
+          (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/a1/w10-integration' || github.ref == 'refs/heads/a1/gap-ci-speed-base') }}
