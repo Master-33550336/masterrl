@@ -63,7 +63,9 @@ impl DoctorSource for LocalDoctor {
             .map_err(|e| e.to_string())?;
         let root = existing(&cfg.state_dir);
         let envs = mrl_agent::envs::installed_in(&cfg.state_dir.join("envs"));
-        let facts = doctor::Facts::gather_from((self.backends)(), &root, envs).await;
+        let facts = doctor::Facts::gather_from((self.backends)(), &root, envs)
+            .await
+            .with_worker_mode(cfg.worker_mode);
         Ok(doctor::run(&facts))
     }
 }

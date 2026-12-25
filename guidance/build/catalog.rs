@@ -3611,6 +3611,47 @@ pub static CATALOG: Value = Value::Map(&[
             ])),
         ]),
         Value::Map(&[
+            ("code", Value::Str("MRL-ENV-970")),
+            ("title", Value::Str("The keychain didn't answer in time.")),
+            ("why", Value::Str("The app waits for the keychain to give it its saved passwords. The keychain may be locked, or asking for your permission in a window that is easy to miss.")),
+            ("what_to_do", Value::Map(&[
+                ("steps", Value::List(&[
+                    Value::Str("Look for a keychain window, answer it, then start the app again."),
+                ])),
+                ("macos", Value::List(&[
+                    Value::Str("In the window that asks to use the keychain, enter your Mac password and choose Always Allow."),
+                    Value::Str("Builds you compiled yourself ask again after each rebuild. To stop that while developing, set backend = \"file\" under [keychain] in the settings file."),
+                ])),
+                ("linux", Value::List(&[
+                    Value::Str("Unlock your keyring, for example by signing in to the desktop again."),
+                ])),
+            ])),
+        ]),
+        Value::Map(&[
+            ("code", Value::Str("MRL-ENV-971")),
+            ("title", Value::Str("Training runs in containers here, but Docker isn't running.")),
+            ("why", Value::Str("This machine is set to run training only in Docker containers (worker_mode = \"container\" in agent.toml). Without Docker, every run here fails.")),
+            ("what_to_do", Value::Map(&[
+                ("steps", Value::List(&[
+                    Value::Str("Install or start Docker, then run the Doctor again."),
+                    Value::Str("Or set worker_mode = \"process\" in agent.toml to train without containers."),
+                ])),
+            ])),
+            ("docs_link", Value::Str("https://docs.docker.com/get-started/get-docker/")),
+        ]),
+        Value::Map(&[
+            ("code", Value::Str("MRL-ENV-972")),
+            ("title", Value::Str("Docker can't use this machine's NVIDIA GPUs.")),
+            ("why", Value::Str("Training here runs in Docker containers, and Docker needs the NVIDIA Container Toolkit to give them the GPUs.")),
+            ("what_to_do", Value::Map(&[
+                ("steps", Value::List(&[
+                    Value::Str("Install the NVIDIA Container Toolkit, restart Docker, then run the Doctor again."),
+                    Value::Str("Or set worker_mode = \"process\" in agent.toml to train without containers."),
+                ])),
+            ])),
+            ("docs_link", Value::Str("https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html")),
+        ]),
+        Value::Map(&[
             ("code", Value::Str("MRL-ENV-996")),
             ("title", Value::Str("The data folder is missing.")),
             ("why", Value::Str("The app keeps its data in a folder you chose, and that folder can't be found. The drive it is on may be disconnected, or the folder was moved or renamed.")),

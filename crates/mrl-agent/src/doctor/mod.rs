@@ -137,6 +137,9 @@ pub struct Tools {
     pub python: Option<String>,
     /// Docker server version (`None` when Docker is missing or not running).
     pub docker: Option<String>,
+    /// Whether Docker can pass NVIDIA GPUs to containers (`--gpus`). `None`: not checked
+    /// (Docker is down or there is no NVIDIA GPU).
+    pub docker_gpus: Option<bool>,
 }
 
 /// Everything the checks look at.
@@ -150,6 +153,8 @@ pub struct Facts {
     pub envs: Vec<InstalledEnv>,
     /// Free bytes on the state disk.
     pub state_disk_free: Option<u64>,
+    /// `worker_mode = "container"` in agent.toml: workers run only in Docker.
+    pub container_mode: bool,
 }
 
 async fn version(program: &str, args: &[&str]) -> Option<String> {
@@ -175,10 +180,41 @@ async fn version(program: &str, args: &[&str]) -> Option<String> {
     (out.status.success() && !text.is_empty()).then_some(text)
 }
 
+/// True when Docker can hand NVIDIA GPUs to containers without pulling anything: the NVIDIA
+/// Container Toolkit's hook is installed (Docker's `--gpus` driver needs it), or `docker info`
+/// (`info_json`, `{{json .}}`) lists an NVIDIA runtime or NVIDIA CDI devices.
+// ponytail: the hook is looked up on this process's PATH, which is the daemon's host for a
+// local Docker; a remote DOCKER_HOST relies on the `docker info` signals alone.
+fn docker_reaches_gpus(hook_installed: bool, info_json: Option<&str>) -> bool {
+    let Some(info) = info_json.and_then(|j| serde_json::from_str::<serde_json::Value>(j).ok())
+    else {
+        return hook_installed;
+    };
+    let runtime = info["Runtimes"]
+        .as_object()
+        .is_some_and(|r| r.keys().any(|k| k.contains("nvidia")));
+    let cdi = info["DiscoveredDevices"].as_array().is_some_and(|d| {
+        d.iter().any(|x| {
+            x["ID"]
+                .as_str()
+                .is_some_and(|id| id.starts_with("nvidia.com/gpu"))
+        })
+    });
+    hook_installed || runtime || cdi
+}
+
 impl Facts {
     /// Reads the facts of this machine.
     pub async fn gather(ctx: &Arc<AgentContext>, envs: &Envs) -> Self {
-        Self::gather_from(ctx.hw.clone(), ctx.state.root(), envs.installed()).await
+        Self::gather_from(ctx.hw.clone(), ctx.state.root(), envs.installed())
+            .await
+            .with_worker_mode(ctx.config.worker_mode)
+    }
+
+    /// The facts for agent.toml's `worker_mode`.
+    pub fn with_worker_mode(mut self, mode: crate::config::WorkerMode) -> Self {
+        self.container_mode = mode == crate::config::WorkerMode::Container;
+        self
     }
 
     /// Reads the facts from hardware backends, the state folder and its environments. Opens
@@ -197,15 +233,28 @@ impl Facts {
             Some(v) => Some(v),
             None => version("python", &["--version"]).await,
         };
+        let docker = version("docker", &["version", "--format", "{{.Server.Version}}"]).await;
+        let nvidia = inventory.gpus.iter().any(|g| g.vendor == GpuVendor::Nvidia);
+        let docker_gpus = if docker.is_some() && nvidia {
+            let info = version("docker", &["info", "--format", "{{json .}}"]).await;
+            Some(docker_reaches_gpus(
+                crate::envs::which("nvidia-container-runtime-hook").is_some(),
+                info.as_deref(),
+            ))
+        } else {
+            None
+        };
         Self {
             inventory,
             tools: Tools {
                 uv: version("uv", &["--version"]).await,
                 python,
-                docker: version("docker", &["version", "--format", "{{.Server.Version}}"]).await,
+                docker,
+                docker_gpus,
             },
             envs,
             state_disk_free: crate::envs::disk_free(state_root),
+            container_mode: false,
         }
     }
 }
@@ -436,13 +485,23 @@ fn python_uv(f: &Facts) -> (Outcome, String, Option<&'static str>) {
 }
 
 fn docker(f: &Facts) -> (Outcome, String, Option<&'static str>) {
-    match &f.tools.docker {
-        Some(v) => (Outcome::Ok, format!("Docker {v}"), None),
-        None => (
+    match (&f.tools.docker, f.container_mode) {
+        (None, false) => (
             Outcome::Warn,
             "Docker is not installed or not running; container runtimes stay off".into(),
             Some("MRL-ENV-012"),
         ),
+        (None, true) => (
+            Outcome::Fail,
+            "Docker is not installed or not running, and this machine runs training in containers (worker_mode = \"container\"). Install or start Docker, or set worker_mode = \"process\" in agent.toml".into(),
+            Some("MRL-ENV-971"),
+        ),
+        (Some(v), true) if f.tools.docker_gpus == Some(false) => (
+            Outcome::Fail,
+            format!("Docker {v} can't give containers this machine's NVIDIA GPUs. Install the NVIDIA Container Toolkit and restart Docker, or set worker_mode = \"process\" in agent.toml"),
+            Some("MRL-ENV-972"),
+        ),
+        (Some(v), _) => (Outcome::Ok, format!("Docker {v}"), None),
     }
 }
 
@@ -491,7 +550,12 @@ pub struct TaskLine {
 const SYSTEM_COMPONENTS: [&str; 4] = ["nvidia-driver", "cuda", "wsl2", "python-env"];
 
 /// Why `task`'s components can't work here, from the check results (`None`: nothing blocks).
-fn blocker(f: &Facts, checks: &[CheckResult], components: &[PlanComponent]) -> Option<String> {
+fn blocker(
+    f: &Facts,
+    task: &str,
+    checks: &[CheckResult],
+    components: &[PlanComponent],
+) -> Option<String> {
     let failed = |name: &str| {
         checks
             .iter()
@@ -501,6 +565,13 @@ fn blocker(f: &Facts, checks: &[CheckResult], components: &[PlanComponent]) -> O
     // These block every task.
     for name in ["os", "cpu_ram_disk", "python_uv"] {
         if let Some(why) = failed(name) {
+            return Some(why);
+        }
+    }
+    // Docker fails only in container mode, where training needs it. Playground serving
+    // workers run as host processes in every mode (serving/worker.rs).
+    if task != "playground" {
+        if let Some(why) = failed("docker") {
             return Some(why);
         }
     }
@@ -774,7 +845,7 @@ pub fn run(f: &Facts) -> DoctorReport {
             }
         }
         // Supported here only counts when the checks and the system components agree.
-        line.blocked_by = blocker(f, &checks, &components);
+        line.blocked_by = blocker(f, task, &checks, &components);
         if line.blocked_by.is_some() {
             caps.cannot.push(line);
         } else {
@@ -927,7 +998,9 @@ pub async fn cli(config: Option<&Path>, args: DoctorArgs) -> std::process::ExitC
         // agent may be writing. The doctor only reads.
         let state = crate::state::StateDir::open(&cfg.state_dir)?;
         let envs = crate::envs::installed_in(&state.root().join("envs"));
-        let facts = Facts::gather_from(crate::hw::registry::backends(), state.root(), envs).await;
+        let facts = Facts::gather_from(crate::hw::registry::backends(), state.root(), envs)
+            .await
+            .with_worker_mode(cfg.worker_mode);
         let report = run(&facts);
         state.write_atomic(REPORT_FILE, pretty(&report).as_bytes())?;
         if let Some(task) = &args.plan {
@@ -1066,9 +1139,11 @@ mod tests {
                 uv: Some("uv 0.11.28".into()),
                 python: None,
                 docker: None,
+                docker_gpus: None,
             },
             envs: Vec::new(),
             state_disk_free: Some(500 * GIB),
+            container_mode: false,
         }
     }
 
@@ -1113,6 +1188,56 @@ mod tests {
         let (outcome, line, _) = apple(&f);
         assert_eq!(outcome, Outcome::Ok);
         assert_eq!(line, "Apple M4 Pro with 24 GiB unified memory, can run MLX");
+    }
+
+    #[test]
+    fn container_mode_needs_docker_and_its_gpu_access() {
+        let mut f = facts(1, 24 * GIB);
+        assert_eq!(outcome(&run(&f), "docker").0, Outcome::Warn, "process mode");
+        f.container_mode = true;
+        let r = run(&f);
+        assert_eq!(outcome(&r, "docker"), (Outcome::Fail, Some("MRL-ENV-971")));
+        assert!(
+            r.capabilities.can.iter().all(|t| t.task == "playground"),
+            "every training task is blocked: {:?}",
+            r.capabilities.can
+        );
+        assert!(r
+            .capabilities
+            .cannot
+            .iter()
+            .any(|t| t.task == "sft-lora" && t.blocked_by.is_some()));
+        f.tools.docker = Some("29.1.0".into());
+        f.tools.docker_gpus = Some(false);
+        assert_eq!(
+            outcome(&run(&f), "docker"),
+            (Outcome::Fail, Some("MRL-ENV-972"))
+        );
+        f.tools.docker_gpus = Some(true);
+        assert_eq!(outcome(&run(&f), "docker"), (Outcome::Ok, None));
+        // No NVIDIA GPU: the GPU part is not checked.
+        f.tools.docker_gpus = None;
+        assert_eq!(outcome(&run(&f), "docker"), (Outcome::Ok, None));
+    }
+
+    #[test]
+    fn docker_gpu_access_from_the_hook_or_docker_info() {
+        assert!(docker_reaches_gpus(true, None));
+        assert!(!docker_reaches_gpus(false, None));
+        assert!(!docker_reaches_gpus(
+            false,
+            Some(r#"{"Runtimes":{"runc":{},"io.containerd.runc.v2":{}}}"#)
+        ));
+        assert!(docker_reaches_gpus(
+            false,
+            Some(r#"{"Runtimes":{"runc":{},"nvidia":{"path":"nvidia-container-runtime"}}}"#)
+        ));
+        assert!(docker_reaches_gpus(
+            false,
+            Some(
+                r#"{"Runtimes":{"runc":{}},"DiscoveredDevices":[{"Source":"cdi","ID":"nvidia.com/gpu=all"}]}"#
+            )
+        ));
     }
 
     #[test]
