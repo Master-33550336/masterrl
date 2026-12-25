@@ -1273,6 +1273,19 @@ pub const REGISTRY: &[(ErrorCode, &str)] = &[
         code(ErrorFamily::Cap, 969),
         "Several GPUs on one machine train with full SFT only.",
     ),
+    // Gap audit 2026-12-24, part 13: the keychain at start, Docker in container mode (970-972).
+    (
+        code(ErrorFamily::Env, 970),
+        "The keychain didn't answer in time.",
+    ),
+    (
+        code(ErrorFamily::Env, 971),
+        "Training runs in containers here, but Docker isn't running.",
+    ),
+    (
+        code(ErrorFamily::Env, 972),
+        "Docker can't use this machine's NVIDIA GPUs.",
+    ),
     // Gap audit 2026-12-24, part 3: checkpoints (988-991).
     (
         code(ErrorFamily::State, 988),

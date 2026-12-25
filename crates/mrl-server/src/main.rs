@@ -110,13 +110,17 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    match runtime.block_on(run(cli)) {
+    let code = match runtime.block_on(run(cli)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("{NAME}: {}", e.explain());
             ExitCode::FAILURE
         }
-    }
+    };
+    // A keychain call still waiting on a window nobody answers can't be cancelled; exit
+    // anyway instead of waiting for it (MRL-ENV-970).
+    runtime.shutdown_timeout(std::time::Duration::from_secs(10));
+    code
 }
 
 async fn run(cli: Cli) -> Result<(), Failure> {
