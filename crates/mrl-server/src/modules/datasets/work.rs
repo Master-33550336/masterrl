@@ -14,6 +14,7 @@ use crate::modules::jobs::{
 use crate::seams::{AuditEvent, AuditOutcome, AuditSink, SeamError};
 use mrl_domain::failure::{FailureClass, FailureCode};
 use mrl_domain::ids::DatasetVersionId;
+use mrl_domain::state::{DatasetVersion, DatasetVersionEvent, DatasetVersionState, StateMachine};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
@@ -368,7 +369,24 @@ async fn save(
             source,
             inputs,
             files,
-        } => {
+        } => 'follow: {
+            // The DatasetVersion machine allows only INGESTING → VALIDATING here.
+            let state: Option<String> = sqlx::query_scalar(
+                "SELECT state FROM dataset_versions WHERE id=$1 AND job_id=$2 FOR UPDATE",
+            )
+            .bind(p.version_id)
+            .bind(p.job_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+            let Some(to) = state
+                .and_then(|s| s.parse::<DatasetVersionState>().ok())
+                .and_then(|from| {
+                    DatasetVersion::can_transition(from, DatasetVersionEvent::FinishIngest).ok()
+                })
+            else {
+                let reason = "The dataset version is no longer importing, so it was not prepared.";
+                break 'follow (None, Some(reason.to_string()));
+            };
             let next = queue(
                 &mut tx,
                 p.version_id,
@@ -386,9 +404,16 @@ async fn save(
             .await?;
             originals(&mut tx, p.version_id, p.org_id, &files).await?;
             sqlx::query(
-                "UPDATE dataset_versions SET source_ref=source_ref || $1, state='VALIDATING', job_id=$2
+                "UPDATE dataset_versions SET source_ref=source_ref || $1, state=$5, job_id=$2
                  WHERE id=$3 AND job_id=$4",
-            ).bind(source).bind(next).bind(p.version_id).bind(p.job_id).execute(&mut *tx).await?;
+            )
+            .bind(source)
+            .bind(next)
+            .bind(p.version_id)
+            .bind(p.job_id)
+            .bind(to.as_str())
+            .execute(&mut *tx)
+            .await?;
             audit
                 .record_in(
                     &mut tx,

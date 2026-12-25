@@ -189,7 +189,8 @@ enum LogStream {
 message SampleBatch {
   uint64 step = 1;
   repeated Sample samples = 2;
-  // Object-store reference for samples above max_message_bytes.
+  // Unused: always empty. The runtime splits a step into batches that each fit
+  // max_message_bytes and trims a single sample that is too large. The core stores it as sent.
   string overflow_ref = 3;
 }
 

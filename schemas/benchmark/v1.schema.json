@@ -105,7 +105,7 @@
           "required": ["kind", "judge"],
           "properties": {
             "kind": { "const": "judge" },
-            "judge": { "description": "Path or name of a judge-prompt/v1 document.", "type": "string", "minLength": 1 }
+            "judge": { "description": "Not in 1.0: AI-judge eval scoring is refused (MRL-VAL-321). Judges score rewards only.", "type": "string", "minLength": 1 }
           },
           "additionalProperties": false
         },
