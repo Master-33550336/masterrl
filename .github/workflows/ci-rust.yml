@@ -108,8 +108,10 @@ jobs:
           fi
           exit "$fail"
 
+      # ponytail: PRs skip this; nothing uses cfg(debug_assertions) and native (release.yml) builds the
+      # release core and agent on every PR. Push and nightly still build the whole workspace in release.
       - name: release build
-        if: env.FULL == 'true'
+        if: env.FULL == 'true' && github.event_name != 'pull_request'
         run: cargo build --workspace --release --locked
 
       # Type-checks the targets the native runners do not build (the desktop app ships all of them).
