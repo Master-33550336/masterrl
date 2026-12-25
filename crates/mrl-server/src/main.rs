@@ -504,3 +504,4 @@ mod tests {
         assert_ne!(launch_secret(&[]).0, s);
     }
 }
+// probe: CI speed measurement (part 12), never merged.
