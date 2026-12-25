@@ -186,6 +186,7 @@ async fn prepare(
     let mut envs = HashMap::new();
     for rt in &spec.runtimes {
         if spec.roles.iter().any(|r| r.runtime_ref == rt.runtime_ref) {
+            crate::container::mode_allows(&sh.ctx.config, &spec.engine, rt)?;
             let m = sh
                 .envs
                 .materialize_for(rt, &id, &say, spec.distributed_trainer())

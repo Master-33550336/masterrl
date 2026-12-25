@@ -142,6 +142,10 @@ pub fn runtime_ref(env: &Value) -> Option<String> {
     }
 }
 
+/// The only TRL lock with vLLM in it: an image counts as a vLLM runtime only when built from it
+/// (worker-trl images from `uv.lock` have no vLLM).
+const VLLM_LOCK: &str = "runtimes/rollout.lock";
+
 pub(super) fn approved_vllm(
     spec: &Value,
     mode: &str,
@@ -165,6 +169,7 @@ pub(super) fn approved_vllm(
                     .as_str()
                     .and_then(|image| image.rsplit_once("@sha256:"));
                 env["kind"] == "oci"
+                    && env["lockfile"] == VLLM_LOCK
                     && env["accelerator"]["vendor"] == "nvidia"
                     && pinned.is_some_and(|(image, digest)| {
                         !image.is_empty()
@@ -350,7 +355,7 @@ mod tests {
         let mut spec = json!({
             "capabilities": {"rollout": {"providers": ["vllm-colocate", "vllm-server"]}},
             "runtime": {"environments": [
-                {"id":"gpu", "kind":"oci", "image":image,
+                {"id":"gpu", "kind":"oci", "image":image, "lockfile": VLLM_LOCK,
                  "accelerator":{"vendor":"nvidia"}}
             ]},
             "runtimes": [{"role":"trainer", "runtime_ref":"gpu"}],
@@ -392,6 +397,33 @@ mod tests {
             .push(json!({"role":"rollout","runtime_ref":"gpu"}));
         assert!(approved_vllm(&spec, "server", &[]));
         assert!(approved_vllm(&spec, "server", &[role, rollout]));
+    }
+
+    /// GB-9 review: the published worker image (pin.py's cuda13-oci, built from uv.lock)
+    /// is pinned, NVIDIA and a trainer runtime, yet ships no vLLM: colocate stays refused.
+    #[test]
+    fn a_pinned_worker_image_without_vllm_is_no_vllm_runtime() {
+        let image = format!("ghcr.io/o/r/worker-trl@sha256:{}", "b".repeat(64));
+        let spec = json!({
+            "capabilities": {"rollout": {"providers": ["hf-generate", "vllm-colocate"]}},
+            "runtime": {"environments": [
+                {"id": "cuda13-uv", "kind": "uv", "lockfile": "uv.lock", "lockSha256": "aa",
+                 "platform": "linux/amd64", "accelerator": {"vendor": "nvidia"}},
+                {"id": "cuda13-oci", "kind": "oci", "image": image, "lockfile": "uv.lock",
+                 "lockSha256": "aa", "platform": "linux/amd64",
+                 "accelerator": {"vendor": "nvidia"}}
+            ]},
+            "runtimes": [{"role": "trainer", "runtime_ref": "cuda13-uv"},
+                         {"role": "trainer", "runtime_ref": "cuda13-oci"}],
+            "topology": {"roles": [{"kind": "trainer"}]}
+        });
+        assert!(!approved_vllm(&spec, "colocate", &[]));
+        let role = mrl_proto::agent::v1::RoleLaunch {
+            kind: "trainer".into(),
+            runtime_ref: format!("oci:{image}"),
+            ..Default::default()
+        };
+        assert!(!approved_vllm(&spec, "colocate", &[role]));
     }
 
     fn spec() -> Value {

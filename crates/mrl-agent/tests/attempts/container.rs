@@ -78,7 +78,7 @@ async fn a_run_completes_in_the_pinned_worker_image() {
     )
     .unwrap();
     attempts.launch(spec).unwrap();
-    let decision = tokio::time::timeout(Duration::from_secs(600), attempts.wait("att_container"))
+    let decision = tokio::time::timeout(Duration::from_secs(120), attempts.wait("att_container"))
         .await
         .ok()
         .flatten();
@@ -97,17 +97,30 @@ async fn a_run_completes_in_the_pinned_worker_image() {
                 let p = e.path();
                 if p.is_dir() {
                     stack.push(p);
-                } else if p.extension().is_some_and(|x| x == "log" || x == "txt") {
-                    let text = std::fs::read_to_string(&p).unwrap_or_default();
-                    eprintln!("==> {}\n{text}", p.display());
+                } else if p.to_string_lossy().contains("/logs/")
+                    || p.extension()
+                        .is_some_and(|x| x == "log" || x == "txt" || x == "json")
+                {
+                    let bytes = std::fs::read(&p).unwrap_or_default();
+                    let tail = &bytes[bytes.len().saturating_sub(8 << 10)..];
+                    eprintln!("==> {}\n{}", p.display(), String::from_utf8_lossy(tail));
                 }
             }
         }
-        let ps = std::process::Command::new(&docker)
-            .args(["ps", "-a", "--no-trunc"])
-            .output()
-            .unwrap();
-        eprintln!("{}", String::from_utf8_lossy(&ps.stdout));
+        for (prog, args) in [
+            (docker.to_str().unwrap(), &["ps", "-a", "--no-trunc"][..]),
+            (docker.to_str().unwrap(), &["image", "ls", "--digests"][..]),
+            ("ps", &["-eo", "pid,ppid,etime,stat,args"][..]),
+        ] {
+            let out = std::process::Command::new(prog)
+                .args(args)
+                .output()
+                .unwrap();
+            eprintln!(
+                "$ {prog} {args:?}\n{}",
+                String::from_utf8_lossy(&out.stdout)
+            );
+        }
         panic!("the run did not complete: {decision:?}");
     }
 

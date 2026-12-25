@@ -534,3 +534,33 @@ jobs:
             echo "$id: \`$ref\` tagged $GITHUB_REF_NAME-$id" >> "$GITHUB_STEP_SUMMARY"
           done
           docker logout ghcr.io
+
+  # TEMPORARY (A3 finding 2, removed before handoff): repeat the container e2e to catch a hang.
+  worker-image-hang-probe:
+    name: worker-trl hang probe (${{ matrix.n }})
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: images/worker-trl/build.sh cpu worker-trl:cpu
+      - id: image
+        run: |
+          set -euo pipefail
+          docker run -d --name registry -p 127.0.0.1:5000:5000 \
+            registry:3.0.0@sha256:6c5666b861f3505b116bb9aa9b25175e71210414bd010d92035ff64018f9457e
+          for _ in $(seq 30); do curl -sf http://127.0.0.1:5000/v2/ >/dev/null && break; sleep 1; done
+          docker tag worker-trl:cpu localhost:5000/worker-trl:cpu
+          docker push localhost:5000/worker-trl:cpu
+          ref=$(docker inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' localhost:5000/worker-trl:cpu \
+            | grep '^localhost:5000/worker-trl@sha256:')
+          docker image rm -f "$(docker image inspect --format '{{.Id}}' worker-trl:cpu)"
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/rust
+      - env:
+          MRL_TEST_WORKER_IMAGE: ${{ steps.image.outputs.ref }}
+        run: cargo test -p mrl-agent --locked --test attempts -- --ignored --exact container::a_run_completes_in_the_pinned_worker_image --nocapture

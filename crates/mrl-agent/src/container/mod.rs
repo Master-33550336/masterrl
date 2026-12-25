@@ -130,6 +130,25 @@ impl Worker<'_> {
     }
 }
 
+/// `worker_mode = "container"`: engine workers run only digest-pinned images, even when a core
+/// sends a uv runtime (one that ignores `Inventory.container_mode`). Built-in tasks keep the
+/// built-in uv environment (ADR draft "container").
+pub(crate) fn mode_allows(
+    config: &crate::config::AgentConfig,
+    engine: &str,
+    rt: &RuntimeSpec,
+) -> Result<(), crate::attempts::AttemptError> {
+    let process = matches!(rt.kind(), Ok(RuntimeKind::Process { .. }));
+    if config.worker_mode == crate::config::WorkerMode::Container && engine != "builtin" && process
+    {
+        return Err(crate::attempts::AttemptError::EnvInstall {
+            runtime_ref: rt.runtime_ref.clone(),
+            reason: "This machine runs workers in containers (worker_mode = \"container\" in agent.toml) and never in process mode. Pick an engine version with published worker images, or set worker_mode = \"process\".".into(),
+        });
+    }
+    Ok(())
+}
+
 #[cfg(unix)]
 fn non_root() -> bool {
     !nix::unistd::getuid().is_root()
@@ -143,6 +162,29 @@ fn non_root() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn container_mode_refuses_process_runtimes_for_engines_only() {
+        let rt = |r: &str| RuntimeSpec {
+            runtime_ref: r.into(),
+            project: None,
+            package: None,
+        };
+        let uv = rt(&format!("uv:sha256:{}", "a".repeat(64)));
+        let oci = rt(&format!("oci:r/x@sha256:{}", "a".repeat(64)));
+        let mut config = crate::config::AgentConfig::default();
+        assert!(mode_allows(&config, "trl", &uv).is_ok(), "process mode");
+        config.worker_mode = crate::config::WorkerMode::Container;
+        assert!(matches!(
+            mode_allows(&config, "trl", &uv),
+            Err(crate::attempts::AttemptError::EnvInstall { .. })
+        ));
+        assert!(mode_allows(&config, "trl", &oci).is_ok());
+        assert!(
+            mode_allows(&config, "builtin", &uv).is_ok(),
+            "built-in tasks"
+        );
+    }
     #[test]
     fn rejects_host_network_unpinned_image_and_mount_injection() {
         let role = RoleSpec {
