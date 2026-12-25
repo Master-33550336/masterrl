@@ -229,7 +229,7 @@ test('wave 10 runs M3 and distillation on one laptop, M4 on two, or one chosen s
   assert.throws(() => milestones(pair, 'dir'), /MRL_PROJECT/);
 });
 
-test('finished suites leave unsigned owner-run records for the cells they trained', async (t) => {
+test('finished suites leave owner-signed records for the cells they trained', async (t) => {
   const { ownerRecords, command } = await import('../../tools/gpu-session/run.mjs');
   const calls = [];
   const run = (file, args) => calls.push([file, ...args].join(' '));

@@ -280,7 +280,7 @@ export function milestones(nodes, dir, only) {
 }
 
 /** Support-matrix cells a finished suite (or wave-10 step) trained on this hardware. Their
- * records are owner-run: unsigned, so matrix.py leaves the cells Estimated (GC-2 ADR draft). */
+ * records are signed with the owner's key; committed to owner-records they count as Verified. */
 export function ownerCells(suite, nodes, step) {
   const nvidia = (methods) => methods.map((method) => ['trl', method, 'nvidia']);
   if (suite === 'wave-07') return nvidia(['sft']);
@@ -294,7 +294,8 @@ export function ownerCells(suite, nodes, step) {
   return steps[step] ?? [];
 }
 
-/** Writes the owner-run records of the suites that ran into `dir/capability`. */
+/** Writes and signs (MRL_OWNER_EVIDENCE_KEY) a record per cell the suites trained into
+ * `dir/capability`. record.py refuses, writing nothing, when the key is missing. */
 export function ownerRecords(report, dir, run = execFileSync) {
   const done =
     report.suite === 'wave-10'
@@ -311,7 +312,7 @@ export function ownerRecords(report, dir, run = execFileSync) {
           .concat(['--engine', engine, '--algorithm', algorithm, '--hardware', hardware])
           .concat(['--passed', String(state === 'passed'), '--out', join(dir, 'capability')])
           .concat(['--owner-run', basename(dir)]),
-        { env: childEnv(process.env, false), stdio: 'ignore' },
+        { env: childEnv(process.env, false), stdio: ['ignore', 'ignore', 'pipe'] },
       );
       written.push([engine, algorithm, hardware].join('-'));
     }
@@ -425,6 +426,10 @@ async function run() {
       flush: true,
     });
   console.log('Private evidence:', dir);
+  if (!process.env.MRL_OWNER_EVIDENCE_KEY)
+    console.warn(
+      'MRL_OWNER_EVIDENCE_KEY is not set: no signed capability records will be written.',
+    );
   save();
   let timer;
   try {
@@ -507,7 +512,8 @@ async function run() {
     try {
       report.capability = ownerRecords(report, dir);
     } catch (error) {
-      report.capabilityError = String(error);
+      report.capabilityError = String(error.stderr ?? '').trim() || String(error);
+      console.error('Capability records not written:', report.capabilityError);
     }
     save();
   }

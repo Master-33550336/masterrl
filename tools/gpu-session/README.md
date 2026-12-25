@@ -14,4 +14,14 @@ just gpu-session --machines laptop-a,laptop-b --suite wave-09
 
 Live sessions run Environment Doctor and, for a pair, Link Doctor. Mac and Tier G use the test run’s own peak and timing measurements in summary.json. Select the local host for Mac or S13. Distributed recovery shows the unplug and reconnect prompts in the terminal. The wrapper records versions, peak bytes, results and a filtered log in the main checkout under docs/implementation/evidence/wave-NN/gpu. Keep logs private. P28 records calibration from completed platform runs. The wrapper removes its own temporary files and leaves shared model and environment caches alone.
 
+Signed capability records: each finished suite writes one record per support-matrix cell it trained to `capability/` in the session folder and signs it with your key. Set `MRL_OWNER_EVIDENCE_KEY` to your private key file, kept outside the checkout. Without it no record is written and the session says so. Make the key once:
+
+```sh
+mkdir -p ~/.masterrl-keys && openssl genrsa -out ~/.masterrl-keys/evidence.pem 3072
+chmod 600 ~/.masterrl-keys/evidence.pem && export MRL_OWNER_EVIDENCE_KEY=~/.masterrl-keys/evidence.pem
+openssl rsa -in ~/.masterrl-keys/evidence.pem -pubout
+```
+
+Paste the printed public key into the repository variable `MRL_OWNER_EVIDENCE_PUBLIC_KEY` (Settings > Secrets and variables > Actions > Variables). Never commit a key: the site trusts only that variable. To publish results, copy the `.json` and `.sig` files unchanged into `tools/capability-evidence/owner-records/` and open a PR. The site marks those cells Verified for 14 days from the run.
+
 For laptop upgrades, set the same two Solo variables. Run `node tools/upgrade/live.mjs before receipt.json`, update using the installer, and refresh the port. Wait for each run to create and commit a checkpoint after the new core is ready. Then run `node tools/upgrade/live.mjs after receipt.json`. Use a fresh receipt path each time.

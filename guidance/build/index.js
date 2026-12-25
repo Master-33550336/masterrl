@@ -2407,12 +2407,13 @@ export const catalog = deepFreeze({
     {
       "code": "MRL-CAP-210",
       "title": "No machine in this pool can run this job as asked.",
-      "why": "The job asks for more GPUs, GPU memory, a GPU type or memory than any machine in the pool has. The reason names what is missing.",
+      "why": "The job asks for more CPU, memory or GPUs than any machine in the pool has. If a fresh check shows no machine could ever hold it, the job fails.",
       "what_to_do": {
         "steps": [
           "Read the reason to see what the job needs that no machine has.",
-          "Ask for fewer or smaller GPUs, or add a machine that has them to the pool.",
-          "A job runs on one machine for now, so ask for 1 machine with more GPUs instead of several machines."
+          "If the job failed, submit it again with fewer or smaller GPUs, fewer CPU cores or less memory.",
+          "Or add a machine that has enough to the pool, then submit the job again.",
+          "If the job is waiting, a machine is still joining or a GPU is unhealthy. The job starts when that machine or GPU is ready."
         ]
       }
     },
