@@ -47,6 +47,8 @@ def psql(sql: str) -> None:
 def check_web_port() -> None:
     """Fails unless the web port is free, so the printed link never opens another server."""
     with socket.socket() as s:
+        # A port left in TIME_WAIT by the last demo is free for Vite; a live listener is not.
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
             s.bind(("127.0.0.1", WEB_PORT))
         except OSError as e:
