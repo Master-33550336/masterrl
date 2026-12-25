@@ -41,7 +41,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-24.04","ubuntu-24.04-arm"]' || '["ubuntu-24.04","ubuntu-24.04-arm","macos-15","macos-15-intel","windows-2025"]') }}
+        os: ${{ fromJSON((github.event_name == 'pull_request' || github.ref == 'refs/heads/a1/gap-ci-speed-base') && '["ubuntu-24.04","ubuntu-24.04-arm"]' || '["ubuntu-24.04","ubuntu-24.04-arm","macos-15","macos-15-intel","windows-2025"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     defaults:
@@ -93,14 +93,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-24.04","ubuntu-24.04-arm"]' || '["ubuntu-24.04","ubuntu-24.04-arm","macos-15","macos-15-intel","windows-2025"]') }}
+        os: ${{ fromJSON((github.event_name == 'pull_request' || github.ref == 'refs/heads/a1/gap-ci-speed-base') && '["ubuntu-24.04","ubuntu-24.04-arm"]' || '["ubuntu-24.04","ubuntu-24.04-arm","macos-15","macos-15-intel","windows-2025"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     env:
       # Linux installer names and update channel: latest-linux.yml (x64), latest-linux-arm64.yml.
       MRL_LINUX_ARCH: ${{ endsWith(matrix.os, '-arm') && 'arm64' || 'x64' }}
       MRL_REMOTE_AGENT_DIR: ${{ github.workspace }}/bundles
-      MRL_LINUX_ONLY: ${{ github.event_name == 'pull_request' && '1' || '0' }}
+      MRL_LINUX_ONLY: ${{ (github.event_name == 'pull_request' || github.ref == 'refs/heads/a1/gap-ci-speed-base') && '1' || '0' }}
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -168,7 +168,7 @@ jobs:
           path: installers
       - env:
           ROLLOUT: ${{ inputs.rollout || '10' }}
-          PLATFORMS: ${{ github.event_name == 'pull_request' && 'linux linux-arm64' || 'linux linux-arm64 mac win' }}
+          PLATFORMS: ${{ (github.event_name == 'pull_request' || github.ref == 'refs/heads/a1/gap-ci-speed-base') && 'linux linux-arm64' || 'linux linux-arm64 mac win' }}
         run: |
           read -r -a platforms <<< "$PLATFORMS"
           node tools/release/feed.mjs installers "$ROLLOUT" "${platforms[@]}"
@@ -193,7 +193,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-24.04"]' || '["ubuntu-24.04","macos-15","windows-2025"]') }}
+        os: ${{ fromJSON((github.event_name == 'pull_request' || github.ref == 'refs/heads/a1/gap-ci-speed-base') && '["ubuntu-24.04"]' || '["ubuntu-24.04","macos-15","windows-2025"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     env:
@@ -257,7 +257,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-24.04"]' || '["ubuntu-24.04","macos-15"]') }}
+        os: ${{ fromJSON((github.event_name == 'pull_request' || github.ref == 'refs/heads/a1/gap-ci-speed-base') && '["ubuntu-24.04"]' || '["ubuntu-24.04","macos-15"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     env:
