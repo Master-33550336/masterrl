@@ -6,7 +6,7 @@ name: ci-keychain
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, a1/w10-integration]
   workflow_dispatch:
 
 permissions:
@@ -20,32 +20,55 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      rust: ${{ steps.c.outputs.rust }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          sparse-checkout: .github
+      - id: c
+        uses: ./.github/actions/changes
+
   keychain:
     name: keychain (${{ matrix.os }})
+    needs: changes
+    # A skipped matrix job would not report "keychain (<os>)": the steps skip instead.
+    if: ${{ !cancelled() }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         os: [macos-latest, windows-latest]
+    env:
+      RUN: ${{ needs.changes.outputs.rust != 'false' }}
     defaults:
       run:
         shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+        if: env.RUN == 'true'
+      - uses: ./.github/actions/rust
+        if: env.RUN == 'true'
       - name: OS keychain round trip
+        if: env.RUN == 'true'
         run: cargo test --locked -p mrl-server --lib modules::keychain::tests::os_keychain_round_trips -- --ignored --exact --test-threads=1
         env:
           MRL_EXPECT_KEYCHAIN: "1"
 
   secret-service:
     name: keychain (linux, Secret Service)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+      - uses: ./.github/actions/rust
       - name: install GNOME Keyring
         run: |
           .github/scripts/install-ubuntu-packages.sh --no-install-recommends gnome-keyring dbus-x11
@@ -62,11 +85,13 @@ jobs:
 
   fallback:
     name: keychain (linux, no Secret Service)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+      - uses: ./.github/actions/rust
       - name: encrypted-file fallback
         env:
           MRL_EXPECT_NO_KEYCHAIN: "1"

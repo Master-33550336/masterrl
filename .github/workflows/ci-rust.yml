@@ -1,11 +1,15 @@
 name: ci-rust
 
-# Linux runs on every PR. macOS and Windows cost extra minutes while the repo is private,
-# so they run only on pushes to main and on manual runs.
+# Linux runs in full on every PR that touches Rust. On PRs macOS and Windows run clippy only
+# (it compiles every target for that OS, so platform breaks still show before merge, in a third
+# of the time); their tests, release builds and the x86_64 macOS check run on main,
+# a1/w10-integration and nightly. The job names stay the required checks.
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, a1/w10-integration]
+  schedule:
+    - cron: "11 2 * * *"
   workflow_dispatch:
 
 permissions:
@@ -19,45 +23,73 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      rust: ${{ steps.c.outputs.rust }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          sparse-checkout: .github
+      - id: c
+        uses: ./.github/actions/changes
+
   rust:
     name: rust (${{ matrix.os }})
+    needs: changes
+    # A skipped matrix job would not report "rust (<os>)", so the job always runs and its steps
+    # skip instead when no Rust changed.
+    if: ${{ !cancelled() }}
     runs-on: ${{ matrix.os }}
-    # Cold release builds, cross-target checks and cache uploads can exceed 30 minutes.
-    timeout-minutes: 45
+    # Cold Windows builds on main take about 40 minutes.
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        # The repo is public, so every OS runs on every PR: builders see Windows/macOS breaks before merge.
         os: [ubuntu-latest, macos-latest, windows-latest]
+    env:
+      RUN: ${{ needs.changes.outputs.rust != 'false' }}
+      # Tests, the release build and cross checks: Linux always, macOS and Windows off PRs.
+      FULL: ${{ needs.changes.outputs.rust != 'false' && (github.event_name != 'pull_request' || matrix.os == 'ubuntu-latest') }}
     defaults:
       run:
         shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.RUN == 'true'
 
-      # Reads rust-toolchain.toml; also sets up the cargo cache.
-      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+      # Reads rust-toolchain.toml. Linux keeps its own cache (clippy, test and release builds).
+      - uses: ./.github/actions/rust
+        if: env.RUN == 'true'
+        with:
+          cache: ci-rust
+          save: "true"
 
       - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        if: env.FULL == 'true'
         with:
           tool: cargo-nextest@0.9.152,cargo-deny@0.20.2
 
       - name: fmt
-        if: runner.os == 'Linux'
+        if: env.RUN == 'true' && runner.os == 'Linux'
         run: cargo fmt --all --check
 
       - name: clippy
+        if: env.RUN == 'true'
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
       - name: test
+        if: env.FULL == 'true'
         run: cargo nextest run --workspace --locked
 
       - name: deny (licenses, advisories, sources)
-        if: runner.os == 'Linux'
+        if: env.RUN == 'true' && runner.os == 'Linux'
         run: cargo deny --locked check
 
       - name: dependency rules
-        if: runner.os == 'Linux'
+        if: env.RUN == 'true' && runner.os == 'Linux'
         run: |
           set -euo pipefail
           deps() { cargo tree --locked -p "$1" -e normal,build --target all --prefix none --format '{p}' | cut -d' ' -f1 | sort -u; }
@@ -77,19 +109,20 @@ jobs:
           exit "$fail"
 
       - name: release build
+        if: env.FULL == 'true'
         run: cargo build --workspace --release --locked
 
       # Type-checks the targets the native runners do not build (the desktop app ships all of them).
       # `ring` (rustls crypto) compiles C in its build script, so each target needs its C cross-compiler.
       # windows-msvc and aarch64-darwin are built natively by the Windows/macOS jobs.
       - name: cross-target check (aarch64 Linux)
-        if: runner.os == 'Linux'
+        if: env.FULL == 'true' && runner.os == 'Linux'
         run: |
           .github/scripts/install-ubuntu-packages.sh --no-install-recommends gcc-aarch64-linux-gnu libc6-dev-arm64-cross
           rustup target add aarch64-unknown-linux-gnu
           CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc cargo check --workspace --all-targets --locked --target aarch64-unknown-linux-gnu
       - name: cross-target check (x86_64 macOS)
-        if: runner.os == 'macOS'
+        if: env.FULL == 'true' && runner.os == 'macOS'
         run: |
           rustup target add x86_64-apple-darwin
           cargo check --workspace --all-targets --locked --target x86_64-apple-darwin

@@ -3,7 +3,7 @@ name: ci-web
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, a1/w10-integration]
   workflow_dispatch:
 
 permissions:
@@ -14,7 +14,22 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      web: ${{ steps.c.outputs.web }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          sparse-checkout: .github
+      - id: c
+        uses: ./.github/actions/changes
+
   web:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.web != 'false' }}
     runs-on: ubuntu-24.04
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'

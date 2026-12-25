@@ -2,13 +2,32 @@ name: ci-rl-reference
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, a1/w10-integration]
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      python: ${{ steps.c.outputs.python }}
+      rust: ${{ steps.c.outputs.rust }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          sparse-checkout: .github
+      - id: c
+        uses: ./.github/actions/changes
+
   cpu:
     name: Reference RL trainer and evidence (CPU)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.python != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -16,9 +35,7 @@ jobs:
       OMP_NUM_THREADS: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
-        with:
-          version: "0.11.28"
+      - uses: ./.github/actions/uv
       - name: Check support claims
         env:
           MRL_TC7_PUBLIC_KEY: ${{ vars.MRL_TC7_PUBLIC_KEY }}
@@ -36,6 +53,8 @@ jobs:
 
   installs:
     name: Signed third-party adapter and live machine (CPU)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
@@ -46,52 +65,10 @@ jobs:
       MRL_P47_LIVE: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
-        with:
-          version: "0.11.28"
+      - uses: ./.github/actions/rust
+      - uses: ./.github/actions/uv
       - run: docker compose -f deploy/local/compose.yaml up -d --wait postgres
       - run: |
           uv python install 3.12
           uv run --locked python tools/gen/engines.py --validate examples/adapter-hello/src/adapter_hello
           cargo test --locked -p mrl-testkit --lib -- --ignored p47_install every_route_answers_by_role_in_team_mode
-
-  gang:
-    name: Reference RL two-agent Ray, resume and peer loss (CPU)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 90
-    env:
-      UV_PYTHON: "3.12"
-      OMP_NUM_THREADS: "1"
-      CARGO_PROFILE_DEV_DEBUG: "0"
-      CARGO_INCREMENTAL: "0"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
-        with:
-          version: "0.11.28"
-      - name: Prepare the disposable Linux runner for P44
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends bubblewrap
-          if sysctl -n kernel.apparmor_restrict_unprivileged_userns >/dev/null 2>&1; then
-            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          fi
-          docker compose -f deploy/local/compose.yaml up -d --wait postgres
-          cargo build --locked -p mrl-server -p mrl-agent -p mrl-cli -p mrl-invariants
-          uv run --locked python tools/fixtures/make_fixtures.py
-      - name: Schedule a signed Hello validation and training job
-        run: uv run --locked python tests/chaos/m4/hello_run.py
-      - name: Use P44's loopback-only network with the Ray test entry point
-        run: |
-          script=tests/chaos/distributed/stack_linux.sh
-          grep -Fxq 'uv run --no-project python tests/chaos/distributed/stack_run.py' "$script"
-          sed 's|^uv run --no-project python tests/chaos/distributed/stack_run.py$|uv run --locked python tests/chaos/m4/stack_run.py|' "$script" | bash
-      - name: Save the two-agent diagnostic report
-        if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: rl-reference-gang-diagnostics
-          path: target/m1/p47-*/diagnostics.txt
-          if-no-files-found: ignore

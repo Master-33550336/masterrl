@@ -3,7 +3,7 @@ name: ci-m3
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, a1/w10-integration]
   workflow_dispatch:
 
 permissions:
@@ -18,8 +18,23 @@ env:
   OMP_NUM_THREADS: "1"
 
 jobs:
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      rust: ${{ steps.c.outputs.rust }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          sparse-checkout: .github
+      - id: c
+        uses: ./.github/actions/changes
+
   trainers:
     name: RLHF feedback and trainers (CPU)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
@@ -27,11 +42,8 @@ jobs:
       CARGO_INCREMENTAL: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
-        with:
-          version: "0.11.28"
-          enable-cache: true
-      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+      - uses: ./.github/actions/uv
+      - uses: ./.github/actions/rust
       - name: Start PostgreSQL
         run: docker compose -f deploy/local/compose.yaml up -d --wait postgres
       - name: Install the locked CPU trainer outside the checkout
@@ -57,43 +69,3 @@ jobs:
           for pass in 1 2; do
             cargo test --locked -p mrl-testkit --lib -- --ignored --nocapture p46_
           done
-
-  stack:
-    name: M3 through the product (CPU stack)
-    if: github.event_name != 'push' || github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 120
-    env:
-      CARGO_PROFILE_DEV_DEBUG: "0"
-      CARGO_INCREMENTAL: "0"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
-      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
-        with:
-          version: "0.11.28"
-          enable-cache: true
-      - name: Prepare the worker sandbox and PostgreSQL
-        run: |
-          .github/scripts/install-ubuntu-packages.sh --no-install-recommends bubblewrap
-          if sysctl -n kernel.apparmor_restrict_unprivileged_userns >/dev/null 2>&1; then
-            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          fi
-          docker compose -f deploy/local/compose.yaml up -d --wait postgres
-      - name: Build the stack
-        run: |
-          cargo build --locked -p mrl-server -p mrl-agent -p mrl-cli -p mrl-invariants
-          uv run --locked python tools/fixtures/make_fixtures.py
-      - name: Feedback, DPO, reward model, GRPO and RLOO with it, evaluation, promotion, lineage
-        run: uv run --no-project python tests/e2e/m3/stack_run.py
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: failure()
-        with:
-          name: m3-stack
-          # Logs only: agent-state links whole Python environments.
-          path: |
-            target/m1/m3-*/**/*.log
-            !target/m1/m3-*/agent-state/runtimes/**
-            !target/m1/m3-*/agent-state/envs/**
-          retention-days: 7

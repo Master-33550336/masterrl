@@ -1,0 +1,23 @@
+name: rust
+description: >-
+  The toolchain from rust-toolchain.toml with one cargo cache per key, shared by every Linux job.
+  Only the job that fills a key saves it, and only on main and a1/w10-integration (pull requests
+  restore from there), so per-PR caches never push the repo over its cache limit.
+inputs:
+  cache:
+    description: "Shared cache key: dev (debug builds and tests), release, ci-rust. Empty: no cache."
+    default: dev
+  save:
+    description: "'true' only in the one job that fills this key."
+    default: "false"
+runs:
+  using: composite
+  steps:
+    - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+      with:
+        # macOS and Windows build only on main and nightly: no cache there.
+        cache: ${{ inputs.cache != '' && runner.os == 'Linux' }}
+        cache-shared-key: ${{ inputs.cache }}
+        cache-save-if: >-
+          ${{ inputs.save == 'true' && github.event_name != 'pull_request' &&
+          (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/a1/w10-integration') }}

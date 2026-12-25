@@ -59,9 +59,10 @@ dev-down:
     {{compose}} down
 
 # Run E2E-1 (M1 on real binaries, TRL on CPU); starts the local stack first
+# (MRL_PREBUILT_BINS=1: use the binaries already in target/debug, as CI's build job leaves them)
 e2e:
     just dev
-    cargo build --locked -p mrl-server -p mrl-agent -p mrl-cli -p mrl-invariants --bins
+    [ -n "${MRL_PREBUILT_BINS:-}" ] || cargo build --locked -p mrl-server -p mrl-agent -p mrl-cli -p mrl-invariants --bins
     uv run --locked python tools/fixtures/make_fixtures.py
     uv run --script tests/e2e/m1/e2e1.py
 
@@ -91,7 +92,7 @@ guidance-check:
 
 # Check the scheduler, run and checkpoint invariants over DATABASE_URL (or MRL_DATABASE__URL)
 invariants:
-    @cargo run -q -p mrl-invariants
+    @if [ -n "${MRL_PREBUILT_BINS:-}" ]; then target/debug/mrl-invariants; else cargo run -q -p mrl-invariants; fi
 
 # Print the requirement -> tests report (needs the local registry; --ci prints milestone tests only)
 traceability *ARGS:

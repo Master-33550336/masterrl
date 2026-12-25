@@ -3,7 +3,7 @@ name: ci-advanced
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, a1/w10-integration]
   workflow_dispatch:
 
 permissions:
@@ -14,8 +14,23 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      python: ${{ steps.c.outputs.python }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          sparse-checkout: .github
+      - id: c
+        uses: ./.github/actions/changes
+
   cpu:
     name: advanced training and GGUF (CPU)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.python != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -25,10 +40,7 @@ jobs:
       ACCELERATE_USE_CPU: "true"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
-        with:
-          version: "0.11.28"
-          enable-cache: true
+      - uses: ./.github/actions/uv
       - name: Enable the Linux serving sandbox
         run: |
           .github/scripts/install-ubuntu-packages.sh --no-install-recommends bubblewrap

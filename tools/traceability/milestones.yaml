@@ -4,11 +4,11 @@
 # A test file may also claim requirements itself with a `req:` comment tag.
 - test: tests/e2e/m1/e2e1.py
   milestone: M1
-  workflow: ci-m1.yml
+  workflow: ci-stack.yml
   requires: [FR-DS-1, FR-MOD-1, FR-TR-6, FR-TR-7, FR-CKPT-1, FR-EXP-1, FR-MOD-8, FR-EXT-3, NFR-1]
 - test: tests/chaos/chaos.py
   milestone: M1
-  workflow: ci-m1.yml
+  workflow: ci-stack.yml
   requires: [NFR-1, NFR-2, FR-CKPT-1]
 - test: crates/mrl-server/src/modules/runs/branch/integration_tests.rs
   milestone: M1
@@ -35,7 +35,7 @@
   requires: [FR-FB-1, FR-FB-3, FR-FB-4, FR-RW-4, FR-MOD-5]
 - test: tests/e2e/m3
   milestone: M3
-  workflow: ci-m3.yml
+  workflow: ci-stack.yml
   requires: [FR-FB-3, FR-RW-4]
 - test: tests/gpu/m3/run_laptop.py
   milestone: M3
@@ -61,5 +61,5 @@
   requires: [FR-DESK-10, NFR-2]
 - test: tests/chaos/guardian/reboot.py
   milestone: M5
-  workflow: ci-guardian.yml
+  workflow: ci-stack.yml
   requires: [FR-GUARD-6]

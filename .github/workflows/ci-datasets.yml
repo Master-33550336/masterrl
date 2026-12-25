@@ -5,7 +5,7 @@ name: ci-datasets
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, a1/w10-integration]
   workflow_dispatch:
 
 permissions:
@@ -21,8 +21,24 @@ env:
   UV_PYTHON: "3.12"
 
 jobs:
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      python: ${{ steps.c.outputs.python }}
+      rust: ${{ steps.c.outputs.rust }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          sparse-checkout: .github
+      - id: c
+        uses: ./.github/actions/changes
+
   server:
     name: datasets (postgres)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -30,7 +46,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+      - uses: ./.github/actions/rust
 
       - name: start PostgreSQL
         run: docker compose -f deploy/local/compose.yaml up -d --wait postgres
@@ -47,16 +63,15 @@ jobs:
 
   hub:
     name: datasets (hub import, network)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.python != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
       MRL_NETWORK_TESTS: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
-        with:
-          version: ${{ env.UV_VERSION }}
-          enable-cache: true
+      - uses: ./.github/actions/uv
       - run: uv sync --locked
       - name: import a public dataset and keep its commit SHA
         run: uv run --locked pytest python/mrl-runtime/tests/builtin/test_import_dataset.py

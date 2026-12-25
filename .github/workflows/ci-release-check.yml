@@ -2,7 +2,9 @@ name: ci-release-check
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, a1/w10-integration]
+  schedule:
+    - cron: "11 2 * * *"
   workflow_dispatch:
 
 permissions:
@@ -13,7 +15,22 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      any: ${{ steps.c.outputs.any }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          sparse-checkout: .github
+      - id: c
+        uses: ./.github/actions/changes
+
   upgrade:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.any != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
@@ -24,10 +41,8 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: 24
-      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
-        with:
-          version: 0.11.28
+      - uses: ./.github/actions/rust
+      - uses: ./.github/actions/uv
       - run: node --test tests/soak/*.test.mjs tests/upgrade/*.test.mjs
       - name: Previous team-capable core (P44, before playground migrations)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -54,9 +69,9 @@ jobs:
           uv run --locked python tests/upgrade/training.py target/previous target/previous-build/debug/mrl-agent
 
   # Hosted Windows runs elevated, the case PostgreSQL refuses unless pg_ctl starts it.
-  # Windows minutes cost 2x: skip on private-repo PRs like release.yml.
+  # Slow Windows builds run on main, a1/w10-integration and nightly, not on pull requests.
   windows-database:
-    if: github.event_name != 'pull_request' || !github.event.repository.private
+    if: github.event_name != 'pull_request'
     runs-on: windows-2025
     timeout-minutes: 60
     defaults:
@@ -67,7 +82,7 @@ jobs:
       CARGO_INCREMENTAL: '0'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2
+      - uses: ./.github/actions/rust
       - name: Bundled database as an administrator (preinstalled PostgreSQL)
         run: |
           export MRL_TEST_PG_BIN="${PGBIN:-C:/Program Files/PostgreSQL/17/bin}"
@@ -78,6 +93,8 @@ jobs:
             pgbundle::tests::a_server_started_through_pg_ctl_is_watched
 
   site-and-examples:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.any != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
@@ -90,9 +107,7 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
-        with:
-          version: 0.11.28
+      - uses: ./.github/actions/uv
       - run: uv run --locked python examples/guided/check.py
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter desktop exec vitest run scripts
