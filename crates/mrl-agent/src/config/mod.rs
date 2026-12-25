@@ -3,6 +3,7 @@
 //! ```toml
 //! state_dir = "/home/me/.local/state/masterrl/agent"
 //! allowed_paths = ["/data/datasets"]      # node paths jobs may read
+//! worker_mode = "process"                  # process | container (Docker, pinned images)
 //!
 //! [pool]
 //! pool = "lab-a100"                        # hint: the pool this node should join
@@ -67,6 +68,9 @@ pub struct AgentConfig {
     /// adapter distribution in `package`. Restart the agent after editing.
     pub task_environments: BTreeMap<String, TaskEnvironment>,
     // <mrl:config P20> P20 settings fields go right below this line.
+    /// `process` (default: uv environments) or `container` (Linux with Docker: the core gives
+    /// this machine only digest-pinned worker images and never falls back to process mode).
+    pub worker_mode: WorkerMode,
     // <mrl:config P37> P37 settings fields go right below this line.
     /// Live resource limits for training.
     pub guard: crate::guard::GuardConfig,
@@ -93,6 +97,7 @@ impl Default for AgentConfig {
             gateway: crate::session::GatewaySettings::default(),
             task_environments: BTreeMap::new(),
             // <mrl:config-default P20> P20 defaults go right below this line.
+            worker_mode: WorkerMode::Process,
             // <mrl:config-default P37> P37 defaults go right below this line.
             guard: crate::guard::GuardConfig::default(),
             source: None,
@@ -101,6 +106,17 @@ impl Default for AgentConfig {
             // <mrl:config-default P47> P47 defaults go right below this line.
         }
     }
+}
+
+/// How this machine runs training workers (Doc 07 §4.3).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkerMode {
+    /// uv environments built from the engine's lock.
+    #[default]
+    Process,
+    /// The engine's published images, pulled by digest and run with Docker.
+    Container,
 }
 
 /// An operator-selected environment for a task offered by the Doctor.

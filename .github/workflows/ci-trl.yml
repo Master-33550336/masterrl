@@ -117,28 +117,7 @@ jobs:
               assert result.exit_report.kind == pb.EXIT_KIND_DRY_RUN_OK, result.exit_report
           PY
 
-  image:
-    # CPU image on every PR; the GPU (CUDA 13) image only on manual runs (several GB).
-    name: worker-trl image (${{ matrix.variant }})
-    runs-on: ubuntu-24.04
-    timeout-minutes: 40
-    strategy:
-      fail-fast: false
-      matrix:
-        variant: ${{ github.event_name == 'workflow_dispatch' && fromJSON('["cpu","gpu"]') || fromJSON('["cpu"]') }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: build
-        run: docker build -f images/worker-trl/Dockerfile --build-arg VARIANT=${{ matrix.variant }} -t mrl-worker-trl:${{ matrix.variant }} .
-      - name: runs as non-root and finds the engine
-        run: |
-          test "$(docker run --rm --entrypoint id mrl-worker-trl:${{ matrix.variant }} -u)" = 10001
-          # The agent supplies the command and flags after the image name. A missing nonce
-          # exits with 2 after parsing. The message proves the full command parsed.
-          output=$(docker run --rm --network none mrl-worker-trl:${{ matrix.variant }} \
-            mrl-worker --engine trl --socket /tmp/worker.sock --attempt-id att_image 2>&1) && exit 1
-          test "$?" = 2
-          printf '%s\n' "$output" | grep -F 'MRL_WORKER_NONCE is not set'
+  # The worker-trl image is built, checked and published in release.yml (worker-trl image).
 
   evidence:
     # A signed TC7 record for the cell the cpu job verified (trl x sft x cpu), on main only.

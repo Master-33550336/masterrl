@@ -1221,12 +1221,9 @@ async fn control_lane(
     l.link.control_hello.send_replace(());
     let mut last = resume - 1;
     let ctx = l.ctx.clone();
-    let inventory = tokio::task::spawn_blocking(move || {
-        let inv = ctx.inventory();
-        inv.to_proto(ctx.state.root())
-    })
-    .await
-    .map_err(|e| LinkError::Protocol(e.to_string()))?;
+    let inventory = tokio::task::spawn_blocking(move || inventory_message(&ctx))
+        .await
+        .map_err(|e| LinkError::Protocol(e.to_string()))?;
     flush(
         l,
         &out,
@@ -1321,7 +1318,7 @@ async fn control_lane(
             }
             _ = inventory_tick.tick() => {
                 let ctx = l.ctx.clone();
-                let now = tokio::task::spawn_blocking(move || ctx.inventory().to_proto(ctx.state.root()))
+                let now = tokio::task::spawn_blocking(move || inventory_message(&ctx))
                     .await
                     .map_err(|e| LinkError::Protocol(e.to_string()))?;
                 if inventory_changed(&sent_inventory, &now) {
@@ -1341,6 +1338,13 @@ async fn control_lane(
 
 /// How often the CONTROL lane checks whether the inventory changed.
 const INVENTORY_EVERY: Duration = Duration::from_secs(300);
+
+/// This machine's inventory with the operator's worker mode (`worker_mode` in agent.toml).
+fn inventory_message(ctx: &AgentContext) -> mrl_proto::agent::v1::Inventory {
+    let mut inv = ctx.inventory().to_proto(ctx.state.root());
+    inv.container_mode = ctx.config.worker_mode == crate::config::WorkerMode::Container;
+    inv
+}
 
 /// True when `now` differs from `sent` in more than the free disk space (which moves all the
 /// time and is in every telemetry reading anyway).

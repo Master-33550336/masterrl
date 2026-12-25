@@ -493,6 +493,9 @@ message Inventory {
   repeated string trainer_networks = 15;
   // The root-owned rollout network helper and its peer policy are installed.
   bool rollout_network_helper = 16;
+  // The operator set this machine to run workers in containers (agent.toml
+  // `worker_mode = "container"`): the core gives it only digest-pinned images.
+  bool container_mode = 17;
 }
 
 enum Platform {

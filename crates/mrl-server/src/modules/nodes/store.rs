@@ -928,6 +928,7 @@ fn inventory_json(inv: &pb::Inventory) -> Value {
         "boot_time_unix_s": inv.boot_time_unix_s,
         "trainer_networks": inv.trainer_networks,
         "rollout_network_helper": inv.rollout_network_helper,
+        "container_mode": inv.container_mode,
         "gpus": inv.gpus.iter().map(|g| json!({
             "index": g.index, "uuid": g.uuid, "vendor": g.vendor, "model": g.model,
             "memory_bytes": g.memory_bytes, "compute_capability": g.compute_capability,

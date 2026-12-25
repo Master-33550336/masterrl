@@ -1,4 +1,4 @@
-//! Optional restricted Docker execution for one distributed trainer.
+//! Optional restricted Docker execution for one distributed trainer (every assigned GPU).
 use crate::attempts::{
     runner::docker_run_args,
     spec::{RoleSpec, RuntimeKind, RuntimeSpec},
@@ -16,7 +16,7 @@ pub enum Error {
     #[error("Use private agent paths, a non-root account and a dedicated training network.")]
     Isolation,
     /// Unbounded jobs cannot run in this mode.
-    #[error("Set CPU and memory limits for this worker and assign at most one GPU.")]
+    #[error("Set CPU and memory limits for this worker.")]
     Limits,
 }
 
@@ -84,7 +84,6 @@ impl Worker<'_> {
         let mut limits = *self.limits;
         if self.role.kind != "trainer"
             || self.role.count != 1
-            || self.role.gpus.len() > 1
             || limits.memory_bytes.unwrap_or_default() < 6 << 20
             || limits.cpu_millis.unwrap_or_default() == 0
             || limits.pids == Some(0)
@@ -117,8 +116,8 @@ impl Worker<'_> {
             worker_args,
             self.network_id,
         );
-        let mut extra = vec![
-            "--pull=never",
+        // `docker_run_args` already drops capabilities, never pulls and passes every GPU.
+        let extra = [
             "--read-only",
             "--ipc=private",
             "--tmpfs",
@@ -126,9 +125,6 @@ impl Worker<'_> {
             "--env",
             "HOME=/tmp",
         ];
-        if self.network_id.is_none() {
-            extra.extend(["--cap-drop", "ALL", "--security-opt", "no-new-privileges"]);
-        }
         args.splice(1..1, extra.into_iter().map(str::to_owned));
         Ok(args)
     }
@@ -154,7 +150,7 @@ mod tests {
             kind: "trainer".into(),
             count: 1,
             primary: true,
-            gpus: vec![2],
+            gpus: vec![2, 3],
             runtime_ref: format!("oci:trainer@sha256:{}", "a".repeat(64)),
         };
         let limits = Limits {
@@ -184,6 +180,7 @@ mod tests {
                 "--pids-limit 512",
                 "--memory-swap",
                 "--user",
+                "--gpus \"device=2,3\"",
             ] {
                 assert!(args.contains(flag));
             }
