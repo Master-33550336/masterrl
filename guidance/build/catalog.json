@@ -1203,6 +1203,13 @@
       "plain": "The set of examples a model learns from."
     },
     {
+      "term": "DDP",
+      "plain": "Distributed data parallel, where each GPU trains a copy of the model on part of the data.",
+      "aliases": [
+        "distributed data parallel"
+      ]
+    },
+    {
       "term": "DeepSpeed",
       "plain": "A library that splits big training jobs across GPUs to save memory.",
       "learn_more": "https://www.deepspeed.ai/"
@@ -2628,6 +2635,50 @@
           "Use QLoRA, which trains on a 4-bit copy of the model.",
           "Lower the batch size or max_length, or turn on gradient checkpointing.",
           "Or pick a smaller model, or the preset for this Mac's memory size."
+        ]
+      }
+    },
+    {
+      "code": "MRL-CAP-966",
+      "title": "This method can't use this many GPUs on one machine.",
+      "why": "Each method says how many GPUs it can split its work across on one machine. Most use one GPU, and full SFT with TRL uses up to 8.",
+      "what_to_do": {
+        "steps": [
+          "Ask for fewer GPUs for this run.",
+          "Or pick a method that uses several GPUs, like full SFT with TRL."
+        ]
+      }
+    },
+    {
+      "code": "MRL-CAP-967",
+      "title": "Training on several machines uses one GPU on each.",
+      "why": "A run across machines starts one training process per machine, and each process uses one GPU.",
+      "what_to_do": {
+        "steps": [
+          "Ask for 1 GPU per machine.",
+          "Or ask for several GPUs on one machine, without other machines."
+        ]
+      }
+    },
+    {
+      "code": "MRL-CAP-968",
+      "title": "Several GPUs on one machine need DDP or FSDP.",
+      "why": "With several GPUs, each GPU runs its own copy of training, and DDP or FSDP splits the work between them. The `single` setting uses one GPU only.",
+      "what_to_do": {
+        "steps": [
+          "Set parallelism to `ddp`, or to `fsdp` for a model too large for one GPU.",
+          "Or ask for 1 GPU."
+        ]
+      }
+    },
+    {
+      "code": "MRL-CAP-969",
+      "title": "Several GPUs on one machine train with full SFT only.",
+      "why": "With TRL, only full SFT runs one training process per GPU and keeps their checkpoints together. LoRA and QLoRA use one GPU.",
+      "what_to_do": {
+        "steps": [
+          "Choose the full update for this run.",
+          "Or ask for 1 GPU and keep LoRA or QLoRA."
         ]
       }
     },

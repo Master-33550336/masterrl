@@ -18,6 +18,8 @@ spec:
         signals: { reward: none, reference: none, critic: none, rolloutEngine: none, teacher: none }
         modelFamilies: [decoder, decoder-moe]
       supports: { updateStrategies: [full, lora, qlora], parallelism: [single, ddp, fsdp] }
+      # Full SFT runs one process per GPU on one machine (mrl_adapter_trl.launch).
+      maxGpus: 8
       config:
         schema: config/sft.schema.json
         presets:
@@ -111,3 +113,19 @@ spec:
         code: MRL-CAP-250
         message: QLoRA needs an NVIDIA GPU.
         hint: Pick LoRA instead, or run on a machine with an NVIDIA GPU.
+    - id: trl-multi-gpu-full-sft
+      appliesTo: [sft]
+      schema:
+        if:
+          required: [hardware, common]
+          properties:
+            hardware: { required: [gpus], properties: { gpus: { minimum: 2 } } }
+            common:
+              anyOf:
+                - { required: [update], properties: { update: { required: [strategy], properties: { strategy: { enum: [lora, qlora] } } } } }
+                - { required: [update_strategy], properties: { update_strategy: { enum: [lora, qlora] } } }
+        then: false
+      error:
+        code: MRL-CAP-969
+        message: Several GPUs on one machine train with full SFT only.
+        hint: Choose the full update, or ask for 1 GPU.

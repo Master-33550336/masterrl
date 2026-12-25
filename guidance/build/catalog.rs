@@ -1262,6 +1262,13 @@ pub static CATALOG: Value = Value::Map(&[
             ("plain", Value::Str("The set of examples a model learns from.")),
         ]),
         Value::Map(&[
+            ("term", Value::Str("DDP")),
+            ("plain", Value::Str("Distributed data parallel, where each GPU trains a copy of the model on part of the data.")),
+            ("aliases", Value::List(&[
+                Value::Str("distributed data parallel"),
+            ])),
+        ]),
+        Value::Map(&[
             ("term", Value::Str("DeepSpeed")),
             ("plain", Value::Str("A library that splits big training jobs across GPUs to save memory.")),
             ("learn_more", Value::Str("https://www.deepspeed.ai/")),
@@ -2687,6 +2694,50 @@ pub static CATALOG: Value = Value::Map(&[
                     Value::Str("Use QLoRA, which trains on a 4-bit copy of the model."),
                     Value::Str("Lower the batch size or max_length, or turn on gradient checkpointing."),
                     Value::Str("Or pick a smaller model, or the preset for this Mac's memory size."),
+                ])),
+            ])),
+        ]),
+        Value::Map(&[
+            ("code", Value::Str("MRL-CAP-966")),
+            ("title", Value::Str("This method can't use this many GPUs on one machine.")),
+            ("why", Value::Str("Each method says how many GPUs it can split its work across on one machine. Most use one GPU, and full SFT with TRL uses up to 8.")),
+            ("what_to_do", Value::Map(&[
+                ("steps", Value::List(&[
+                    Value::Str("Ask for fewer GPUs for this run."),
+                    Value::Str("Or pick a method that uses several GPUs, like full SFT with TRL."),
+                ])),
+            ])),
+        ]),
+        Value::Map(&[
+            ("code", Value::Str("MRL-CAP-967")),
+            ("title", Value::Str("Training on several machines uses one GPU on each.")),
+            ("why", Value::Str("A run across machines starts one training process per machine, and each process uses one GPU.")),
+            ("what_to_do", Value::Map(&[
+                ("steps", Value::List(&[
+                    Value::Str("Ask for 1 GPU per machine."),
+                    Value::Str("Or ask for several GPUs on one machine, without other machines."),
+                ])),
+            ])),
+        ]),
+        Value::Map(&[
+            ("code", Value::Str("MRL-CAP-968")),
+            ("title", Value::Str("Several GPUs on one machine need DDP or FSDP.")),
+            ("why", Value::Str("With several GPUs, each GPU runs its own copy of training, and DDP or FSDP splits the work between them. The `single` setting uses one GPU only.")),
+            ("what_to_do", Value::Map(&[
+                ("steps", Value::List(&[
+                    Value::Str("Set parallelism to `ddp`, or to `fsdp` for a model too large for one GPU."),
+                    Value::Str("Or ask for 1 GPU."),
+                ])),
+            ])),
+        ]),
+        Value::Map(&[
+            ("code", Value::Str("MRL-CAP-969")),
+            ("title", Value::Str("Several GPUs on one machine train with full SFT only.")),
+            ("why", Value::Str("With TRL, only full SFT runs one training process per GPU and keeps their checkpoints together. LoRA and QLoRA use one GPU.")),
+            ("what_to_do", Value::Map(&[
+                ("steps", Value::List(&[
+                    Value::Str("Choose the full update for this run."),
+                    Value::Str("Or ask for 1 GPU and keep LoRA or QLoRA."),
                 ])),
             ])),
         ]),

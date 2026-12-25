@@ -2871,6 +2871,9 @@ class GpuView(TypedDict):
     model: str
     """Model name."""
 
+    nvlink_peers: list[int]
+    """Indexes of the GPUs on this machine it reaches over NVLink (empty: none or unknown)."""
+
     observed_at: NotRequired[str | None]
     """When the reading was taken."""
 

@@ -12737,6 +12737,7 @@ components:
       - model
       - arch
       - vram_total_bytes
+      - nvlink_peers
       - health
       properties:
         arch:
@@ -12764,6 +12765,12 @@ components:
         model:
           type: string
           description: Model name.
+        nvlink_peers:
+          type: array
+          items:
+            type: integer
+            format: int32
+          description: 'Indexes of the GPUs on this machine it reaches over NVLink (empty: none or unknown).'
         observed_at:
           type:
           - string

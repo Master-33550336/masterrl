@@ -1,0 +1,4 @@
+terms:
+  - term: DDP
+    plain: Distributed data parallel, where each GPU trains a copy of the model on part of the data.
+    aliases: [distributed data parallel]

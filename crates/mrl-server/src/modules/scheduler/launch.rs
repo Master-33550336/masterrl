@@ -476,6 +476,21 @@ async fn placement_of(db: &Db, res: &ReservationRow) -> Result<Placement, SchedE
     })
 }
 
+/// Several GPUs on one machine (ADR draft "multigpu"): TRL's group launcher runs one
+/// process per GPU there, as it runs one per machine in a gang. A gang (barrier) keeps its own.
+fn one_machine_group(plan: &mut LaunchPlan) {
+    if plan.launch.engine_name == "trl"
+        && !plan.launch.barrier
+        && plan
+            .launch
+            .roles
+            .iter()
+            .any(|r| r.primary && r.gpu_indices.len() > 1)
+    {
+        plan.launch.engine_name = "trl-distributed".into();
+    }
+}
+
 /// Launches that may stage a rollout archive (Doc 06 §2.4), so the job spec says whether
 /// the run's data allows it: every rewarded (RL) run, including a colocated trainer with
 /// no rollout role, gang launches and rollout companions.
@@ -558,6 +573,7 @@ pub(crate) async fn plan(
             return Ok(Err(e));
         }
     }
+    one_machine_group(&mut plan);
     if plan.launch.engine_name.is_empty()
         || plan.launch.roles.is_empty()
         || plan.launch.roles.iter().any(|r| r.runtime_ref.is_empty())
@@ -1224,6 +1240,29 @@ pub(crate) async fn current(
 #[cfg(test)]
 mod archive_tests {
     use super::*;
+
+    #[test]
+    fn trl_on_several_gpus_of_one_machine_uses_the_group_launcher() {
+        let launch = |engine: &str, gpus: Vec<u32>, barrier: bool| {
+            let mut plan = LaunchPlan::default();
+            plan.launch.engine_name = engine.into();
+            plan.launch.barrier = barrier;
+            plan.launch.roles.push(RoleLaunch {
+                kind: "trainer".into(),
+                primary: true,
+                gpu_indices: gpus,
+                ..RoleLaunch::default()
+            });
+            one_machine_group(&mut plan);
+            plan.launch.engine_name
+        };
+        assert_eq!(launch("trl", vec![0, 1], false), "trl-distributed");
+        assert_eq!(launch("trl", vec![1], false), "trl");
+        assert_eq!(launch("trl", vec![], false), "trl");
+        assert_eq!(launch("mlx", vec![0, 1], false), "mlx");
+        // A gang already chose its launcher.
+        assert_eq!(launch("trl", vec![0, 1], true), "trl");
+    }
 
     #[test]
     fn a_colocated_rewarded_trainer_gets_the_archive_flag() {
