@@ -39,6 +39,7 @@ jobs:
       - name: Check support claims
         env:
           MRL_TC7_PUBLIC_KEY: ${{ vars.MRL_TC7_PUBLIC_KEY }}
+          MRL_OWNER_EVIDENCE_PUBLIC_KEY: ${{ vars.MRL_OWNER_EVIDENCE_PUBLIC_KEY }}
         run: |
           uv run --locked python tools/capability-evidence/matrix.py --check
           uv run --locked python -m pytest -q --import-mode=prepend tools/capability-evidence
