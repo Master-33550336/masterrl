@@ -104,12 +104,16 @@ it.each([
 
 it('shows the safety timeline and makes missing readings explicit', async () => {
   setPrefs({ mode: 'advanced' });
+  const runAlertQueries: (string | null)[] = [];
   server.use(
     http.get(url(`/runs/${run}`), () =>
       HttpResponse.json({ id: run, name: 'Training run', state: 'RUNNING' }),
     ),
+    // The shell's indicator polls all open alerts (no run=) and may come first; only the
+    // timeline's requests name a run. Checked below: a throw in a handler is only a 500.
     http.get(url('/alerts'), ({ request }) => {
-      expect(new URL(request.url).searchParams.get('run')).toBe(run);
+      const params = new URL(request.url).searchParams;
+      if (params.has('run')) runAlertQueries.push(params.get('run'));
       return HttpResponse.json({ items: [] });
     }),
     http.get(url(`/runs/${run}/safety-events`), () =>
@@ -170,6 +174,8 @@ it('shows the safety timeline and makes missing readings explicit', async () => 
   );
   expect(screen.getByText(/Estimated time remaining at this reading: 3 min/)).toBeTruthy();
   expect(screen.getByRole('heading', { name: 'Safety timeline' })).toBeTruthy();
+  expect(runAlertQueries.length).toBeGreaterThan(0);
+  expect(new Set(runAlertQueries)).toEqual(new Set([run]));
   expect(await axeViolations(container)).toEqual([]);
 });
 
@@ -207,3 +213,86 @@ it.each(['rollback', 'review_resume', 'hold', 'checkpoint_suspect'])(
     );
   },
 );
+
+const parked = {
+  id,
+  scope_kind: 'system',
+  scope_id: null,
+  code: 'events.parked',
+  title: 'A background step kept failing, so its events were set aside.',
+  details: { consumer: 'node_health', parked: 2 },
+  last_fired_at: '2026-12-04T08:33:00Z',
+  fire_count: 1,
+};
+
+it.each([
+  { after: 'RESOLVED', message: 'All set-aside events were delivered, so the alert is resolved.' },
+  {
+    after: 'OPEN',
+    message: 'Some events still failed. The alert stays open with the latest error.',
+  },
+])('replays parked events and reports $after', async ({ after, message }) => {
+  const user = userEvent.setup();
+  let replays = 0;
+  let release = () => {};
+  server.use(
+    http.get(url('/alerts'), () =>
+      HttpResponse.json({
+        items: [{ ...parked, state: replays && after === 'RESOLVED' ? after : 'OPEN' }],
+      }),
+    ),
+    http.post(url(`/alerts/${id}:replay`), async () => {
+      replays += 1;
+      await new Promise<void>((resolve) => (release = resolve));
+      return HttpResponse.json({ ...parked, state: after });
+    }),
+  );
+  await renderDesktop('/alerts', { core: fakeCore({ step: 'done' }) });
+  await user.click(await screen.findByRole('button', { name: 'Replay events' }));
+  const pending = await screen.findByRole('button', { name: 'Replaying…' });
+  expect(pending.hasAttribute('disabled')).toBe(true);
+  expect(screen.getByRole('button', { name: 'Resolve' }).hasAttribute('disabled')).toBe(true);
+  release();
+  expect(await screen.findByText(message)).toBeTruthy();
+  expect(replays).toBe(1);
+});
+
+it('offers replay only on live parked-event alerts', async () => {
+  server.use(
+    http.get(url('/alerts'), () =>
+      HttpResponse.json({
+        items: [
+          { ...parked, state: 'RESOLVED' },
+          { ...parked, id: 'alr_01BBBBBBBBBBBBBBBBBBBBBBBB', code: 'node.disk_low', state: 'OPEN' },
+        ],
+      }),
+    ),
+  );
+  await renderDesktop('/alerts', { core: fakeCore({ step: 'done' }) });
+  await screen.findAllByRole('button', { name: 'Resolve' });
+  expect(screen.queryByRole('button', { name: 'Replay events' })).toBeNull();
+});
+
+it('explains a refused replay and stops offering the alert actions', async () => {
+  const user = userEvent.setup();
+  server.use(
+    http.get(url('/alerts'), () => HttpResponse.json({ items: [{ ...parked, state: 'OPEN' }] })),
+    http.post(url(`/alerts/${id}:replay`), () =>
+      HttpResponse.json(
+        {
+          type: 'about:blank',
+          title: 'Forbidden',
+          status: 403,
+          code: 'MRL-AUTH-403',
+          detail: 'You need compute.manage to change this alert.',
+        },
+        { status: 403, headers: { 'Content-Type': 'application/problem+json' } },
+      ),
+    ),
+  );
+  await renderDesktop('/alerts', { core: fakeCore({ step: 'done' }) });
+  await user.click(await screen.findByRole('button', { name: 'Replay events' }));
+  expect(await screen.findByText(/compute.manage/)).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Replay events' }).hasAttribute('disabled')).toBe(true);
+  expect(screen.getByRole('button', { name: 'Resolve' }).hasAttribute('disabled')).toBe(true);
+});

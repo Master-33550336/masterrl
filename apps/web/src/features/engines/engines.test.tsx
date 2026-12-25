@@ -97,4 +97,46 @@ describe('engines', () => {
     ).toBeDefined();
     expect(await axeViolations(container)).toEqual([]);
   });
+
+  it.each([false, true])(
+    'lists experimental methods only when the workspace turns them on (on=%s)',
+    async (on) => {
+      const method = (algorithm: string, maturity: string) => ({
+        engine: 'trl',
+        version: '0.2.0',
+        algorithm,
+        display_name: algorithm.toUpperCase() + ' (TRL)',
+        maturity,
+        runnable: true,
+        enabled_hardware: ['cpu'],
+        precision: [],
+        update_strategies: [],
+        problems: [],
+      });
+      server.use(
+        http.get(url('/capabilities'), () =>
+          HttpResponse.json({
+            hardware: ['cpu'],
+            items: [method('sft', 'beta'), method('orpo', 'experimental')],
+          }),
+        ),
+        http.get(url('/engines'), () => HttpResponse.json({ items: [] })),
+        http.get(url('/orgs/:org/settings'), ({ params }) =>
+          HttpResponse.json({
+            etag: '"1"',
+            experimental_methods: on && params.org === 'org_home' ? ['ws_personal'] : false,
+          }),
+        ),
+      );
+      await renderDesktop('/engines', { core: fakeCore({ step: 'done' }) });
+      const methods = await screen.findByRole('list', { name: 'Training methods' });
+      await within(methods).findByText('SFT (TRL)');
+      if (on) {
+        const orpo = await within(methods).findByText('ORPO (TRL)');
+        expect(orpo.textContent).toContain('Experimental');
+      } else {
+        expect(within(methods).queryByText('ORPO (TRL)')).toBeNull();
+      }
+    },
+  );
 });

@@ -94,6 +94,9 @@ jobs:
       - name: API operations match names-frozen v1.1 (ADR-031)
         run: uv run --script tools/audit/names_check.py --openapi
 
+      - name: no unfinished-work markers
+        run: uv run --script tools/audit/placeholders.py
+
       - name: audit tool tests
         run: uv run --script tools/audit/test_all.py
 

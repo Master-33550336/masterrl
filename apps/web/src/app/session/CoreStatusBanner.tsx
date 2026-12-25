@@ -1,4 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query';
+import { Link } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';
 import { Icon, PlainError } from '@mrl/ui';
 import { codeInReason, useCoreStatus } from './core-status';
@@ -6,6 +7,8 @@ import { getSession } from './session';
 
 /** The guidance code for "the app is reconnecting to its core" (p30.yaml). */
 export const CORE_UNAVAILABLE = 'MRL-ENV-302';
+/** The chosen data folder is gone; Settings > Data can locate it or use the default. */
+const DATA_FOLDER_MISSING = 'MRL-ENV-996';
 
 function useSecondsUntil(at: number | undefined): number | undefined {
   const [now, setNow] = useState(() => Date.now());
@@ -76,13 +79,16 @@ export function CoreStatusBanner() {
     );
   }
   if (status.phase === 'failed') {
+    const code = codeInReason(status.reason) ?? CORE_UNAVAILABLE;
     return (
       <div className="mb-4">
-        <PlainError
-          code={codeInReason(status.reason) ?? CORE_UNAVAILABLE}
-          detail={status.reason}
-          onRetry={busy ? undefined : restart}
-        />
+        <PlainError code={code} detail={status.reason} onRetry={busy ? undefined : restart}>
+          {code === DATA_FOLDER_MISSING && (
+            <Link className="text-accent underline" to="/settings" hash="data">
+              Open Settings, then Data, to locate the folder or use the default one
+            </Link>
+          )}
+        </PlainError>
       </div>
     );
   }

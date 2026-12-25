@@ -71,3 +71,22 @@ jobs:
         run: >-
           uv run --project python/builtin-env --locked --with pytest==9.2.0 pytest -q
           python/mrl-runtime/tests/rewards_client/test_reward_preview.py -k cpu_model
+
+  image:
+    # images/reward-exec (P14), as ci-trl checks worker-trl: build, then check the runtime image.
+    name: reward-exec image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: build
+        run: docker build -f images/reward-exec/Dockerfile -t mrl-reward-exec .
+      - name: runs as non-root, ships no installer and parses its command
+        run: |
+          test "$(docker run --rm --entrypoint id mrl-reward-exec -u)" = 10001
+          for tool in pip pip3 apt apt-get; do
+            if docker run --rm --entrypoint sh mrl-reward-exec -c "command -v $tool"; then
+              echo "::error::$tool is in the runtime image"; exit 1
+            fi
+          done
+          docker run --rm --network none mrl-reward-exec --help | grep -F 'usage: mrl-reward-exec'

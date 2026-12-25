@@ -1,25 +1,40 @@
-"""Owner-run S13 on a 4 or 6 GB laptop using a staged, unquantized decoder."""
+"""Owner-run S13 on a 4 or 6 GB laptop, through MasterRL (ADR-033): DPO and a reward model.
+
+`tools/gpu-session/run.mjs` runs it on the laptop: `--project <test project> --model <staged
+decoder folder> --gb 4|6 --output s13.json`, with MRL_SERVER and MRL_LAUNCH_SECRET (or
+MRL_TOKEN). The folder is imported as a model, the tickets are uploaded as datasets, and both
+methods train for 100 steps on this laptop's GPU with the matching QLoRA preset. DPO must win
+more held-out tickets than the base (a product evaluation that compares answer likelihoods,
+paired 95% bootstrap interval above zero); the reward model's held-out accuracy (its own
+evaluation split) must beat the majority answer. A failed run keeps its failure, worker
+traceback and log tail in the report. `--plan` prints the requests without a server.
+"""
 
 # pyright: reportMissingImports=false
 
 import argparse
-import asyncio
-import gc
 import json
 import random
-import statistics
-import tempfile
+import sys
 from pathlib import Path
 
-import torch
-from peft import PeftModel
-from transformers import AutoModelForCausalLM, AutoModelForSequenceClassification, AutoTokenizer
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from through_product import (
+    evaluate,
+    final_checkpoint,
+    import_model,
+    suffix,
+    this_machine,
+    train,
+    trainer,
+    upload,
+)
 
-from mrl_adapter_trl import manifest
-from mrl_runtime.testkit.agent import AgentScript
-from mrl_runtime.testkit.runner import job_spec, run_subprocess
+from mrl_sdk import Client
 
 SEED = 42
+STEPS = 100
+PRESETS = {"dpo": "dpo-qlora-{gb}gb", "reward_model": "reward-model-qlora-{gb}gb"}
 
 
 def examples(start: int, count: int) -> list[dict[str, str]]:
@@ -38,111 +53,140 @@ def examples(start: int, count: int) -> list[dict[str, str]]:
     return records
 
 
-def paired_interval(deltas: list[int]) -> tuple[float, float]:
-    """Bootstrap whole held-out prompts, keeping before/after answers paired."""
-    rng = random.Random(SEED)
-    draws = sorted(statistics.fmean(rng.choices(deltas, k=len(deltas))) for _ in range(10000))
-    return draws[249], draws[9749]
+def choices(held: list[dict[str, str]]) -> list[dict]:
+    """eval.v1 items: the evaluation picks the likelier of A and B after the prompt."""
+    return [
+        {
+            "input": r["prompt"],
+            "reference": r["chosen"].strip(),
+            "meta": {"id": f"s13-{i}", "choices": ["A", "B"]},
+        }
+        for i, r in enumerate(held)
+    ]
 
 
-def train(work: Path, base: Path, method: str, profile: int) -> Path:
-    """Train with the actual installed worker and wait for its final committed checkpoint."""
-    entry = next(m for m in manifest().raw["spec"]["algorithms"] if m["id"] == method)
-    selected = next(p for p in entry["config"]["presets"] if p["id"].endswith(f"-{profile}gb"))
-    preset = selected["patch"]
-    data = work / "train.jsonl"
-    data.write_text("".join(json.dumps(row) + "\n" for row in examples(0, 512)), encoding="utf-8")
-    spec = job_spec(
-        method,
-        {**preset["engine"], "max_steps": 100, "learning_rate": 0.0002},
-        common={**preset["common"], "seed": SEED},
-    )
-    script = AgentScript(spec, work, {"model": str(base), "train": str(data)})
-    result = asyncio.run(run_subprocess("trl", script, timeout=5400))
-    if result.exit_code or not result.committed() or result.committed()[-1][1] != 100:
-        raise RuntimeError(f"{method} failed: {result.prepared} {result.exit_report}")
-    return result.committed()[-1][2]
-
-
-@torch.inference_mode()
-def score(base: Path, checkpoint: Path, method: str, held: list[dict[str, str]]) -> dict:
-    """Compare the two held-out answers using policy likelihood or the scalar reward head."""
-    tokenizer = AutoTokenizer.from_pretrained(base, local_files_only=True)
-    rm = method == "reward_model"
-    loader = AutoModelForSequenceClassification if rm else AutoModelForCausalLM
-    model = loader.from_pretrained(
-        base,
-        local_files_only=True,
-        use_safetensors=True,
-        dtype=torch.float16,
-        **({"num_labels": 1} if rm else {}),
-    )
-    model = PeftModel.from_pretrained(model, checkpoint, local_files_only=True).cuda().eval()
-
-    def value(prompt: str, answer: str) -> float:
-        prefix = tokenizer.encode(prompt, add_special_tokens=False)
-        tokens = tokenizer.encode(prompt + answer + tokenizer.eos_token, add_special_tokens=False)
-        if tokens[: len(prefix)] != prefix:
-            raise ValueError("Choose a tokenizer that preserves the prompt boundary.")
-        ids = torch.tensor([tokens], device="cuda")
-        logits = model(ids).logits.float()
-        if rm:
-            return logits.item()
-        following = logits[0, len(prefix) - 1 : -1].log_softmax(-1)
-        return following.gather(1, ids[0, len(prefix) :, None]).sum().item()
-
-    def wins() -> list[int]:
-        return [
-            int(value(r["prompt"], r["chosen"]) > value(r["prompt"], r["rejected"])) for r in held
-        ]
-
-    tuned = wins()
-    if rm:
-        majority = max(sum(r["chosen"] == letter for r in held) for letter in (" A", " B")) / len(
-            held
-        )
-        return {"accuracy": statistics.fmean(tuned), "majority": majority}
-    with model.disable_adapter():
-        original = wins()
-    deltas = [a - b for a, b in zip(tuned, original, strict=True)]
+def submission(method: str, gb: int, model: str, datasets: list[str], node: str) -> dict:
     return {
-        "before": statistics.fmean(original),
-        "after": statistics.fmean(tuned),
-        "win_rate_change": statistics.fmean(deltas),
-        "ci95": paired_interval(deltas),
+        "name": f"s13-{method}-{gb}gb",
+        "algorithm_id": method,
+        "base_model_version_id": model,
+        "dataset_version_ids": datasets,
+        "seeds": {"global": SEED},
+        "config": {
+            "preset": PRESETS[method].format(gb=gb),
+            "common": {"engine": "trl", "seed": SEED},
+            # Save (and evaluate the reward model) at the last step.
+            "engine": {"max_steps": STEPS, "learning_rate": 0.0002, "save_steps": STEPS},
+        },
+        "resources": {"roles": [trainer(node, gb)]},
+        "max_runtime_seconds": 5400,
     }
+
+
+def suite(dataset: str) -> dict:
+    task = {
+        "id": "held-out",
+        "provider": "lmeval",
+        "output": "multiple_choice",
+        "dataset_version_id": dataset,
+        "metrics": [{"name": "acc"}],
+        "primary_metric": "acc",
+    }
+    return {"name": f"s13-held-out-{suffix()}", "spec": {"tasks": [task]}}
+
+
+def plan(gb: int) -> dict:
+    """The requests a session sends, with placeholder IDs."""
+    return {
+        "dpo": submission("dpo", gb, "<model>", ["<train>"], "<node>"),
+        "reward_model": submission("reward_model", gb, "<model>", ["<train>", "<held>"], "<node>"),
+        "suite": suite("<held-eval>"),
+        "train_rows": len(examples(0, 512)),
+        "held_out": len(choices(examples(10000, 256))),
+    }
+
+
+def score(client: Client, project: str, report: dict, held_eval: str, held: list) -> None:
+    """DPO vs the base on the held-out choices; the reward model's own held-out accuracy."""
+    model = report["model_version"]
+    made = client.call("create_eval_suite", path={"prj": project}, body=suite(held_eval))
+    version = made["versions"][-1]["id"] if made.get("versions") else made["version"]["id"]
+    base = evaluate(client, project, version, {"model_version_id": model})
+    tuned = evaluate(client, project, version, {"checkpoint_id": report["dpo"]["checkpoint"]})
+    body = {"baseline_evaluation_id": base["id"], "candidate_evaluation_id": tuned["id"]}
+    rows = client.call("compare_evaluations", body=body)["rows"]
+    acc = next(r for r in rows if r["metric"] == "acc")
+    report["dpo"].update(
+        before=acc["baseline"],
+        after=acc["candidate"],
+        win_rate_change=acc["delta"],
+        ci95=[acc["delta_ci_lo"], acc["delta_ci_hi"]],
+        evaluations=[base["id"], tuned["id"]],
+    )
+    rm_run = {"run": report["reward_model"]["run"]}
+    series = client.call("query_run_metrics", path=rm_run, query={"series": "eval/accuracy"})
+    points = {p["x"]: p["value"] for s in series["series"] for p in s["points"]}
+    majority = max(sum(r["chosen"] == x for r in held) for x in (" A", " B")) / len(held)
+    report["reward_model"].update(accuracy=points.get(STEPS), majority=majority)
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--model", type=Path, required=True)
+    parser.add_argument("--project")
+    parser.add_argument("--model", type=Path)
     parser.add_argument("--gb", type=int, choices=(4, 6), required=True)
-    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--output", type=Path)
+    parser.add_argument("--plan", action="store_true", help="print the requests and exit")
     args = parser.parse_args()
-    if not torch.cuda.is_available():
-        parser.error("S13 requires the assigned NVIDIA laptop.")
-    held = examples(10000, 256)
+    if args.plan:
+        print(json.dumps(plan(args.gb), indent=2))
+        return
+    if not (args.project and args.model and args.output):
+        parser.error("--project, --model and --output are required.")
+    client = Client.from_env()
+    machine = this_machine(client)
+    node, tag, held = machine["id"], suffix(), examples(10000, 256)
     report: dict = {
-        "device": torch.cuda.get_device_name(),
+        "device": (machine.get("gpu_models") or [None])[0],
+        "node": node,
         "profile_gb": args.gb,
         "model": args.model.name,
         "seed": SEED,
         "held_out": len(held),
     }
-    for method in ("dpo", "reward_model"):
-        with tempfile.TemporaryDirectory() as tmp:
-            checkpoint = train(Path(tmp), args.model.resolve(), method, args.gb)
-            report[method] = score(args.model.resolve(), checkpoint, method, held)
-            args.output.write_text(
-                json.dumps(report, indent=2, allow_nan=False) + "\n", encoding="utf-8"
-            )
-        gc.collect()
-        torch.cuda.empty_cache()
+
+    def save() -> None:
+        text = json.dumps(report, indent=2, allow_nan=False) + "\n"
+        args.output.write_text(text, encoding="utf-8")
+
+    def dataset(name: str, schema: str, rows: list[dict]) -> str:
+        return upload(client, args.project, f"s13-{name}-{tag}", schema, rows)
+
+    model = import_model(client, args.project, args.model, node, f"s13-base-{tag}")
+    train_set = dataset("train", "pref.pairwise.v1", examples(0, 512))
+    held_pref = dataset("held", "pref.pairwise.v1", held)
+    held_eval = dataset("held-eval", "eval.v1", choices(held))
+    report["model_version"] = model
+    for method, datasets in (("dpo", [train_set]), ("reward_model", [train_set, held_pref])):
+        run = train(client, args.project, submission(method, args.gb, model, datasets, node), 5400)
+        report[method] = {"run": run["id"]}
+        if "failure" in run:
+            # GC-4: keep the cause. The agent's copy of the traceback is deleted later.
+            report[method]["failure"] = run["failure"]
+            for a in run["failure"]["attempts"]:
+                if a["traceback"]:
+                    path = args.output.with_name(f"{args.output.stem}-{method}-{a['id']}.txt")
+                    path.write_text(a["traceback"], encoding="utf-8")
+            save()
+            raise SystemExit(f"S13 {method} ended {run['state']}; see {args.output}.")
+        report[method]["checkpoint"] = final_checkpoint(client, run, STEPS)["id"]
+        save()
+
+    score(client, args.project, report, held_eval, held)
+    save()
     print(json.dumps(report, indent=2))
-    if (
-        report["dpo"]["ci95"][0] <= 0
-        or report["reward_model"]["accuracy"] <= report["reward_model"]["majority"]
-    ):
+    accuracy, majority = report["reward_model"]["accuracy"], report["reward_model"]["majority"]
+    if report["dpo"]["ci95"][0] <= 0 or accuracy is None or accuracy <= majority:
         raise SystemExit("S13 did not clear both held-out thresholds.")
 
 

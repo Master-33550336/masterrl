@@ -4,6 +4,7 @@ import { Button, ReasonError, type JsonObject } from '@mrl/ui';
 import { mrl, type Schemas } from '../../app/session';
 import { Failure, recordHref } from '../../app/shared';
 import { submitOnce, useRegistrySubmission } from '../models/submission';
+import { useExperimentalMethods } from '../settings/experimental';
 import { object, readDraft, submission, text, updateStrategy, writeDraft } from './draft';
 
 function useDraftState(project: string) {
@@ -29,6 +30,8 @@ function useDraftState(project: string) {
         query: { project, model_version: model || undefined },
       }),
   });
+  // Experimental offers are hidden unless the project's workspace turns them on (Doc 05 §18).
+  const experimental = useExperimentalMethods(project);
   const method = capabilities.data?.items.find(
     (item) => item.algorithm === algo && (!engine || engine === item.engine + '@' + item.version),
   );
@@ -67,6 +70,7 @@ function useDraftState(project: string) {
     validation,
     checked,
     capabilities,
+    experimental,
     method,
   };
 }

@@ -10,6 +10,20 @@ import { RunCheck, StartRun, TrainingDraft, useTrainingDraft } from './TrainingD
 const get = vi.fn();
 const post = vi.fn();
 vi.mock('../../app/session', () => ({ mrl: () => ({ GET: get, POST: post }) }));
+vi.mock('../../app/scopes', async (original) => ({
+  ...(await original<typeof import('../../app/scopes')>()),
+  useScopeTree: () => ({
+    data: {
+      orgs: [
+        {
+          id: 'org_a',
+          name: 'Org',
+          workspaces: [{ id: 'ws_a', name: 'Lab', projects: [{ id: 'test', name: 'Test' }] }],
+        },
+      ],
+    },
+  }),
+}));
 vi.mock('../../../../../packages/ui/src/forms/monaco-host', () => ({
   default: ({ value, onChange }: { value: string; onChange: (text: string) => void }) => (
     <textarea
@@ -384,3 +398,41 @@ it('groups methods from /capabilities by family, disables them with the reason, 
   fireEvent.click(screen.getByRole('radio', { name: /SFT method/ }));
   expect(readDraft(localStorage, 'test')).not.toHaveProperty('reward_version_id');
 });
+
+it.each([false, true])(
+  'lists experimental methods and engines only when the workspace allows them (on=%s)',
+  async (on) => {
+    const experimental = (algorithm: string, engine = 'trl') => ({
+      ...item(algorithm, 'preference', 'none'),
+      engine,
+      maturity: 'experimental',
+    });
+    get.mockImplementation((path: string) => {
+      if (path.endsWith('/schema')) return schema;
+      if (path.endsWith('/settings'))
+        return { etag: 'e', experimental_methods: on ? ['ws_a'] : false };
+      if (path.endsWith('/capabilities'))
+        return {
+          hardware: ['cpu'],
+          items: [
+            item('sft', 'supervised', 'none'),
+            experimental('orpo'),
+            item('dpo', 'preference', 'none'),
+            experimental('dpo', 'ref'),
+          ],
+        };
+      return { items: [] };
+    });
+    function Picker() {
+      return <MethodStep {...useTrainingDraft()} level="beginner" />;
+    }
+    show(<Picker />, { ...initial, algorithm_id: 'dpo' });
+    await screen.findByRole('radio', { name: /SFT method/ });
+    await waitFor(() => {
+      expect(!!screen.queryByRole('radio', { name: /ORPO method/ })).toBe(on);
+    });
+    if (on) screen.getByRole('radio', { name: /^ORPO method\s*Experimental$/ });
+    const engines = screen.queryAllByRole('option').map((o) => o.textContent);
+    expect(engines.filter((e) => e.startsWith('ref'))).toEqual(on ? ['ref 1 (experimental)'] : []);
+  },
+);

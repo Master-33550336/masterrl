@@ -3848,7 +3848,7 @@ pub static CATALOG: Value = Value::Map(&[
             ("what_to_do", Value::Map(&[
                 ("steps", Value::List(&[
                     Value::Str("Open the `events.parked` alert. It names the failing step, the event and the last error."),
-                    Value::Str("Fix the cause (often a machine, a disk or a setting), then replay the alert with `POST /api/v1/alerts/<id>:replay`."),
+                    Value::Str("Fix the cause, often a machine, a disk or a setting. Then press Replay events on the alert (or call `POST /api/v1/alerts/<id>:replay`)."),
                     Value::Str("If the events are no longer needed, resolve the alert instead. They are then not delivered again."),
                 ])),
             ])),

@@ -1,6 +1,6 @@
 import { Link, useNavigate } from '@tanstack/react-router';
 import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { describeError } from '@mrl/api-client';
+import { ApiError, describeError } from '@mrl/api-client';
 import { AsyncView, Button, PlainError, useGuidance } from '@mrl/ui';
 import { mrl, type Schemas } from '../../app/session';
 import { usePrefs } from '../../app/prefs';
@@ -63,6 +63,16 @@ function AlertItem({ alert, showRun }: { alert: Alert; showRun: boolean }) {
     },
     onSuccess: () => query.invalidateQueries({ queryKey: ['guardian-alerts'] }),
   });
+  // `events.parked`: deliver the set-aside events again; the core resolves the alert when all
+  // went through, otherwise it stays live with the new error.
+  const replay = useMutation({
+    mutationFn: () => mrl().POST('/api/v1/alerts/{alr}:replay', { path: { alr: alert.id } }),
+    onSuccess: () => query.invalidateQueries({ queryKey: ['guardian-alerts'] }),
+  });
+  // The list doesn't say who may change an alert; once the core refuses (403), stop offering it.
+  const refused = [change.error, replay.error].some(
+    (error) => error instanceof ApiError && error.status === 403,
+  );
   const Heading = showRun ? 'h2' : 'h3';
   const title = explanation.known ? explanation.title : alert.title;
   const timestamp = new Date(alert.last_fired_at);
@@ -156,10 +166,21 @@ function AlertItem({ alert, showRun }: { alert: Alert; showRun: boolean }) {
                 : 'Start a run with smaller batches'}
             </Button>
           )}
+        {alert.code === 'events.parked' && alert.state !== 'RESOLVED' && (
+          <Button
+            variant="secondary"
+            disabled={replay.isPending || change.isPending || refused}
+            onClick={() => {
+              replay.mutate();
+            }}
+          >
+            {replay.isPending ? 'Replaying…' : 'Replay events'}
+          </Button>
+        )}
         {alert.state === 'OPEN' && (
           <Button
             variant="secondary"
-            disabled={change.isPending}
+            disabled={change.isPending || replay.isPending || refused}
             onClick={() => {
               change.mutate('ack');
             }}
@@ -170,7 +191,7 @@ function AlertItem({ alert, showRun }: { alert: Alert; showRun: boolean }) {
         {alert.state !== 'RESOLVED' && (
           <Button
             variant="secondary"
-            disabled={change.isPending}
+            disabled={change.isPending || replay.isPending || refused}
             onClick={() => {
               change.mutate('resolve');
             }}
@@ -181,6 +202,14 @@ function AlertItem({ alert, showRun }: { alert: Alert; showRun: boolean }) {
       </div>
       {resume.isError && <PlainError headingLevel={3} {...describeError(resume.error)} />}
       {change.isError && <PlainError headingLevel={3} {...describeError(change.error)} />}
+      {replay.isSuccess && (
+        <p role="status">
+          {replay.data.state === 'RESOLVED'
+            ? 'All set-aside events were delivered, so the alert is resolved.'
+            : 'Some events still failed. The alert stays open with the latest error.'}
+        </p>
+      )}
+      {replay.isError && <PlainError headingLevel={3} {...describeError(replay.error)} />}
       {mode === 'advanced' && (
         <details>
           <summary>Details</summary>

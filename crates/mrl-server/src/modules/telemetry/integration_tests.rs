@@ -155,6 +155,8 @@ impl World {
         for b in [
             &mut c.server.rate_limit.principal,
             &mut c.server.rate_limit.org,
+            &mut c.server.rate_limit.submit,
+            &mut c.server.rate_limit.upload,
         ] {
             (b.per_second, b.burst) = (100_000, 100_000);
         }
