@@ -77,11 +77,22 @@ async fn a_run_completes_in_the_pinned_worker_image() {
         .to_string(),
     )
     .unwrap();
+    let started = std::time::Instant::now();
     attempts.launch(spec).unwrap();
     let decision = tokio::time::timeout(Duration::from_secs(120), attempts.wait("att_container"))
         .await
         .ok()
         .flatten();
+    // How the image was prepared (pulled or already there), shown with --nocapture.
+    let env_log = ctx
+        .state
+        .job_dir("att_container")
+        .join("logs/environment.log");
+    eprintln!(
+        "finished after {:?}; environment log:\n{}",
+        started.elapsed(),
+        std::fs::read_to_string(env_log).unwrap_or_default()
+    );
     let completed = decision
         .as_ref()
         .is_some_and(|d| d.exit_kind == ExitKind::Completed as i32 && d.failure.is_none());

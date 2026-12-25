@@ -559,6 +559,10 @@ jobs:
           ref=$(docker inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' localhost:5000/worker-trl:cpu \
             | grep '^localhost:5000/worker-trl@sha256:')
           docker image rm -f "$(docker image inspect --format '{{.Id}}' worker-trl:cpu)"
+          # Cold: no layer left on this machine, so the agent downloads every one.
+          docker builder prune -af
+          docker image prune -af
+          docker image ls -a
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
       - uses: ./.github/actions/rust
       - env:
