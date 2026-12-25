@@ -217,3 +217,5 @@ rm -rf ~/mrl-quickstart
 Every error has a code like `MRL-MODEL-262` and says what to do. The agent's log is
 `~/mrl-quickstart/agent.log`, the server's `~/mrl-quickstart/server.log`. Open an issue with the
 code and the last lines of the log.
+
+<!-- probe: CI speed measurement (part 12), never merged. -->
